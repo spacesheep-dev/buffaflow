@@ -1,0 +1,372 @@
+{
+  "at": "2026-12-07T14:40:51.929Z",
+  "node": "v26.12.1",
+  "quick": false,
+  "rows": [
+    {
+      "target": "memory",
+      "metric": "linear 1,000: run time",
+      "unit": "ms",
+      "median": 4.741500000000002,
+      "p95": 6.785655949999997,
+      "n": 30
+    },
+    {
+      "target": "memory",
+      "metric": "linear 1,000: steps/s",
+      "unit": "steps/s",
+      "median": 211114.62617315186,
+      "p95": 147517.05765453677,
+      "n": 30,
+      "note": "1001 step_done (flow steps too); p95 = rate at the p95 run time"
+    },
+    {
+      "target": "memory",
+      "metric": "linear 1,000: host steps/s",
+      "unit": "steps/s",
+      "median": 210903.72245070117,
+      "p95": 147369.68796657017,
+      "n": 30,
+      "note": "1000 host calls"
+    },
+    {
+      "target": "memory",
+      "metric": "linear 1,000: journal bytes/step",
+      "unit": "B",
+      "median": 394.989010989011,
+      "p95": 394.989010989011,
+      "n": 1,
+      "note": "2004 entries, 1001 steps done, 395384 B exported"
+    },
+    {
+      "target": "memory",
+      "metric": "linear 1,000: journal bytes/step without run_started",
+      "unit": "B",
+      "median": 269.1998001998002,
+      "p95": 269.1998001998002,
+      "n": 1,
+      "note": "run_started (the pinned graph) is 125862 B"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000: run time",
+      "unit": "ms",
+      "median": 70.67295899999999,
+      "p95": 81.10889100000011,
+      "n": 15
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000: steps/s",
+      "unit": "steps/s",
+      "median": 283021.96884101036,
+      "p95": 246606.749930781,
+      "n": 15,
+      "note": "20002 step_done (flow steps too); p95 = rate at the p95 run time"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000: host steps/s",
+      "unit": "steps/s",
+      "median": 141496.83473703146,
+      "p95": 123291.0458608044,
+      "n": 15,
+      "note": "10000 host calls"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000: journal bytes/step",
+      "unit": "B",
+      "median": 311.82831716828315,
+      "p95": 311.82831716828315,
+      "n": 1,
+      "note": "40006 entries, 20002 steps done, 6237190 B exported"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000: journal bytes/step without run_started",
+      "unit": "B",
+      "median": 311.7869713028697,
+      "p95": 311.7869713028697,
+      "n": 1,
+      "note": "run_started (the pinned graph) is 774 B"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000, concurrency 100: run time",
+      "unit": "ms",
+      "median": 55.22900000000027,
+      "p95": 63.864900099999865,
+      "n": 15
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000, concurrency 100: steps/s",
+      "unit": "steps/s",
+      "median": 362164.80472215504,
+      "p95": 313192.3790482848,
+      "n": 15,
+      "note": "20002 step_done (flow steps too); p95 = rate at the p95 run time"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000, concurrency 100: host steps/s",
+      "unit": "steps/s",
+      "median": 181064.2959314844,
+      "p95": 156580.5314709953,
+      "n": 15,
+      "note": "10000 host calls"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000, concurrency 100: journal bytes/step",
+      "unit": "B",
+      "median": 311.82936706329366,
+      "p95": 311.82936706329366,
+      "n": 1,
+      "note": "40006 entries, 20002 steps done, 6237211 B exported"
+    },
+    {
+      "target": "memory",
+      "metric": "for_each 10,000, concurrency 100: journal bytes/step without run_started",
+      "unit": "B",
+      "median": 311.7869713028697,
+      "p95": 311.7869713028697,
+      "n": 1,
+      "note": "run_started (the pinned graph) is 795 B"
+    },
+    {
+      "target": "memory",
+      "metric": "resume 10,001-entry run: new engine, wake",
+      "unit": "ms",
+      "median": 16.583166999999776,
+      "p95": 19.804818750000003,
+      "n": 30,
+      "note": "10001 entries"
+    },
+    {
+      "target": "memory",
+      "metric": "waiting run: heap bytes/run",
+      "unit": "B",
+      "median": 3288.1679999999997,
+      "p95": 3413.0712,
+      "n": 10,
+      "note": "1000 runs parked per sample; store + engine, after GC"
+    },
+    {
+      "target": "memory",
+      "metric": "waiting run: journal bytes/run",
+      "unit": "B",
+      "median": 1024,
+      "p95": 1024,
+      "n": 10,
+      "note": "export JSONL"
+    },
+    {
+      "target": "sqlite",
+      "metric": "linear 1,000: run time",
+      "unit": "ms",
+      "median": 98.68077049999965,
+      "p95": 126.95557499999967,
+      "n": 30
+    },
+    {
+      "target": "sqlite",
+      "metric": "linear 1,000: steps/s",
+      "unit": "steps/s",
+      "median": 10143.82026942122,
+      "p95": 7884.647838426967,
+      "n": 30,
+      "note": "1001 step_done (flow steps too); p95 = rate at the p95 run time"
+    },
+    {
+      "target": "sqlite",
+      "metric": "linear 1,000: host steps/s",
+      "unit": "steps/s",
+      "median": 10133.686582838382,
+      "p95": 7876.771067359607,
+      "n": 30,
+      "note": "1000 host calls"
+    },
+    {
+      "target": "sqlite",
+      "metric": "linear 1,000: journal bytes/step",
+      "unit": "B",
+      "median": 394.989010989011,
+      "p95": 394.989010989011,
+      "n": 1,
+      "note": "2004 entries, 1001 steps done, 395384 B exported"
+    },
+    {
+      "target": "sqlite",
+      "metric": "linear 1,000: journal bytes/step without run_started",
+      "unit": "B",
+      "median": 269.1998001998002,
+      "p95": 269.1998001998002,
+      "n": 1,
+      "note": "run_started (the pinned graph) is 125862 B"
+    },
+    {
+      "target": "sqlite",
+      "metric": "linear 1,000: disk bytes/step",
+      "unit": "B",
+      "median": 597.4185814185814,
+      "p95": 597.4185814185814,
+      "n": 1,
+      "note": "db file after a WAL checkpoint"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000: run time",
+      "unit": "ms",
+      "median": 1050.8284999999996,
+      "p95": 1335.666208800001,
+      "n": 15
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000: steps/s",
+      "unit": "steps/s",
+      "median": 19034.50467892716,
+      "p95": 14975.298370369304,
+      "n": 15,
+      "note": "20002 step_done (flow steps too); p95 = rate at the p95 run time"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000: host steps/s",
+      "unit": "steps/s",
+      "median": 9516.30070939264,
+      "p95": 7486.900495135139,
+      "n": 15,
+      "note": "10000 host calls"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000: journal bytes/step",
+      "unit": "B",
+      "median": 311.82831716828315,
+      "p95": 311.82831716828315,
+      "n": 1,
+      "note": "40006 entries, 20002 steps done, 6237190 B exported"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000: journal bytes/step without run_started",
+      "unit": "B",
+      "median": 311.7869713028697,
+      "p95": 311.7869713028697,
+      "n": 1,
+      "note": "run_started (the pinned graph) is 774 B"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000: disk bytes/step",
+      "unit": "B",
+      "median": 454.6105389461054,
+      "p95": 454.6105389461054,
+      "n": 1,
+      "note": "db file after a WAL checkpoint"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000, concurrency 100: run time",
+      "unit": "ms",
+      "median": 138.80691599999773,
+      "p95": 166.03050010000186,
+      "n": 15
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000, concurrency 100: steps/s",
+      "unit": "steps/s",
+      "median": 144099.4481859991,
+      "p95": 120471.84094460109,
+      "n": 15,
+      "note": "20002 step_done (flow steps too); p95 = rate at the p95 run time"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000, concurrency 100: host steps/s",
+      "unit": "steps/s",
+      "median": 72042.51984101544,
+      "p95": 60229.89748255229,
+      "n": 15,
+      "note": "10000 host calls"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000, concurrency 100: journal bytes/step",
+      "unit": "B",
+      "median": 311.82936706329366,
+      "p95": 311.82936706329366,
+      "n": 1,
+      "note": "40006 entries, 20002 steps done, 6237211 B exported"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000, concurrency 100: journal bytes/step without run_started",
+      "unit": "B",
+      "median": 311.7869713028697,
+      "p95": 311.7869713028697,
+      "n": 1,
+      "note": "run_started (the pinned graph) is 795 B"
+    },
+    {
+      "target": "sqlite",
+      "metric": "for_each 10,000, concurrency 100: disk bytes/step",
+      "unit": "B",
+      "median": 454.4057594240576,
+      "p95": 454.4057594240576,
+      "n": 1,
+      "note": "db file after a WAL checkpoint"
+    },
+    {
+      "target": "sqlite",
+      "metric": "resume 10,001-entry run: new engine, wake",
+      "unit": "ms",
+      "median": 20.4715625000008,
+      "p95": 23.53809564999919,
+      "n": 30,
+      "note": "10001 entries"
+    },
+    {
+      "target": "sqlite",
+      "metric": "resume 10,001-entry run: reopen file, new engine, wake",
+      "unit": "ms",
+      "median": 20.82691700000032,
+      "p95": 25.41137295000244,
+      "n": 30,
+      "note": "10001 entries"
+    },
+    {
+      "target": "sqlite",
+      "metric": "waiting run: heap bytes/run",
+      "unit": "B",
+      "median": 1749.38,
+      "p95": 1819.9116,
+      "n": 10,
+      "note": "1000 runs parked per sample; store + engine, after GC"
+    },
+    {
+      "target": "sqlite",
+      "metric": "waiting run: journal bytes/run",
+      "unit": "B",
+      "median": 1024,
+      "p95": 1024,
+      "n": 10,
+      "note": "export JSONL"
+    },
+    {
+      "target": "sqlite",
+      "metric": "waiting run: disk bytes/run",
+      "unit": "B",
+      "median": 1855.488,
+      "p95": 1855.488,
+      "n": 10,
+      "note": "db file growth, WAL checkpointed"
+    }
+  ],
+  "missing": [],
+  "failures": []
+}
