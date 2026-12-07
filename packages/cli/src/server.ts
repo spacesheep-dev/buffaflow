@@ -2,8 +2,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import { ConflictError, HTTP_PREFIX, type EngineApi, type Graph, type Json, type ListRunsQuery, type RunStatus, type Signal, type TraceContext } from "@graph-engine/core";
+import {
+  ConflictError, HTTP_PREFIX, type EngineApi, type Graph, type Json, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView,
+  type Signal, type TraceContext, type WorkflowSummary,
+} from "@graph-engine/core";
+import { checkGraph } from "@graph-engine/core";
 import { newSignalId } from "./util.ts";
+import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
 export interface ServeOptions {
   engine: EngineApi;
@@ -15,6 +20,19 @@ export interface ServeOptions {
   uiDir?: string;
   /** Default scope for runs started without one. */
   scope?: string;
+  /** The workflows and node types routes; without it they are 404, as on the Worker. */
+  library?: Library;
+  /** GET /v1/settings; 404 without it. */
+  settings?: () => SettingsView;
+}
+
+/** Graphs kept in a folder, and the node types they can use. */
+export interface Library {
+  workflows: WorkflowFolder;
+  /** Every node type a graph can use here. */
+  nodeTypes(): NodeTypeInfo[];
+  /** Node types for checking this graph (a stand-in host learns the graph's own first, as it does when a run starts). */
+  typesFor(graph: Graph): (name: string) => NodeTypeInfo | undefined;
 }
 
 /** An error with an HTTP status: {error: {code, message}}. */
@@ -54,7 +72,7 @@ async function handle(opts: ServeOptions, req: IncomingMessage, res: ServerRespo
   res.setHeader("access-control-allow-origin", "*");
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
-      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
       "access-control-allow-headers": "content-type",
     });
     res.end();
@@ -72,7 +90,9 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
   const { engine } = opts;
   const parts = url.pathname.slice(HTTP_PREFIX.length).split("/").filter(Boolean).map(decodeURIComponent);
   const method = req.method ?? "GET";
-  const route = `${method} /${parts.map((p, i) => (i === 1 ? ":run" : i === 3 && parts[2] === "payload" ? ":seq" : p)).join("/")}`;
+  const param = (p: string, i: number) =>
+    i === 1 && parts[0] === "runs" ? ":run" : i === 1 && parts[0] === "workflows" ? ":id" : i === 3 && parts[2] === "payload" ? ":seq" : p;
+  const route = `${method} /${parts.map(param).join("/")}`;
   const run = parts[1] ?? "";
   const q = url.searchParams;
 
@@ -159,6 +179,50 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       await engine.resetToNode(run, body.node, body.actor);
       return sendJson(res, 200, { ok: true });
     }
+    case "GET /node-types":
+      return sendJson(res, 200, { types: library(opts, route).nodeTypes() });
+    case "GET /workflows": {
+      const { workflows } = library(opts, route);
+      const scope = q.get("scope") ?? undefined;
+      const list: WorkflowSummary[] = [];
+      for (const id of workflows.ids()) {
+        let summary: WorkflowSummary;
+        try {
+          const w = workflows.read(id);
+          if (!w) continue; // gone since the folder was listed
+          summary = { id, nodes: Array.isArray(w.graph?.nodes) ? w.graph.nodes.length : 0, updatedAt: w.updatedAt };
+          const name = (w.graph as { name?: unknown } | null)?.name;
+          if (typeof name === "string" && name) summary.name = name;
+        } catch {
+          continue; // a file that isn't JSON: GET /workflows/:id says why
+        }
+        const { runs } = await engine.listRuns({ workflow: id, limit: 1, ...(scope ? { scope } : {}) });
+        const last = runs[0];
+        if (last) summary.lastRun = { run: last.run, status: last.status, startedAt: last.startedAt };
+        list.push(summary);
+      }
+      return sendJson(res, 200, { workflows: list });
+    }
+    case "GET /workflows/:id": {
+      const w = library(opts, route).workflows.read(workflowId(run));
+      if (!w) throw new HttpError(404, "not_found", `no workflow ${run}`);
+      return sendJson(res, 200, w);
+    }
+    case "PUT /workflows/:id": {
+      const lib = library(opts, route);
+      const id = workflowId(run);
+      const graph = graphIn(await readJson(req));
+      const updatedAt = lib.workflows.write(id, graph);
+      return sendJson(res, 200, { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph)) });
+    }
+    case "POST /graphs/check": {
+      const lib = library(opts, route);
+      const graph = graphIn(await readJson(req));
+      return sendJson(res, 200, { problems: checkGraph(graph, lib.typesFor(graph)) });
+    }
+    case "GET /settings":
+      if (!opts.settings) throw new HttpError(404, "not_found", `no route ${route}`);
+      return sendJson(res, 200, opts.settings());
     default:
       throw new HttpError(404, "not_found", `no route ${method} ${url.pathname}`);
   }
@@ -236,6 +300,23 @@ async function mustExist(engine: EngineApi, run: string): Promise<void> {
 async function changing(opts: ServeOptions, run: string): Promise<void> {
   await mustExist(opts.engine, run);
   await opts.beforeChange?.(run);
+}
+
+function library(opts: ServeOptions, route: string): Library {
+  if (!opts.library) throw new HttpError(404, "not_found", `no route ${route}`);
+  return opts.library;
+}
+
+function workflowId(id: string): string {
+  if (!WORKFLOW_ID.test(id)) throw new HttpError(400, "invalid", `workflow id ${JSON.stringify(id)} must match ${WORKFLOW_ID.source}`);
+  return id;
+}
+
+/** A body's graph: any object is saved and checked (its problems say what's wrong); anything else is a 400. */
+function graphIn(body: unknown): Graph {
+  const graph = (body as { graph?: unknown } | null)?.graph;
+  if (!graph || typeof graph !== "object" || Array.isArray(graph)) throw new HttpError(400, "invalid", "body needs a graph");
+  return graph as Graph;
 }
 
 const notFound = (run: string) => new HttpError(404, "not_found", `no run ${run}`);

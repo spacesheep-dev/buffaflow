@@ -9,3 +9,4 @@ export {
 export { EngineError, entryLine, isBlobRef, isSecretName, parseDuration, redact, REMOVED } from "./util.ts";
 export { cannedHost, runFixture, testNodeTypes, type CannedHost, type Fixture, type FixtureRun, type HostFile, type ScriptItem } from "./testing.ts";
 export { ATTR, METRICS, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, type MetricName, type MetricKind } from "./telemetry.ts";
+export { checkGraph, isExecutionOutput, routePorts, typesFit, wireName, FLOW_PORTS, FLOW_NODE_TYPES } from "./check.ts";
