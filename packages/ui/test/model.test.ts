@@ -11,7 +11,9 @@ import {
   filterRuns,
   fmtDur,
   fmtOffset,
+  isAsking,
   itemRanges,
+  prettySummary,
   sortRuns,
   stepTitle,
   type Seg,
@@ -43,6 +45,20 @@ describe("formatting", () => {
   });
 });
 
+describe("the engine's words", () => {
+  it("names the step in a summary the way people do", () => {
+    expect(prettySummary("each_commit[6].summarise: Timed out after 60 s")).toBe("Summarise 7: Timed out after 60 s");
+    expect(prettySummary("fetch: HTTP 401: token expired")).toBe("Fetch: HTTP 401: token expired");
+    expect(prettySummary("week_later: waiting on time")).toBe("Week later: waiting on time");
+    expect(prettySummary("Cancelled by James")).toBe("Cancelled by James");
+  });
+  it("knows a step that asks a person after an unknown outcome", () => {
+    const base = { node: "send", attempts: 1, status: "waiting" as const };
+    expect(isAsking({ ...base, step: "send", waitingOn: { on: "answer", match: { name: "answer", where: { step: "send" } }, timeout: "7d" } })).toBe(true);
+    expect(isAsking({ ...base, step: "ask", waitingOn: { on: "answer", match: { name: "answer" }, timeout: "2d" } })).toBe(false);
+  });
+});
+
 describe("the runs list", () => {
   const rows: RunIndexRow[] = runs.map((r) => deriveView(r).index);
   it("puts failed runs first, then newest first", () => {
@@ -67,7 +83,7 @@ describe("the runs list", () => {
 describe("the timeline", () => {
   it("draws each try of a retried step, with the backoff between", () => {
     const run = byWorkflow("Release notes");
-    const segs = buildSegments(run.entries, NOW).get("summarise[6]")!;
+    const segs = buildSegments(run.entries, NOW).get("each_commit[6].summarise")!;
     expect(segs.map((g) => g.kind)).toEqual(["fail", "gap", "fail", "gap", "fail"]);
     expect(segs.filter((g) => g.kind === "fail").map((g) => g.to - g.from)).toEqual([60 * S, 60 * S, 60 * S]);
     expect(segs.filter((g) => g.kind === "fail").map((g) => g.attempt)).toEqual([1, 2, 3]);
@@ -80,6 +96,12 @@ describe("the timeline", () => {
     const loop = rows.find((r) => r.key === "each_commit")!;
     expect(loop.container).toBe(true);
     expect(loop.meta).toBe("11 ✓ 1 ✕ · 4 at once");
+    // the For each step itself closed at once; its row shows its items: failed, spanning them
+    expect(view.steps.find((s) => s.step === "each_commit")!.status).toBe("done");
+    expect(loop.status).toBe("failed");
+    expect(loop.span![1] - loop.span![0]).toBeGreaterThan(3 * M);
+    // iterations (each_commit[3]) are bookkeeping, not rows
+    expect(rows.some((r) => r.steps.some((s) => /\]$/.test(s.step)))).toBe(false);
     const items = rows.filter((r) => r.depth === 1);
     expect(items.flatMap((r) => r.steps)).toHaveLength(12);
     expect(items.length).toBeLessThanOrEqual(5); // 4 lanes of finished items + the failed one

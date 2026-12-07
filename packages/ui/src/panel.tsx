@@ -29,6 +29,9 @@ export function Panel({ client, view, events, step, segs }: Props) {
   }
   const node = view.graph.nodes.find((n) => n.id === step.node);
   const started = events.find((e) => e.seq === step.firstSeq);
+  // the idempotency key as the engine wrote it: a reset step's key ends in #n
+  const lastStart = [...events].reverse().find((e) => e.type === "step_started" && e.step === step.step);
+  const key = lastStart && "key" in lastStart ? lastStart.key : `${view.index.run}/${step.step}`;
   const doneEntry = [...events].reverse().find((e) => e.type === "step_done" && e.step === step.step);
   const attempts = segs.filter((g) => g.kind !== "gap" && g.kind !== "wait" && !g.old);
   const actor = (events[0] as { actor?: { name?: string } } | undefined)?.actor?.name;
@@ -68,8 +71,8 @@ export function Panel({ client, view, events, step, segs }: Props) {
             <span class="mono">{step.node}</span> <span class="faint">{node?.type}</span>
           </dd>
           <dt>Step key</dt>
-          <dd class="mono" title={`${view.index.run}/${step.step}`}>
-            {view.index.run.slice(-6).toLowerCase()}/{step.step}
+          <dd class="mono" title={key}>
+            {key.replace(view.index.run, view.index.run.slice(-6).toLowerCase())}
           </dd>
           {step.startedAt && (
             <>

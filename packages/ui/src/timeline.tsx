@@ -101,9 +101,10 @@ function Lane({ row, selected, segs, scale, trackPx, onPick }: { row: Row; selec
   if (row.container) {
     // a For-each: one thin span from its start to its end
     const l = (segs.get(row.steps[0]!.step) ?? []).filter((g) => !g.old);
-    if (l.length) {
-      const a = scale.x(l[0]!.from);
-      const b = scale.x(l.at(-1)!.to);
+    const sp = row.span ?? (l.length ? [l[0]!.from, l.at(-1)!.to] : undefined);
+    if (sp) {
+      const a = scale.x(sp[0]);
+      const b = scale.x(sp[1]);
       const kind = row.status === "failed" ? "fail" : row.status === "running" ? "run" : "";
       bars.push(<div key="span" class={`b span ${kind}`} style={{ left: pct(a), width: pct(Math.max(b - a, 0.002)) }} />);
     }

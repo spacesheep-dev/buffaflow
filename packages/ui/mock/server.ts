@@ -52,11 +52,11 @@ async function proceed(id: string, nodes: GraphNode[]): Promise<void> {
     append(id, [{ type: "step_started", at: Date.now(), step: node.id, node: node.id, input: { from: "mock" }, key: `${id}/${node.id}`, attempt }]);
     await sleep(900 + Math.random() * 1400);
     if (ended(id)) return;
-    if (node.type === "wait") {
+    if (node.type === "ask") {
       append(id, [{ type: "step_waiting", at: Date.now(), step: node.id, wait: { on: "answer", match: { name: "answer" }, timeout: "2d" }, deadline: Date.now() + 2 * 86400e3 }]);
       return;
     }
-    if (node.type === "flow.delay") {
+    if (node.type === "flow.wait") {
       append(id, [{ type: "step_waiting", at: Date.now(), step: node.id, wait: { on: "time", until: Date.now() + 7 * 86400e3 }, deadline: Date.now() + 7 * 86400e3 }]);
       return;
     }

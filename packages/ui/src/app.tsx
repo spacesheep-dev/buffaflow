@@ -11,7 +11,9 @@ import {
   fmtClock,
   fmtClockS,
   fmtDur,
+  isAsking,
   nodeLabel,
+  prettySummary,
   railTime,
   shortRun,
   sortRuns,
@@ -214,7 +216,7 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
       (e: Error) => say(e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e.message, true),
     );
 
-  const canRetry = !!step && (step.status === "failed" || step.status === "timed_out" || step.waitingOn?.match?.name === "unknown_outcome");
+  const canRetry = !!step && (step.status === "failed" || step.status === "timed_out" || isAsking(step));
   const canReset = !!step && step.status !== "not_run" && !!view;
   const canCancel = !!view && !ended;
   const canEvent = !!view && !ended;
@@ -483,11 +485,11 @@ function Rail({ list, shown, counts, workflows, filter, setFilter, runId, now, o
     body = (
       <>
         {shown.map((r) => (
-          <button key={r.run} class={`r ${stateClass(r.status)}${r.run === runId ? " sel" : ""}`} onClick={() => onOpen(r.run)} title={r.summary ?? r.run}>
+          <button key={r.run} class={`r ${stateClass(r.status)}${r.run === runId ? " sel" : ""}`} onClick={() => onOpen(r.run)} title={r.summary ? prettySummary(r.summary) : r.run}>
             <span class="dot" />
             <span class="n">{r.workflow || r.run}</span>
             <span class="w">{railTime(r, now)}</span>
-            <span class="sum">{r.summary ?? `${STATUS_LABEL[r.status]} · ${r.steps} steps`}</span>
+            <span class="sum">{r.summary ? prettySummary(r.summary) : `${STATUS_LABEL[r.status]} · ${r.steps} steps`}</span>
           </button>
         ))}
       </>
@@ -832,7 +834,10 @@ function DialogView({
   const first = useRef<HTMLInputElement>(null);
   const wait = dialog.kind === "event" ? dialog.step?.waitingOn : undefined;
   const [text, setText] = useState(dialog.kind === "event" ? (wait?.match?.name ?? (wait?.on === "job" ? "job.done" : "answer")) : "");
-  const [payload, setPayload] = useState(dialog.kind === "event" ? JSON.stringify(wait?.match?.where ?? {}, null, 2) : "");
+  const asking = dialog.kind === "event" && dialog.step && isAsking(dialog.step);
+  const [payload, setPayload] = useState(
+    dialog.kind === "event" ? JSON.stringify(asking ? { ...wait?.match?.where, decision: "retry" } : (wait?.match?.where ?? {}), null, 2) : "",
+  );
   const [bad, setBad] = useState<string | undefined>();
   useLayoutEffect(() => first.current?.focus(), []);
 

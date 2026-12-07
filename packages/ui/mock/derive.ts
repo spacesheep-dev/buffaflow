@@ -121,19 +121,16 @@ export function deriveView(run: MockRun): RunView {
   const running = ordered.some((s) => s.status === "running");
   const waiting = ordered.some((s) => s.status === "waiting");
   const status = ended ? ended.status : !running && waiting ? "waiting" : "running";
-  const label = (s: StepView) => graph.nodes.find((n) => n.id === s.node)?.label ?? s.node;
-  // the innermost failed step names the failure: "Summarise 7", not its For-each
-  const failedStep = ordered
-    .filter((s) => s.status === "failed" || s.status === "timed_out")
-    .sort((a, b) => b.step.split("[").length - a.step.split("[").length)[0];
+  // as the engine writes it (docs/semantics.md, section 8): "<step>: <message>", "<step>: waiting on <on>"
+  const failedStep = ordered.find((s) => s.status === "failed" || s.status === "timed_out");
   const waitStep = ordered.find((s) => s.status === "waiting");
   const summary =
-    status === "failed" && failedStep
-      ? `${label(failedStep)}${failedStep.step.includes("[") ? " " + itemOf(failedStep.step) : ""}: ${failedStep.error ?? "failed"}`
+    status === "failed"
+      ? (ended?.reason ?? (failedStep ? `${failedStep.step}: ${failedStep.error ?? "failed"}` : undefined))
       : status === "waiting" && waitStep?.waitingOn
-        ? `${label(waitStep)}: waits on ${waitStep.waitingOn.on}${waitStep.waitingOn.match ? " " + waitStep.waitingOn.match.name : ""}`
+        ? `${waitStep.step}: waiting on ${waitStep.waitingOn.on}`
         : status === "cancelled"
-          ? (ended?.reason ?? "cancelled")
+          ? ended?.reason
           : undefined;
 
   const index: RunIndexRow = {
@@ -156,11 +153,6 @@ export function deriveView(run: MockRun): RunView {
     ...(ended?.outputs ? { outputs: ended.outputs } : {}),
     lastSeq: run.entries.at(-1)?.seq ?? 0,
   };
-}
-
-function itemOf(step: string): string {
-  const m = /\[(\d+)\]$/.exec(step);
-  return m ? String(Number(m[1]) + 1) : "";
 }
 
 /** GetPayload: the entry's input (step_started, run_started) or outputs (step_done, run_ended). */

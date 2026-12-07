@@ -70,7 +70,7 @@ export const graphs = {
     n("summarise", "model", "Summarise", { retry: { maxAttempts: 3, initialInterval: "4s" }, timeout: "60s" }),
     n("join", "flow.join", "Join"),
     n("draft", "model", "Draft notes"),
-    n("ask", "wait", "Ask James"),
+    n("ask", "ask", "Ask James"),
     n("post", "post", "Post to #releases"),
   ]),
   invoice: graph([
@@ -94,9 +94,9 @@ export const graphs = {
   onboard: graph([
     n("joined", "trigger", "Member joined"),
     n("welcome", "post", "Welcome post"),
-    n("ask_intro", "wait", "Ask for an intro"),
+    n("ask_intro", "ask", "Ask for an intro"),
     n("make_profile", "record.set", "Make profile"),
-    n("week_later", "flow.delay", "A week later"),
+    n("week_later", "flow.wait", "A week later", { values: { duration: "7d" } }),
     n("check_in", "post", "Check in"),
   ]),
   triage: graph([
@@ -117,7 +117,9 @@ function releaseNotes(t0: number): MockRun {
   j.step("pr_merged", t0, 40, {}, { pr: 2342 }, ["get_pr"]);
   j.step("get_pr", t0 + 60, 180, { pr: 2342 }, { title: "Rename maker field", author: "jamescalam", commits: 12 }, ["list_commits"]);
   j.step("list_commits", t0 + 300, 640, { pr: 2342 }, { commits: 12 }, ["each_commit"]);
+  // the For each closes at once, starting its first iterations (docs/semantics.md, section 4)
   j.started("each_commit", t0 + 1000, { items: 12, concurrency: 4 });
+  j.add({ type: "step_done", at: t0 + 1000, step: "each_commit", outputs: { count: 12 }, port: "each", next: ["each_commit[0]", "each_commit[1]", "each_commit[2]", "each_commit[3]"] });
   const commits = ["4be01d9", "c11a0f2", "e8d2b31", "0f9ac44", "77b1e05", "a03c9d8", "a91f3c2", "5d4e7aa", "b2c9910", "e0f8d61", "3a7c5b2", "9ce14f0"];
   const msgs = ["Add maker type", "Move fields", "Fix label", "Tests", "Docs", "Bump deps", "Rename maker field", "Lint", "Migrations", "Index", "Types", "Changelog"];
   // [start offset, duration] of each commit's summary; index 6 is the one that times out.
@@ -132,7 +134,10 @@ function releaseNotes(t0: number): MockRun {
   const evs: Ev[] = [];
   for (const [i] of order) {
     const [off, ms] = plan[i]!;
-    const step = `summarise[${i}]`;
+    const iter = `each_commit[${i}]`;
+    const step = `${iter}.summarise`;
+    evs.push({ at: t0 + off - 1, e: { type: "step_started", at: t0 + off - 1, step: iter, node: "each_commit", input: {}, key: `${j.run}/${iter}`, attempt: 1 } });
+    evs.push({ at: t0 + off - 1, e: { type: "step_done", at: t0 + off - 1, step: iter, outputs: { item: commits[i]!, index: i }, port: "each", next: [step] } });
     const input = { commit: commits[i]!, message: msgs[i]!, diff: `r2://diffs/2342/${i + 1}/diff` };
     if (i === 6) {
       let at = t0 + off;
@@ -151,9 +156,7 @@ function releaseNotes(t0: number): MockRun {
     }
   }
   evs.sort((a, b) => a.at - b.at).forEach((x) => j.add(x.e));
-  const endAt = j.entries.at(-1)!.at;
-  j.add({ type: "step_failed", at: endAt, step: "each_commit", attempt: 1, message: "1 of 12 items failed: commit 7", then: { runFails: true } });
-  j.end(endAt, "failed", "Summarise 7 timed out 3 times");
+  j.end(j.entries.at(-1)!.at, "failed", "each_commit[6].summarise: Timed out after 60 s");
   return { workflow: "Release notes", entries: j.entries };
 }
 
@@ -165,7 +168,7 @@ function invoice(t0: number): MockRun {
   j.add({ type: "step_failed", at: t0 + 2400, step: "fetch", attempt: 1, message: "HTTP 503 from billing.example", then: { retryAt: t0 + 3400 } });
   j.started("fetch", t0 + 3400, { url: "https://billing.example/invoices?month=2026-12" }, 2);
   j.add({ type: "step_failed", at: t0 + 5600, step: "fetch", attempt: 2, message: "HTTP 401: token expired", then: { runFails: true } });
-  j.end(t0 + 5600, "failed", "Fetch invoices: HTTP 401");
+  j.end(t0 + 5600, "failed", "fetch: HTTP 401: token expired");
   return { workflow: "Invoice totals", entries: j.entries };
 }
 
@@ -223,9 +226,11 @@ function releaseNotesDone(t0: number): MockRun {
   j.step("pr_merged", t0, 30, {}, { pr: 2331 }, ["get_pr"]);
   j.step("get_pr", t0 + 50, 160, { pr: 2331 }, { commits: 3 }, ["list_commits"]);
   j.step("list_commits", t0 + 230, 500, { pr: 2331 }, { commits: 3 }, ["each_commit"]);
-  j.started("each_commit", t0 + 760, { items: 3, concurrency: 4 });
-  for (let i = 0; i < 3; i++) j.step(`summarise[${i}]`, t0 + 800 + i * 40, 8000 + i * 700, { commit: `c${i}` }, { summary: "ok" });
-  j.done("each_commit", t0 + 10300, { items: 3 }, ["join"]);
+  j.step("each_commit", t0 + 760, 0, { items: 3, concurrency: 4 }, { count: 3 }, ["each_commit[0]", "each_commit[1]", "each_commit[2]"], "each");
+  for (let i = 0; i < 3; i++) {
+    j.step(`each_commit[${i}]`, t0 + 790 + i * 40, 0, {}, { item: `c${i}`, index: i }, [`each_commit[${i}].summarise`], "each");
+    j.step(`each_commit[${i}].summarise`, t0 + 800 + i * 40, 8000 + i * 700, { commit: `c${i}` }, { summary: "ok" }, i === 2 ? ["join"] : []);
+  }
   j.step("join", t0 + 10310, 10, {}, {}, ["draft"]);
   j.step("draft", t0 + 10330, 21000, { summaries: 3 }, { notes: "## Faster boards\n…" }, ["ask"]);
   j.started("ask", t0 + 31400, { to: "James", question: "Post these notes?" });

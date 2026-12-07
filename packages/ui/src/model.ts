@@ -126,6 +126,26 @@ export function chipCounts(rows: RunIndexRow[], f: ListFilter): Record<Chip, num
   return c;
 }
 
+/**
+ * A step that hit an unknown outcome waits on a person's answer {step, decision: retry | skip | fail}
+ * (docs/semantics.md, section 6): Retry step works on it, and Event can send the answer.
+ */
+export function isAsking(s: StepView): boolean {
+  const w = s.waitingOn;
+  return s.status === "waiting" && w?.on === "answer" && (w.match?.where as { step?: string } | undefined)?.step === s.step;
+}
+
+/** The engine's "<step>: <message>" with the step in people's words: "each_commit[6].summarise: x" -> "summarise 7: x". */
+export function prettySummary(summary: string): string {
+  const m = /^([a-z][\w.[\]#]*): (.*)$/s.exec(summary);
+  if (!m) return summary;
+  const step = m[1]!;
+  const node = (step.split(".").pop() ?? step).replace(/\[\d+\]$/, "").replace(/_/g, " ");
+  const i = itemIndex(step);
+  const name = node.charAt(0).toUpperCase() + node.slice(1);
+  return `${name}${i !== undefined ? ` ${i + 1}` : ""}: ${m[2]}`;
+}
+
 /** A short form of a run id for headers: the last 6 characters. */
 export const shortRun = (id: string) => `r_${id.slice(-6).toLowerCase()}`;
 
@@ -308,19 +328,23 @@ export interface Row {
   status: StepView["status"];
   /** The steps on this row: one, or several finished For-each items packed onto one lane. */
   steps: StepView[];
-  /** Has For-each items under it: drawn as a thin span. */
+  /** Has For-each items under it: drawn as a thin span over them, its status theirs. */
   container: boolean;
+  span?: [number, number];
   meta?: string; // "11 ✓ 1 ✕ · 4 at once"
 }
 
 const PROBLEM = new Set<StepView["status"]>(["failed", "timed_out", "waiting", "running", "cancelled"]);
-const groupKey = (step: string) => step.replace(/\[\d+\]$/, "");
-const depthOf = (step: string) => step.split("[").length - 1;
+/** An iteration of a For each, `send[3]`: bookkeeping the engine closes at once, not a row of its own. */
+const isIteration = (step: string) => /\]$/.test(step);
+/** Steps of one body node across a For each's iterations: `send[3].fmt` -> `send[].fmt`. */
+const groupKey = (step: string) => step.replace(/\[\d+\](?=[^[]*$)/, "[]");
+const depthOf = (step: string) => (step.match(/\[\d+\]/g) ?? []).length;
+/** The iteration a body step is in (its innermost For each), from 0: `send[3].fmt` -> 3. */
 export const itemIndex = (step: string) => {
-  const m = /\[(\d+)\]$/.exec(step);
-  return m ? Number(m[1]) : undefined;
+  const all = step.match(/\[(\d+)\]/g);
+  return all ? Number(all.at(-1)!.slice(1, -1)) : undefined;
 };
-
 /** "1–4", "5, 6, 8": item numbers from 1, runs of 3 or more as a range. */
 export function itemRanges(ns: number[]): string {
   const s = [...ns].sort((a, b) => a - b);
@@ -374,7 +398,7 @@ export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
   };
 
   for (const s of view.steps) {
-    if (seen.has(s.step)) continue;
+    if (seen.has(s.step) || isIteration(s.step)) continue;
     const depth = depthOf(s.step);
     if (depth === 0) {
       seen.add(s.step);
@@ -406,6 +430,19 @@ export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
     const parent = rows.findLast((r) => r.depth === depth - 1);
     if (parent) {
       parent.container = true;
+      // the For each closes as soon as it starts its iterations: what it shows is its items'
+      const spans = members.filter((m) => m.startedAt).map(span);
+      if (spans.length) {
+        const from = Math.min(...spans.map((x) => x[0]), span(parent.steps[0]!)[0]);
+        const to = Math.max(...spans.map((x) => x[1]), parent.span?.[1] ?? 0);
+        parent.span = [from, to];
+      }
+      for (const st of ["failed", "timed_out", "waiting", "running"] as const) {
+        if (members.some((m) => m.status === st)) {
+          parent.status = st === "timed_out" ? "failed" : st;
+          break;
+        }
+      }
       const ok = members.filter((m) => m.status === "done").length;
       const bad = members.filter((m) => m.status === "failed" || m.status === "timed_out").length;
       const conc = maxConcurrent(members.filter((m) => m.startedAt).map(span));
