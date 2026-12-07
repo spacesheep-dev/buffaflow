@@ -1,0 +1,106 @@
+// The canvas on a page of its own: `vite` then /graph.html. For building it, for stills and for the speed test.
+//   ?graph=<name in testdata/graphs | demo | big>  &mode=view|edit|run  &theme=light|dark  &n=500 (big)
+//   &base=<engine url>&workflow=<id>: load GET /v1/workflows/:id and /v1/node-types, and Save with PUT
+import { testNodeTypes, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@graph-engine/core";
+import { render } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import styles from "../styles.css?inline";
+import { demoGraph, demoStates, demoTypes, gridGraph } from "./fixtures.ts";
+import { GraphCanvas, graphCss, putWorkflow, type GraphMode } from "./index.ts";
+
+const q = new URLSearchParams(location.search);
+const name = q.get("graph") ?? "demo";
+const theme = q.get("theme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+const base = q.get("base");
+const workflow = q.get("workflow");
+const golden = import.meta.glob("../../../../testdata/graphs/*.json", { eager: true, import: "default" }) as Record<string, unknown>;
+const file = (n: string) => golden[`../../../../testdata/graphs/${n}.json`];
+
+interface Loaded {
+  graph: Graph;
+  types: NodeTypeInfo[];
+  states?: Record<string, StepView["status"]>;
+}
+
+function local(): Loaded {
+  if (name === "big") return { graph: gridGraph(Number(q.get("n") ?? 500)), types: demoTypes };
+  if (name === "demo") return { graph: demoGraph(q.get("placed") === "1"), types: demoTypes, states: demoStates };
+  const graph = file(name) as Graph | undefined;
+  if (!graph) throw new Error(`no graph called ${name}`);
+  const host = (file(`${name}.host`) ?? {}) as { nodeTypes?: Record<string, Partial<NodeTypeInfo>> };
+  const lookup = testNodeTypes(host.nodeTypes);
+  const types = [...new Set(graph.nodes.map((n) => n.type))].map((t) => lookup(t)).filter((t): t is NodeTypeInfo => !!t);
+  for (const t of ["test.event", "test.action", "test.approval", "test.value"]) if (!types.some((x) => x.name === t)) types.push(lookup(t)!);
+  return { graph, types };
+}
+
+declare global {
+  interface Window {
+    /** What the page last saved or changed, for the smoke test. */
+    geDemo: { graph?: Graph; saved: Graph[]; changes: number };
+  }
+}
+window.geDemo = { saved: [], changes: 0 };
+
+function Demo() {
+  const [data, setData] = useState<Loaded | undefined>(base && workflow ? undefined : local);
+  const [error, setError] = useState("");
+  const [mode, setMode] = useState<GraphMode>((q.get("mode") as GraphMode) ?? "view");
+  const [sel, setSel] = useState<string | undefined>(q.get("select") ?? undefined);
+  const phone = innerWidth <= 720;
+  useEffect(() => {
+    if (!base || !workflow) return;
+    Promise.all([fetch(`${base}/v1/workflows/${workflow}`).then((r) => r.json()), fetch(`${base}/v1/node-types`).then((r) => r.json())])
+      .then(([w, t]) => setData({ graph: (w as { graph: Graph }).graph, types: (t as { types: NodeTypeInfo[] }).types }))
+      .catch((e: Error) => setError(e.message));
+  }, []);
+  const save = base && workflow ? putWorkflow(base, workflow) : async (g: Graph): Promise<GraphProblem[]> => (window.geDemo.saved.push(g), []);
+  return (
+    <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} style={{ gridTemplateRows: "48px 1fr" }}>
+      <div class="top">
+        <span class="logo">G</span>
+        <span class="crumbs">
+          <span class="ws">Graph canvas</span>
+          <span class="sep">/</span>
+          <span>{workflow ?? name}</span>
+        </span>
+        <span class="chips" style={{ marginLeft: "auto" }}>
+          {(["view", "edit", "run"] as const).map((m) => (
+            <button key={m} class={`chip${mode === m ? " on" : ""}`} onClick={() => setMode(m)}>
+              {m}
+            </button>
+          ))}
+        </span>
+      </div>
+      <div style={{ minHeight: 0, position: "relative" }}>
+        {error ? (
+          <div class="state">{error}</div>
+        ) : data ? (
+          <GraphCanvas
+            graph={data.graph}
+            types={data.types}
+            mode={mode}
+            states={mode === "run" ? data.states : undefined}
+            selected={sel}
+            onSelect={setSel}
+            phone={phone}
+            onChange={(g) => ((window.geDemo.graph = g), window.geDemo.changes++)}
+            onSave={async (g) => {
+              const problems = await save(g);
+              window.geDemo.saved.push(g);
+              return problems;
+            }}
+          />
+        ) : (
+          <div class="state">Loading…</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const style = document.createElement("style");
+style.textContent = styles.replace(":host{", "#app{") + graphCss;
+document.head.append(style);
+if (theme === "dark") document.body.style.background = "#1c2028";
+render(<Demo />, document.getElementById("app")!);

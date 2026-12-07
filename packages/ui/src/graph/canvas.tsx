@@ -1,0 +1,858 @@
+// The graph canvas: one component for looking at a graph (view), changing it (edit) and watching a run on it (run).
+// Nodes are boxes with their ports, execution wires solid, value wires dashed in their type's colour.
+// Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
+// what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
+import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@graph-engine/core";
+import { memo } from "preact/compat";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { stateClass } from "../model.ts";
+import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History } from "./edit.ts";
+import { missingPlaces, type Room } from "./layout.ts";
+import { boxes, buildView, hasState, moveView, NODE_W, STATE, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
+import { Inspector, type Selected } from "./panel.tsx";
+
+export type GraphMode = "view" | "edit" | "run";
+
+export interface GraphCanvasProps {
+  graph: Graph;
+  /** The host's node types (GET /v1/node-types). The flow types are built in. */
+  types: NodeTypeInfo[];
+  /** Default "view". View and run never change the graph. */
+  mode?: GraphMode;
+  /** Run mode: node id -> status. A For each's node takes the worst of its iterations. */
+  states?: Record<string, StepView["status"]>;
+  selected?: string;
+  /** undefined: the background was clicked. */
+  onSelect?: (node: string | undefined) => void;
+  /** A phone looks and doesn't edit: "edit" falls back to "view". */
+  phone?: boolean;
+  /** Edit mode: every change, positions too. */
+  onChange?: (graph: Graph) => void;
+  /** Edit mode: the Save button and ⌘S. Rejecting shows the error and keeps the changes unsaved. */
+  onSave?: (graph: Graph) => Promise<GraphProblem[] | void>;
+}
+
+const EMPTY: View = { nodes: [], byId: new Map(), wires: [], bounds: { x: 0, y: 0, w: 0, h: 0 } };
+/** Port labels are 11.5 px at 100%: the canvas never opens a graph smaller than this, it starts at the start. */
+const READABLE_K = 0.96;
+const MIN_K = 0.08;
+const MAX_K = 2.5;
+const GRID = 20;
+const SNAP_PX = 26;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const portKey = (p: VPort) => `${p.side}|${p.add ? "+add" : p.name}`;
+
+interface NodeProblems {
+  errors: number;
+  warnings: number;
+  text: string;
+  ports: Map<string, GraphProblem["severity"]>;
+}
+
+type Gesture =
+  | { kind: "pan"; sx: number; sy: number; ox: number; oy: number; moved: boolean }
+  | { kind: "node"; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; at: Point }
+  | { kind: "link"; from: End; cands: { end: End; x: number; y: number; ok: boolean }[]; snap: End | undefined }
+  | { kind: "pinch"; d: number; k: number }
+  | { kind: "mini" };
+
+interface Link {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  exec: boolean;
+  type: string | undefined;
+  from: string; // "<node>|<port key>"
+  snap: string | undefined;
+}
+
+export function GraphCanvas(p: GraphCanvasProps) {
+  const mode: GraphMode = p.phone && p.mode === "edit" ? "view" : (p.mode ?? "view");
+  const edit = mode === "edit";
+  const lookup = useMemo(() => typeLookup(p.types), [p.types]);
+
+  // ---- the graph: the prop, and in edit mode its undo history. Nodes without a place get one once the canvas
+  // knows its size (below), written into the graph so that what is saved is what was seen. ----
+  const [room, setRoom] = useState<Room | null>(null);
+  const [hist, setHist] = useState<History>(() => startHistory(p.graph));
+  const [savedGraph, setSavedGraph] = useState<Graph>(hist.now);
+  const histRef = useRef(hist);
+  histRef.current = hist;
+  const ours = useRef<Graph>(p.graph); // the prop we last saw, or the change we last sent up
+  const goHome = useRef(true); // show the graph from its start, once it has places
+  const placed = useRef<Graph | null>(null);
+  useEffect(() => {
+    if (p.graph === ours.current) return;
+    ours.current = p.graph;
+    setHist(startHistory(p.graph));
+    setSavedGraph(p.graph);
+    moved.current = false;
+    goHome.current = true;
+  }, [p.graph]);
+  const graph = hist.now;
+
+  const [sel, setSel] = useState<Selected>(p.selected ? { node: p.selected } : {});
+  const selRef = useRef(sel);
+  selRef.current = sel;
+  useEffect(() => {
+    if (p.selected !== selRef.current.node) setSel(p.selected ? { node: p.selected } : {});
+  }, [p.selected]);
+  const select = (s: Selected) => {
+    if (s.node !== selRef.current.node) p.onSelect?.(s.node);
+    setSel(s);
+  };
+
+  const setGraph = (h: History, s?: Selected) => {
+    if (h === histRef.current) return;
+    histRef.current = h;
+    ours.current = h.now;
+    setHist(h);
+    if (s) select(s);
+    p.onChange?.(h.now);
+  };
+  const change = (g: Graph, s?: Selected) => setGraph(commit(histRef.current, g), s);
+
+  // ---- the picture ----
+  const [statePos, setStatePos] = useState<Point | undefined>();
+  const [dragAt, setDragAt] = useState<Map<string, Point> | null>(null);
+  useLayoutEffect(() => {
+    if (!room) return;
+    const g = hist.now;
+    const next = moveNodes(g, missingPlaces(g, boxes(g, lookup, edit), room));
+    if (next === g) return void (placed.current = g);
+    const h = { ...histRef.current, now: next };
+    histRef.current = h;
+    setHist(h);
+    if (savedGraph === g) setSavedGraph(next);
+  }, [room, hist.now, lookup, edit]);
+  const at = useMemo(() => {
+    const m = hasState(graph) ? missingPlaces(graph, boxes(graph, lookup, edit)) : new Map<string, Point>();
+    for (const k of [...m.keys()]) if (k !== STATE) m.delete(k);
+    if (statePos) m.set(STATE, statePos);
+    return m;
+  }, [graph, lookup, edit, statePos]);
+  const still = useMemo(() => buildView(graph, lookup, at, edit), [graph, lookup, at, edit]);
+  const ready = room !== null && graph.nodes.every((n) => n?.at || typeof n?.id !== "string");
+  const view = useMemo(() => (!ready ? EMPTY : dragAt ? moveView(still, dragAt) : still), [still, dragAt, ready]);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  /** Edit mode's side panel is open: something that is still in the graph is selected. */
+  const side = edit && (sel.node !== undefined || sel.wire !== undefined) && (sel.wire !== undefined ? still.wires.some((w) => w.index === sel.wire) : still.byId.has(sel.node!));
+
+  const problems = useMemo(() => (edit ? checkGraph(graph, lookup) : []), [graph, lookup, edit]);
+  const { byNode, byWire } = useMemo(() => {
+    const byNode = new Map<string, NodeProblems>();
+    const byWire = new Map<string, GraphProblem["severity"]>();
+    for (const pr of problems) {
+      if (pr.wire && (pr.severity === "error" || !byWire.has(pr.wire))) byWire.set(pr.wire, pr.severity);
+      if (!pr.node) continue;
+      let n = byNode.get(pr.node);
+      if (!n) byNode.set(pr.node, (n = { errors: 0, warnings: 0, text: "", ports: new Map() }));
+      if (pr.severity === "error") n.errors++;
+      else n.warnings++;
+      n.text += (n.text ? "\n" : "") + pr.message;
+      if (pr.port && (pr.severity === "error" || !n.ports.has(pr.port))) n.ports.set(pr.port, pr.severity);
+    }
+    return { byNode, byWire };
+  }, [problems]);
+  const errorCount = problems.filter((x) => x.severity === "error").length;
+
+  // ---- the transform: kept out of render ----
+  const root = useRef<HTMLDivElement>(null);
+  const world = useRef<HTMLDivElement>(null);
+  const pct = useRef<HTMLSpanElement>(null);
+  const mini = useRef<HTMLCanvasElement>(null);
+  const miniV = useRef<HTMLDivElement>(null);
+  const miniMap = useRef({ s: 1, ox: 0, oy: 0 });
+  const tf = useRef({ x: 0, y: 0, k: 1 });
+  const moved = useRef(false); // has the person panned or zoomed: then a resize leaves the view alone
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const paint = useCallback(() => {
+    const t = tf.current;
+    const el = root.current;
+    if (!el || !world.current) return;
+    world.current.style.transform = `translate3d(${t.x}px,${t.y}px,0) scale(${t.k})`;
+    const g = GRID * t.k * (t.k < 0.5 ? 4 : 1);
+    el.style.backgroundSize = `${g}px ${g}px`;
+    el.style.backgroundPosition = `${t.x}px ${t.y}px`;
+    if (pct.current) pct.current.textContent = `${Math.round(t.k * 100)}%`;
+    const v = miniV.current;
+    if (v) {
+      const m = miniMap.current;
+      v.style.transform = `translate(${(-t.x / t.k - m.ox) * m.s}px,${(-t.y / t.k - m.oy) * m.s}px)`;
+      v.style.width = `${(el.clientWidth / t.k) * m.s}px`;
+      v.style.height = `${(el.clientHeight / t.k) * m.s}px`;
+    }
+  }, []);
+  /** A layer of its own while it moves (no repaint per frame), given back after, so text is sharp at any zoom. */
+  const moving = useCallback(() => {
+    const el = root.current;
+    if (!el) return;
+    el.classList.add("moving");
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => el.classList.remove("moving"), 180);
+  }, []);
+  const zoomAt = useCallback((px: number, py: number, k: number) => {
+    const t = tf.current;
+    const nk = clamp(k, MIN_K, MAX_K);
+    t.x = px - ((px - t.x) * nk) / t.k;
+    t.y = py - ((py - t.y) * nk) / t.k;
+    t.k = nk;
+    moved.current = true;
+    moving();
+    paint();
+  }, []);
+  const padOf = (el: HTMLElement) => (el.clientWidth < 600 ? 24 : 64);
+  const widthOf = (el: HTMLElement) => Math.max(el.clientWidth - (el.classList.contains("has-side") ? 320 : 0), 120);
+  /** The height nodes may use: the strip the zoom buttons and legend sit in is left free. */
+  const heightOf = (el: HTMLElement) => Math.max(el.clientHeight - (el.clientWidth < 600 ? 64 : 48), 120);
+  /** The whole graph in view, however small that makes it: the Fit button and F. */
+  const fit = useCallback(() => {
+    const el = root.current;
+    if (!el || !el.clientWidth) return;
+    const b = viewRef.current.bounds;
+    const w = widthOf(el);
+    const h = heightOf(el);
+    const pad = padOf(el);
+    const k = clamp(Math.min((w - pad * 2) / Math.max(b.w, 1), (h - pad * 2) / Math.max(b.h, 1)), MIN_K, 1.15);
+    tf.current = { k, x: (w - b.w * k) / 2 - b.x * k, y: (h - b.h * k) / 2 - b.y * k };
+    paint();
+  }, []);
+  /**
+   * How a graph opens: as big as fits, but never so small that port labels can't be read. A graph that doesn't
+   * fit at that size fills the width (or the height) if it can, starts at its start (the event node in view),
+   * and is panned, not shrunk.
+   */
+  const home = useCallback(() => {
+    const el = root.current;
+    if (!el || !el.clientWidth) return;
+    const v = viewRef.current;
+    const b = v.bounds;
+    const w = widthOf(el);
+    const h = heightOf(el);
+    const pad = padOf(el);
+    const cap = el.clientWidth < 600 ? 1.5 : 1.15;
+    const kw = (w - pad * 2) / Math.max(b.w, 1);
+    const kh = (h - pad * 2) / Math.max(b.h, 1);
+    let k = Math.min(kw, kh, cap);
+    if (k < READABLE_K) {
+      // it will be panned. One long way only (a phone's single column): fill the other way. Else just readable.
+      const long = 1.5;
+      k = kw >= READABLE_K && kh < READABLE_K / long ? Math.min(kw, cap) : kh >= READABLE_K && kw < READABLE_K / long ? Math.min(kh, cap) : READABLE_K;
+    }
+    const first = v.nodes.find((n) => n.kind === "event") ?? v.nodes[0];
+    const along = (size: number, room: number, lo: number, at: number) => {
+      if (size * k <= room - pad * 2 + 0.5) return (room - size * k) / 2 - lo * k; // fits: centred
+      // doesn't: the start in view, a third of the way in, without showing empty space before the graph
+      return clamp(room / 3 - at * k, room - pad - (lo + size) * k, pad - lo * k);
+    };
+    tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0), y: along(b.h, h, b.y, first ? first.y + first.h / 2 : 0) };
+    paint();
+  }, []);
+  const centre = (n: VNode) => {
+    const el = root.current!;
+    const t = tf.current;
+    t.x = el.clientWidth / 2 - (n.x + n.w / 2) * t.k;
+    t.y = el.clientHeight / 2 - (n.y + n.h / 2) * t.k;
+    moved.current = true;
+    paint();
+  };
+  const toWorld = (cx: number, cy: number): Point => {
+    const r = root.current!.getBoundingClientRect();
+    const t = tf.current;
+    return { x: (cx - r.left - t.x) / t.k, y: (cy - r.top - t.y) / t.k };
+  };
+
+  // the size it has: for the first layout, and to keep the graph in view until the person moves it
+  useLayoutEffect(() => {
+    const el = root.current!;
+    const measure = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
+      const pad = padOf(el);
+      setRoom((r) => r ?? { w: (widthOf(el) - pad * 2) / READABLE_K, h: (heightOf(el) - pad * 2) / READABLE_K });
+      if (moved.current) paint();
+      else home();
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    measure();
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (goHome.current && ready && placed.current === graph) {
+      goHome.current = false;
+      home();
+    }
+  });
+  useLayoutEffect(() => {
+    if (!moved.current && ready) home();
+  }, [side]);
+
+  // the minimap: every node as a dot of its colour
+  const miniSig = useRef<unknown[]>([]);
+  useLayoutEffect(() => {
+    const c = mini.current;
+    const el = root.current;
+    if (!c || !el) return;
+    const theme = (el.closest("[data-theme]") as HTMLElement | null)?.dataset.theme;
+    const sig = [view, p.states, theme, c.clientWidth];
+    if (sig.every((v, i) => v === miniSig.current[i])) return;
+    miniSig.current = sig;
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    c.width = W * dpr;
+    c.height = H * dpr;
+    const b = view.bounds;
+    const s = Math.min((W - 12) / Math.max(b.w, 1), (H - 12) / Math.max(b.h, 1), 0.25);
+    const m = (miniMap.current = { s, ox: b.x - (W / s - b.w) / 2, oy: b.y - (H / s - b.h) / 2 });
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const css = getComputedStyle(el);
+    const colour = (name: string) => css.getPropertyValue(name).trim() || "#888";
+    const fill: Record<string, string> = { "s-done": colour("--ok"), "s-failed": colour("--bad"), "s-waiting": colour("--warn"), "s-running": colour("--brand"), "s-idle": colour("--idle") };
+    const plain = colour("--border-strong");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    for (const n of view.nodes) {
+      const st = mode === "run" ? p.states?.[n.id] : undefined;
+      ctx.fillStyle = mode === "run" ? fill[stateClass(st ?? "not_run")]! : byNode.get(n.id)?.errors ? fill["s-failed"]! : n.id === sel.node ? fill["s-running"]! : plain;
+      ctx.fillRect((n.x - m.ox) * s, (n.y - m.oy) * s, Math.max(n.w * s, 2), Math.max(n.h * s, 2));
+    }
+    paint();
+  });
+
+  // ---- pointer: pan, pinch, drag a node, drag a wire ----
+  const gesture = useRef<Gesture | null>(null);
+  const pointers = useRef(new Map<number, Point>());
+  const [link, setLink] = useState<Link | null>(null);
+  const [can, setCan] = useState<Set<string> | null>(null);
+  const raf = useRef(0);
+  const frame = (fn: () => void) => {
+    cancelAnimationFrame(raf.current);
+    raf.current = requestAnimationFrame(fn);
+  };
+
+  const onDown = (e: PointerEvent) => {
+    const t = e.target as Element;
+    if (t.closest(".gc-bar,.gc-zoom,.gc-pop,.gc-side,.gc-legend")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const el = root.current!;
+    el.focus({ preventScroll: true });
+    setPop(null);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    el.setPointerCapture(e.pointerId);
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()] as [Point, Point];
+      gesture.current = { kind: "pinch", d: Math.hypot(a.x - b.x, a.y - b.y), k: tf.current.k };
+      setDragAt(null);
+      setLink(null);
+      setCan(null);
+      return;
+    }
+    if (t.closest(".gc-mini")) {
+      gesture.current = { kind: "mini" };
+      miniTo(e.clientX, e.clientY);
+      return;
+    }
+    const v = viewRef.current;
+    const nodeEl = t.closest("[data-node]") as HTMLElement | null;
+    const node = nodeEl ? v.byId.get(nodeEl.dataset.node!) : undefined;
+    const portEl = edit ? (t.closest("[data-port]") as HTMLElement | null) : null;
+    const wireEl = t.closest("[data-wire]") as HTMLElement | null;
+    if (node && portEl) {
+      const port = [...node.ins, ...node.outs].find((q) => portKey(q) === portEl.dataset.port);
+      if (port) return startLink({ node, port });
+    }
+    if (node) {
+      select({ node: node.id });
+      gesture.current = edit ? { kind: "node", id: node.id, sx: e.clientX, sy: e.clientY, ox: node.x, oy: node.y, moved: false, at: { x: node.x, y: node.y } } : null;
+      return;
+    }
+    if (wireEl && edit) {
+      select({ wire: Number(wireEl.dataset.wire) });
+      gesture.current = null;
+      return;
+    }
+    gesture.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: tf.current.x, oy: tf.current.y, moved: false };
+  };
+
+  const startLink = (from: End) => {
+    const v = viewRef.current;
+    const g = histRef.current.now;
+    const out = from.port.side === "out";
+    // every port on the other side, and whether the wire may land there: the nearest one decides, so a wire
+    // let go on a port it can't take never slips to the port beside it
+    const cands: { end: End; x: number; y: number; ok: boolean }[] = [];
+    const keys = new Set<string>();
+    for (const node of v.nodes) {
+      for (const port of out ? node.ins : node.outs) {
+        const end = { node, port };
+        const ok = canConnect(v, g, out ? from : end, out ? end : from) === undefined;
+        cands.push({ end, x: node.x + port.dx, y: node.y + port.dy, ok });
+        if (ok) keys.add(`${node.id}|${portKey(port)}`);
+      }
+    }
+    gesture.current = { kind: "link", from, cands, snap: undefined };
+    setCan(keys);
+    const x = from.node.x + from.port.dx;
+    const y = from.node.y + from.port.dy;
+    setLink({ x1: x, y1: y, x2: x, y2: y, exec: from.port.exec, type: from.port.type, from: `${from.node.id}|${portKey(from.port)}`, snap: undefined });
+  };
+
+  const miniTo = (cx: number, cy: number) => {
+    const r = mini.current!.getBoundingClientRect();
+    const m = miniMap.current;
+    const el = root.current!;
+    const t = tf.current;
+    t.x = el.clientWidth / 2 - ((cx - r.left) / m.s + m.ox) * t.k;
+    t.y = el.clientHeight / 2 - ((cy - r.top) / m.s + m.oy) * t.k;
+    moved.current = true;
+    moving();
+    paint();
+  };
+
+  const onMove = (e: PointerEvent) => {
+    const g = gesture.current;
+    if (!pointers.current.has(e.pointerId) || !g) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (g.kind === "pinch") {
+      const [a, b] = [...pointers.current.values()] as [Point, Point];
+      if (!b) return;
+      const r = root.current!.getBoundingClientRect();
+      zoomAt((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top, (g.k * Math.hypot(a.x - b.x, a.y - b.y)) / Math.max(g.d, 1));
+    } else if (g.kind === "mini") miniTo(e.clientX, e.clientY);
+    else if (g.kind === "pan") {
+      if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 3) return;
+      if (!g.moved) root.current!.classList.add("panning");
+      g.moved = moved.current = true;
+      tf.current.x = g.ox + e.clientX - g.sx;
+      tf.current.y = g.oy + e.clientY - g.sy;
+      moving();
+      paint();
+    } else if (g.kind === "node") {
+      if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 3) return;
+      // every wire is redrawn while a node moves: past a few hundred, smooth dashes cost more than a frame, so they are drawn plain until it lands
+      if (!g.moved && view.wires.length > 200) root.current!.classList.add("dragging");
+      g.moved = true;
+      g.at = { x: Math.round(g.ox + (e.clientX - g.sx) / tf.current.k), y: Math.round(g.oy + (e.clientY - g.sy) / tf.current.k) };
+      frame(() => setDragAt(new Map([[g.id, g.at]])));
+    } else {
+      const w = toWorld(e.clientX, e.clientY);
+      const reach = SNAP_PX / tf.current.k;
+      let best: (typeof g.cands)[number] | undefined;
+      let bestD = reach;
+      for (const c of g.cands) {
+        const d = Math.hypot(c.x - w.x, c.y - w.y);
+        if (d < bestD) (bestD = d), (best = c);
+      }
+      if (best && !best.ok) best = undefined;
+      else if (!best) {
+        // anywhere else on a node that has one place for it will do
+        const over = viewRef.current.nodes.find((n) => w.x >= n.x && w.x <= n.x + n.w && w.y >= n.y && w.y <= n.y + n.h);
+        const on = over ? g.cands.filter((c) => c.ok && c.end.node.id === over.id) : [];
+        if (on.length === 1) best = on[0];
+      }
+      g.snap = best?.end;
+      const x = best ? best.x : w.x;
+      const y = best ? best.y : w.y;
+      const snap = best ? `${best.end.node.id}|${portKey(best.end.port)}` : undefined;
+      frame(() => setLink((l) => (l ? { ...l, x2: x, y2: y, snap } : l)));
+    }
+  };
+
+  const onUp = (e: PointerEvent) => {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const g = gesture.current;
+    if (g?.kind === "pinch") {
+      if (pointers.current.size === 0) gesture.current = null;
+      return;
+    }
+    gesture.current = null;
+    cancelAnimationFrame(raf.current);
+    root.current!.classList.remove("panning", "dragging");
+    if (!g) return;
+    if (g.kind === "pan" && !g.moved && e.type === "pointerup") select({});
+    else if (g.kind === "node") {
+      setDragAt(null);
+      if (!g.moved || e.type !== "pointerup") return;
+      if (g.id === STATE) setStatePos(g.at);
+      else change(moveNodes(histRef.current.now, new Map([[g.id, g.at]])));
+    } else if (g.kind === "link") {
+      setLink(null);
+      setCan(null);
+      if (!g.snap || e.type !== "pointerup") return;
+      const out = g.from.port.side === "out";
+      const next = connect(histRef.current.now, out ? g.from : g.snap, out ? g.snap : g.from);
+      change(next, { wire: next.wires.length - 1 });
+    }
+  };
+
+  // wheel: two fingers pan, pinch or ⌘-wheel zooms. Not passive, so the page behind doesn't scroll.
+  useEffect(() => {
+    const el = root.current!;
+    const onWheel = (e: WheelEvent) => {
+      if ((e.target as Element).closest(".gc-pop,.gc-side")) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomAt(e.clientX - r.left, e.clientY - r.top, tf.current.k * Math.exp(-e.deltaY * 0.01));
+      else {
+        tf.current.x -= e.deltaX;
+        tf.current.y -= e.deltaY;
+        moved.current = true;
+        moving();
+        paint();
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // ---- keys ----
+  const [pop, setPop] = useState<"add" | "problems" | null>(null);
+  const [query, setQuery] = useState("");
+  const [saving, setSaving] = useState<"idle" | "saving" | "failed">("idle");
+  const [saveError, setSaveError] = useState("");
+  const dirty = graph !== savedGraph;
+
+  const save = async () => {
+    if (!edit || !p.onSave || saving === "saving") return;
+    const g = histRef.current.now;
+    setSaving("saving");
+    try {
+      await p.onSave(g);
+      setSavedGraph(g);
+      setSaving("idle");
+    } catch (err) {
+      setSaveError((err as Error).message || "It didn't save");
+      setSaving("failed");
+    }
+  };
+  const remove = () => {
+    const s = selRef.current;
+    const g = histRef.current.now;
+    if (s.wire !== undefined) change(removeWire(g, s.wire), {});
+    else if (s.node !== undefined && s.node !== STATE) change(removeNode(g, s.node), {});
+  };
+  const zoomBy = (f: number) => {
+    const el = root.current!;
+    zoomAt(el.clientWidth / 2, el.clientHeight / 2, tf.current.k * f);
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    const cmd = e.metaKey || e.ctrlKey;
+    const key = e.key;
+    const done = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (key === "Escape" && pop) return done(), setPop(null), root.current!.focus({ preventScroll: true });
+    if (t.closest("input,textarea,select")) {
+      if (cmd && key.toLowerCase() === "s" && edit) done(), (t as HTMLInputElement).blur(), void Promise.resolve().then(save);
+      return;
+    }
+    if (cmd && key.toLowerCase() === "z" && edit) return done(), setGraph(e.shiftKey ? redo(histRef.current) : undo(histRef.current), {});
+    if (cmd && key.toLowerCase() === "y" && edit) return done(), setGraph(redo(histRef.current), {});
+    if (cmd && key.toLowerCase() === "s" && edit) return done(), void save();
+    if (cmd) return;
+    if ((key === "Delete" || key === "Backspace") && edit) return done(), remove();
+    if (key === "Escape") {
+      if (selRef.current.node !== undefined || selRef.current.wire !== undefined) return done(), select({});
+      return;
+    }
+    if (key === "f" || key === "0") return done(), fit();
+    if (key === "+" || key === "=") return done(), zoomBy(1.25);
+    if (key === "-" || key === "_") return done(), zoomBy(0.8);
+    if (key === "n" && edit) return done(), setPop("add");
+    const arrow = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[key];
+    if (!arrow) return;
+    done();
+    const [dx, dy] = arrow as [number, number];
+    const n = selRef.current.node !== undefined ? viewRef.current.byId.get(selRef.current.node) : undefined;
+    if (edit && n) {
+      // arrows move the selected node: a grid step, or one pixel with Shift
+      const step = e.shiftKey ? 1 : GRID;
+      const to = { x: n.x + dx * step, y: n.y + dy * step };
+      if (n.id === STATE) setStatePos(to);
+      else change(moveNodes(histRef.current.now, new Map([[n.id, to]])));
+    } else if (n && !edit) {
+      // looking: arrows step to the nearest node that way
+      let best: VNode | undefined;
+      let bestD = Infinity;
+      for (const m of viewRef.current.nodes) {
+        const ax = m.x + m.w / 2 - (n.x + n.w / 2);
+        const ay = m.y + m.h / 2 - (n.y + n.h / 2);
+        const along = ax * dx + ay * dy;
+        const across = Math.abs(ax * dy) + Math.abs(ay * dx);
+        if (m === n || along <= 0) continue;
+        const d = along + across * 2;
+        if (d < bestD) (bestD = d), (best = m);
+      }
+      if (best) {
+        select({ node: best.id });
+        centre(best);
+      }
+    } else {
+      tf.current.x -= dx * 60;
+      tf.current.y -= dy * 60;
+      moved.current = true;
+      paint();
+    }
+  };
+
+  // ---- the add-node list ----
+  const palette = useMemo(() => {
+    const seen = new Set<string>();
+    const all = [...FLOW_NODE_TYPES, ...p.types.filter((t) => t.kind !== "flow")].filter((t) => !seen.has(t.name) && seen.add(t.name));
+    const q = query.trim().toLowerCase();
+    const hit = all.filter((t) => !q || t.name.toLowerCase().includes(q) || typeTitle(t.name).toLowerCase().includes(q));
+    const groups = new Map<string, NodeTypeInfo[]>();
+    for (const t of hit) {
+      const g = t.kind === "flow" ? "Flow" : t.name.includes(".") ? t.name.split(".")[0]! : "Other";
+      groups.set(g, [...(groups.get(g) ?? []), t]);
+    }
+    return [...groups];
+  }, [p.types, query]);
+  const add = (t: NodeTypeInfo) => {
+    const el = root.current!;
+    const c = toWorld(el.getBoundingClientRect().left + el.clientWidth / 2, el.getBoundingClientRect().top + el.clientHeight / 2);
+    const at = { x: Math.round((c.x - NODE_W / 2) / GRID) * GRID, y: Math.round((c.y - 40) / GRID) * GRID };
+    while (viewRef.current.nodes.some((n) => Math.abs(n.x - at.x) < 12 && Math.abs(n.y - at.y) < 12)) (at.x += GRID), (at.y += GRID);
+    const r = addNode(histRef.current.now, t, at);
+    change(r.graph, { node: r.id });
+    setPop(null);
+    setQuery("");
+    el.focus({ preventScroll: true });
+  };
+  const addField = () => {
+    const g = histRef.current.now;
+    const fields = g.state ?? [];
+    change({ ...g, state: [...fields, { name: `field_${fields.length + 1}`, type: "string" }] }, { node: STATE });
+    setPop(null);
+  };
+
+  const legendTypes = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const w of still.wires) if (!w.exec && w.type && out.size < 5 && typeClass(w.type) !== "t-any") out.set(w.type.split("<")[0]!, typeClass(w.type));
+    return [...out];
+  }, [still]);
+
+  const cls = `gc ${mode}${p.phone ? " phone" : ""}${link ? " linking" : ""}${side ? " has-side" : ""}`;
+
+  return (
+    <div
+      ref={root}
+      class={cls}
+      tabIndex={0}
+      role="application"
+      aria-label={edit ? "Graph editor" : "Graph"}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      onKeyDown={onKey}
+    >
+      <div class="gc-world" ref={world}>
+        <Wires view={view} sel={sel.wire} edit={edit} byWire={byWire} states={mode === "run" ? p.states : undefined} />
+        {link && (
+          <svg class="gc-wires">
+            <path class={`gw temp ${link.exec ? "exec" : `data ${typeClass(link.type)}`}${link.snap ? "" : " no"}`} d={wirePath(link.x1, link.y1, link.x2, link.y2)} />
+          </svg>
+        )}
+        {view.nodes.map((n) => (
+          <NodeBox
+            key={n.id}
+            n={n}
+            sel={sel.node === n.id}
+            status={mode === "run" ? stateClass(p.states?.[n.id] ?? "not_run") : ""}
+            prob={byNode.get(n.id)}
+            can={can}
+            src={link && link.from.startsWith(n.id + "|") ? link.from : undefined}
+            snap={link?.snap?.startsWith(n.id + "|") ? link.snap : undefined}
+          />
+        ))}
+      </div>
+      {ready && view.nodes.length === 0 && <div class="gc-empty">{edit ? "Nothing here yet. Add a node to start: every graph begins with one event." : "This graph has no nodes."}</div>}
+
+      {edit && (
+        <div class="gc-bar">
+          <button class="btn" onClick={() => setPop(pop === "add" ? null : "add")} aria-expanded={pop === "add"}>
+            + Node <kbd>N</kbd>
+          </button>
+          <button class="btn" disabled={!hist.past.length} onClick={() => setGraph(undo(histRef.current), {})} title="Undo (⌘Z)">
+            Undo
+          </button>
+          <button class="btn" disabled={!hist.future.length} onClick={() => setGraph(redo(histRef.current), {})} title="Redo (⇧⌘Z)">
+            Redo
+          </button>
+          <button class={`btn${errorCount ? " has-bad" : problems.length ? " has-warn" : ""}`} onClick={() => setPop(pop === "problems" ? null : "problems")} aria-expanded={pop === "problems"}>
+            {problems.length === 0 ? "No problems" : `${problems.length} problem${problems.length === 1 ? "" : "s"}`}
+          </button>
+          {p.onSave && (
+            <button class="btn primary" disabled={!dirty || saving === "saving"} onClick={() => void save()}>
+              {saving === "saving" ? "Saving…" : "Save"} <kbd>⌘S</kbd>
+            </button>
+          )}
+          {p.onSave && <span class={`note${saving === "failed" ? " bad" : ""}`} role="status">{saving === "failed" ? `Not saved: ${saveError}` : dirty ? "Unsaved changes" : "Saved"}</span>}
+        </div>
+      )}
+      {edit && pop === "add" && (
+        <div class="gc-pop" onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}>
+          <input type="text" placeholder="Find a node type" aria-label="Find a node type" value={query} onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)} ref={(el) => el?.focus()} />
+          <div class="items">
+            {palette.map(([group, list]) => (
+              <div key={group}>
+                <div class="grp">{group}</div>
+                {list.map((t) => (
+                  <button key={t.name} class={`it k-${t.kind}`} onClick={() => add(t)}>
+                    <i class="gn-k" />
+                    {typeTitle(t.name)}
+                    <span class="mono">{t.name}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {(!query.trim() || "state field".includes(query.trim().toLowerCase())) && (
+              <div>
+                <div class="grp">State</div>
+                <button class="it k-state" onClick={addField}>
+                  <i class="gn-k" />
+                  State field
+                  <span class="mono">kept by the run</span>
+                </button>
+              </div>
+            )}
+            {palette.length === 0 && query.trim() && <div class="none">No node type matches “{query.trim()}”.</div>}
+          </div>
+        </div>
+      )}
+      {edit && pop === "problems" && (
+        <div class="gc-pop">
+          <div class="items">
+            {problems.length === 0 && <div class="none">Nothing is wrong with this graph.</div>}
+            {problems.map((pr, i) => (
+              <button
+                key={i}
+                class="it prob"
+                onClick={() => {
+                  const w = pr.wire ? still.wires.find((x) => x.name === pr.wire) : undefined;
+                  const n = pr.node ? still.byId.get(pr.node) : w?.to;
+                  if (n) centre(n);
+                  select(pr.node && n ? { node: n.id } : w ? { wire: w.index } : {});
+                  setPop(null);
+                }}
+              >
+                <span class={`dot ${pr.severity === "error" ? "s-failed" : "s-waiting"}`} />
+                <span>{pr.message}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {side && <Inspector graph={graph} view={still} sel={sel} lookup={lookup} problems={problems} apply={change} close={() => select({})} />}
+
+      <div class="gc-legend">
+        <span>
+          <svg width="22" height="6">
+            <path d="M1 3H21" class="gw exec" />
+          </svg>
+          runs next
+        </span>
+        <span class="t-any">
+          <svg width="22" height="6">
+            <path d="M1 3H21" class="gw data" />
+          </svg>
+          value
+        </span>
+        {legendTypes.map(([name, c]) => (
+          <span key={name} class={c}>
+            <i />
+            {name}
+          </span>
+        ))}
+      </div>
+      <div class="gc-zoom">
+        <button class="btn" onClick={() => zoomBy(0.8)} aria-label="Zoom out">
+          −
+        </button>
+        <span class="pct" ref={pct}>
+          100%
+        </span>
+        <button class="btn" onClick={() => zoomBy(1.25)} aria-label="Zoom in">
+          +
+        </button>
+        <button class="btn" onClick={fit} title="Fit (F)">
+          Fit
+        </button>
+      </div>
+      <div class="gc-mini" aria-hidden="true">
+        <canvas ref={mini} />
+        <div class="gc-mini-v" ref={miniV} />
+      </div>
+    </div>
+  );
+}
+
+const Wires = memo(function Wires({ view, sel, edit, byWire, states }: { view: View; sel: number | undefined; edit: boolean; byWire: Map<string, GraphProblem["severity"]>; states: GraphCanvasProps["states"] }) {
+  const path = (w: VWire) => wirePath(w.from.x + w.fromPort.dx, w.from.y + w.fromPort.dy, w.to.x + w.toPort.dx, w.to.y + w.toPort.dy);
+  const ran = (w: VWire) => !!states && w.exec && states[w.from.id] === "done" && !!states[w.to.id] && states[w.to.id] !== "not_run";
+  return (
+    <svg class="gc-wires">
+      {view.wires.map((w) => {
+        const d = path(w);
+        const cls = `gw ${w.exec ? "exec" : `data ${typeClass(w.type)}`}${w.side ? " side" : ""}${ran(w) ? " ran" : ""}${byWire.get(w.name) === "error" ? " bad" : ""}${sel === w.index ? " sel" : ""}`;
+        return edit ? (
+          <g key={w.index}>
+            <path class="gw-hit" d={d} data-wire={w.index} />
+            <path class={cls} d={d} />
+          </g>
+        ) : (
+          <path key={w.index} class={cls} d={d} />
+        );
+      })}
+    </svg>
+  );
+});
+
+interface NodeBoxProps {
+  n: VNode;
+  sel: boolean;
+  status: string;
+  prob: NodeProblems | undefined;
+  can: Set<string> | null;
+  src: string | undefined;
+  snap: string | undefined;
+}
+
+const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: NodeBoxProps) {
+  const port = (q: VPort) => {
+    const key = portKey(q);
+    const full = `${n.id}|${key}`;
+    const sev = prob?.ports.get(q.name);
+    const cls = `gp ${q.side} ${q.exec ? "exec" : `data ${typeClass(q.type)}`}${q.wired ? " wired" : ""}${q.add ? " add" : ""}${q.required ? " req" : ""}${sev === "error" ? " badp" : sev ? " warnp" : ""}${can?.has(full) ? " can" : ""}${src === full ? " src" : ""}${snap === full ? " snap" : ""}`;
+    const title = q.add ? (q.exec ? "Drop a wire here for a new path" : "Drag for a new value port") : `${q.name}${q.exec ? " · execution" : q.type ? ` · ${q.type}` : ""}`;
+    return (
+      <div key={key} class={cls} data-port={key} style={{ top: `${q.dy - 11}px` }} title={title}>
+        <i class="pin" />
+        <span>{q.add ? "+" : q.name}</span>
+      </div>
+    );
+  };
+  const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
+  return (
+    <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text}>
+      <div class="gn-h">
+        {status ? <span class="dot" /> : <i class="gn-k" />}
+        <b>{n.title}</b>
+        {n.kind !== "state" && <span class="gn-id">{n.id}</span>}
+      </div>
+      {n.ins.map(port)}
+      {n.outs.map(port)}
+      {prob && <span class={`gn-b${prob.errors ? "" : " w"}`}>{prob.errors + prob.warnings}</span>}
+    </div>
+  );
+});

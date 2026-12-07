@@ -1,6 +1,6 @@
 // What the canvas draws: each node as a box with its ports at known places, each wire between two of them. Sizes are
 // fixed numbers, so wires and hit tests come from this model alone and nothing is measured in the DOM.
-import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type NodeKind, type NodeTypeInfo, type PortSpec } from "@graph-engine/core";
+import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortSpec } from "@graph-engine/core";
 
 export const NODE_W = 188;
 export const HEAD_H = 34;
@@ -85,8 +85,30 @@ export function hasState(graph: Graph): boolean {
   return (graph.state?.length ?? 0) > 0 || graph.wires.some((w) => w.from?.node === STATE || w.to?.node === STATE);
 }
 
+/** A graph's nodes by id and wires by end, so each node finds its own without reading them all. */
+export interface GraphIndex {
+  nodes: Map<string, GraphNode>;
+  from: Map<string, GraphWire[]>;
+  to: Map<string, GraphWire[]>;
+}
+export function indexGraph(graph: Graph): GraphIndex {
+  const ix: GraphIndex = { nodes: new Map(), from: new Map(), to: new Map() };
+  for (const n of graph.nodes) if (typeof n?.id === "string" && !ix.nodes.has(n.id)) ix.nodes.set(n.id, n);
+  const push = (m: Map<string, GraphWire[]>, k: string, w: GraphWire) => {
+    const l = m.get(k);
+    if (l) l.push(w);
+    else m.set(k, [w]);
+  };
+  for (const w of graph.wires) {
+    if (typeof w?.from?.node !== "string" || typeof w.to?.node !== "string" || typeof w.from.port !== "string" || typeof w.to.port !== "string") continue;
+    push(ix.from, w.from.node, w);
+    push(ix.to, w.to.node, w);
+  }
+  return ix;
+}
+
 /** The ports a node shows: its type's, the ones its wires and values use, and in edit mode the "+" ones. */
-export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean): { ins: VPort[]; outs: VPort[]; kind: NodeKind; known: boolean } {
+export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean, ix: GraphIndex = indexGraph(graph)): { ins: VPort[]; outs: VPort[]; kind: NodeKind; known: boolean } {
   const flow = FLOW_PORTS[node.type];
   const info = flow ? undefined : lookup(node.type);
   const known = !!flow || (!!info && info.kind !== "flow");
@@ -104,20 +126,22 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
   for (const i of (flow ?? (known ? info : undefined))?.inputs ?? []) port(ins, "in", i.name, !!i.execution, i);
   if (flow?.kind === "router") for (const r of routePorts(node)) port(outs, "out", r, true);
   for (const o of (flow ?? (known ? info : undefined))?.outputs ?? []) port(outs, "out", o.name, !!o.execution, o);
-  if (!flow && kind !== "value" && !outs.some((o) => o.name === "then")) port(outs, "out", "then", true);
+  // every action goes on at "then"; shown unless the type lists its own ways out (an approval's yes and no)
+  if (!flow && kind !== "value" && !outs.some((o) => o.exec)) port(outs, "out", "then", true);
   for (const name of Object.keys(node.values ?? {})) {
     if (flow && (name === "routes" || name === "mode" || name === "concurrency")) continue; // settings, not inputs
     port(ins, "in", name, false);
   }
-  for (const w of graph.wires) {
-    if (w?.from?.node === node.id && typeof w.from.port === "string") {
-      port(outs, "out", w.from.port, isExecutionOutput(node, known ? info : undefined, w.from.port)).wired = true;
-    }
-    if (w?.to?.node === node.id && typeof w.to.port === "string") {
-      const src = graph.nodes.find((n) => n.id === w.from?.node);
-      const exec = !!src && isExecutionOutput(src, FLOW_PORTS[src.type] ? undefined : lookup(src.type), w.from.port);
-      port(ins, "in", w.to.port, exec).wired = true;
-    }
+  for (const w of ix.from.get(node.id) ?? []) {
+    port(outs, "out", w.from.port, isExecutionOutput(node, known ? info : undefined, w.from.port)).wired = true;
+  }
+  for (const w of ix.to.get(node.id) ?? []) {
+    const src = ix.nodes.get(w.from.node);
+    const exec = !!src && isExecutionOutput(src, FLOW_PORTS[src.type] ? undefined : lookup(src.type), w.from.port);
+    const had = ins.find((x) => x.name === w.to.port && !x.add);
+    // a port the type lists keeps its kind; one only wires name is whatever its first wire is
+    if (had) had.wired = true;
+    else port(ins, "in", w.to.port, exec).wired = true;
   }
   if (edit) {
     if (flow?.anyIn) port(ins, "in", "+", true, undefined, true);
@@ -143,8 +167,8 @@ function place(n: VNode): void {
 }
 
 /** A node's box and ports, at 0,0: what the layout needs before anything has a place. */
-export function nodeBox(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean): VNode {
-  const { ins, outs, kind, known } = nodePorts(node, graph, lookup, edit);
+export function nodeBox(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean, ix?: GraphIndex): VNode {
+  const { ins, outs, kind, known } = nodePorts(node, graph, lookup, edit, ix);
   const v: VNode = {
     id: node.id, node, type: node.type, kind, flow: FLOW_PORTS[node.type]?.kind, known,
     title: node.label || typeTitle(node.type), x: 0, y: 0, w: NODE_W, h: 0, ins, outs,
@@ -173,12 +197,8 @@ function stateBox(graph: Graph): VNode {
 /** Every box, unplaced: real nodes in graph order, then the state node when the graph has one. */
 export function boxes(graph: Graph, lookup: TypeLookup, edit: boolean): VNode[] {
   const out: VNode[] = [];
-  const seen = new Set<string>();
-  for (const node of graph.nodes) {
-    if (typeof node?.id !== "string" || seen.has(node.id) || node.id === STATE) continue;
-    seen.add(node.id);
-    out.push(nodeBox(node, graph, lookup, edit));
-  }
+  const ix = indexGraph(graph);
+  for (const node of ix.nodes.values()) if (node.id !== STATE) out.push(nodeBox(node, graph, lookup, edit, ix));
   if (hasState(graph)) out.push(stateBox(graph));
   return out;
 }
@@ -211,6 +231,20 @@ export function buildView(graph: Graph, lookup: TypeLookup, at: Map<string, Poin
   });
   const bounds = nodes.length ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
   return { nodes, byId, wires, bounds };
+}
+
+/** The same picture with some nodes moved: only they and their wires are new objects, so the rest isn't redrawn. */
+export function moveView(view: View, to: Map<string, Point>): View {
+  if (!to.size) return view;
+  const byId = new Map<string, VNode>();
+  const nodes = view.nodes.map((n) => {
+    const p = to.get(n.id);
+    const m = p ? { ...n, x: p.x, y: p.y } : n;
+    byId.set(m.id, m);
+    return m;
+  });
+  const wires = view.wires.map((w) => (to.has(w.from.id) || to.has(w.to.id) ? { ...w, from: byId.get(w.from.id)!, to: byId.get(w.to.id)! } : w));
+  return { nodes, byId, wires, bounds: view.bounds };
 }
 
 /** A wire's curve between two pins, as an SVG path: leaves to the right, arrives from the left. */
