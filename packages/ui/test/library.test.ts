@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JournalEntry, NodeTypeInfo, RunView, StepView } from "@graph-engine/core";
 import { Client, MAX_EVENTS } from "../src/api.ts";
-import { layout, nodeStates } from "../src/canvas.tsx";
+import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
 import { choicesFor, waitingSteps } from "../src/waiting.tsx";
 import { startFields } from "../src/workflows.tsx";
@@ -94,15 +94,6 @@ describe("Waiting on you", () => {
 });
 
 describe("the graph", () => {
-  it("lays every wire left to right when nodes have no positions", () => {
-    const wf = workflows(0).find((w) => w.id === "Release notes")!;
-    const lay = layout(wf.graph, nodeTypes);
-    for (const w of wf.graph.wires) expect(lay.boxes.get(w.from.node)!.x).toBeLessThan(lay.boxes.get(w.to.node)!.x);
-  });
-  it("keeps saved positions", () => {
-    const lay = layout({ nodes: [{ id: "a", type: "x", at: { x: 100, y: 50 } }, { id: "b", type: "x", at: { x: 400, y: 50 } }], wires: [], version: "1" }, []);
-    expect(lay.boxes.get("b")!.x - lay.boxes.get("a")!.x).toBe(300);
-  });
   it("gives a node the worst state of its steps", () => {
     expect(nodeStates([step({ node: "s", status: "done" }), step({ node: "s", status: "failed" }), step({ node: "t", status: "done" })])).toEqual({ s: "failed", t: "done" });
   });

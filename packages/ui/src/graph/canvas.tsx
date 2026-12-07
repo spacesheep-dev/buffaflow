@@ -186,6 +186,10 @@ export function GraphCanvas(p: GraphCanvasProps) {
       v.style.width = `${(el.clientWidth / t.k) * m.s}px`;
       v.style.height = `${(el.clientHeight / t.k) * m.s}px`;
     }
+    // the map is for finding your way: with the whole graph in view it only covers nodes
+    const b = viewRef.current.bounds;
+    const allIn = b.x * t.k + t.x >= 0 && b.y * t.k + t.y >= 0 && (b.x + b.w) * t.k + t.x <= el.clientWidth && (b.y + b.h) * t.k + t.y <= el.clientHeight;
+    if (allIn !== el.classList.contains("all-in")) el.classList.toggle("all-in", allIn);
   }, []);
   /** A layer of its own while it moves (no repaint per frame), given back after, so text is sharp at any zoom. */
   const moving = useCallback(() => {
@@ -207,8 +211,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
   }, []);
   const padOf = (el: HTMLElement) => (el.clientWidth < 600 ? 24 : 64);
   const widthOf = (el: HTMLElement) => Math.max(el.clientWidth - (el.classList.contains("has-side") ? 320 : 0), 120);
-  /** The height nodes may use: the strip the zoom buttons and legend sit in is left free. */
-  const heightOf = (el: HTMLElement) => Math.max(el.clientHeight - (el.clientWidth < 600 ? 64 : 48), 120);
+  /** Nodes keep clear of the toolbar (edit) and of the strip the zoom buttons and legend sit in. */
+  const topOf = (el: HTMLElement) => (el.classList.contains("edit") ? 48 : 0);
+  const heightOf = (el: HTMLElement) => Math.max(el.clientHeight - topOf(el) - (el.clientWidth < 600 ? 64 : 52), 120);
+  /** Above and below, where the wires that go round a row run. */
+  const PAD_Y = 30;
   /** The whole graph in view, however small that makes it: the Fit button and F. */
   const fit = useCallback(() => {
     const el = root.current;
@@ -217,8 +224,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const w = widthOf(el);
     const h = heightOf(el);
     const pad = padOf(el);
-    const k = clamp(Math.min((w - pad * 2) / Math.max(b.w, 1), (h - pad * 2) / Math.max(b.h, 1)), MIN_K, 1.15);
-    tf.current = { k, x: (w - b.w * k) / 2 - b.x * k, y: (h - b.h * k) / 2 - b.y * k };
+    const k = clamp(Math.min((w - pad * 2) / Math.max(b.w, 1), (h - PAD_Y * 2) / Math.max(b.h, 1)), MIN_K, 1.15);
+    tf.current = { k, x: (w - b.w * k) / 2 - b.x * k, y: topOf(el) + (h - b.h * k) / 2 - b.y * k };
     paint();
   }, []);
   /**
@@ -234,9 +241,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const w = widthOf(el);
     const h = heightOf(el);
     const pad = padOf(el);
-    const cap = el.clientWidth < 600 ? 1.5 : 1.15;
+    const cap = el.clientWidth < 600 ? 1 : 1.15; // a phone's one column at 100%: two nodes or more on the screen
     const kw = (w - pad * 2) / Math.max(b.w, 1);
-    const kh = (h - pad * 2) / Math.max(b.h, 1);
+    const kh = (h - PAD_Y * 2) / Math.max(b.h, 1);
     let k = Math.min(kw, kh, cap);
     if (k < READABLE_K) {
       // it will be panned. One long way only (a phone's single column): fill the other way. Else just readable.
@@ -244,12 +251,12 @@ export function GraphCanvas(p: GraphCanvasProps) {
       k = kw >= READABLE_K && kh < READABLE_K / long ? Math.min(kw, cap) : kh >= READABLE_K && kw < READABLE_K / long ? Math.min(kh, cap) : READABLE_K;
     }
     const first = v.nodes.find((n) => n.kind === "event") ?? v.nodes[0];
-    const along = (size: number, room: number, lo: number, at: number) => {
+    const along = (size: number, room: number, lo: number, at: number, pad: number) => {
       if (size * k <= room - pad * 2 + 0.5) return (room - size * k) / 2 - lo * k; // fits: centred
       // doesn't: the start in view, a third of the way in, without showing empty space before the graph
       return clamp(room / 3 - at * k, room - pad - (lo + size) * k, pad - lo * k);
     };
-    tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0), y: along(b.h, h, b.y, first ? first.y + first.h / 2 : 0) };
+    tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0, pad), y: topOf(el) + along(b.h, h, b.y, first ? first.y + first.h / 2 : 0, PAD_Y) };
     paint();
   }, []);
   const centre = (n: VNode) => {
@@ -272,7 +279,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const measure = () => {
       if (!el.clientWidth || !el.clientHeight) return;
       const pad = padOf(el);
-      setRoom((r) => r ?? { w: (widthOf(el) - pad * 2) / READABLE_K, h: (heightOf(el) - pad * 2) / READABLE_K });
+      setRoom((r) => r ?? { w: (widthOf(el) - pad * 2) / READABLE_K, h: (heightOf(el) - PAD_Y * 2) / READABLE_K });
       if (moved.current) paint();
       else home();
     };
@@ -293,6 +300,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
 
   // the minimap: every node as a dot of its colour
   const miniSig = useRef<unknown[]>([]);
+  /** On a phone the map starts closed, behind its button: the screen is the graph's. */
+  const [map, setMap] = useState(!p.phone);
   useLayoutEffect(() => {
     const c = mini.current;
     const el = root.current;
@@ -641,7 +650,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     return [...out];
   }, [still]);
 
-  const cls = `gc ${mode}${p.phone ? " phone" : ""}${link ? " linking" : ""}${side ? " has-side" : ""}`;
+  const cls = `gc ${mode}${p.phone ? " phone" : ""}${map ? "" : " no-map"}${link ? " linking" : ""}${side ? " has-side" : ""}`;
 
   return (
     <div
@@ -788,6 +797,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
         <button class="btn" onClick={fit} title="Fit (F)">
           Fit
         </button>
+        {p.phone && (
+          <button class="btn map" onClick={() => setMap((m) => !m)} aria-pressed={map} aria-label={map ? "Hide the map" : "Show the map"}>
+            Map
+          </button>
+        )}
       </div>
       <div class="gc-mini" aria-hidden="true">
         <canvas ref={mini} />
@@ -798,12 +812,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
 }
 
 const Wires = memo(function Wires({ view, sel, edit, byWire, states }: { view: View; sel: number | undefined; edit: boolean; byWire: Map<string, GraphProblem["severity"]>; states: GraphCanvasProps["states"] }) {
-  const path = (w: VWire) => wirePath(w.from.x + w.fromPort.dx, w.from.y + w.fromPort.dy, w.to.x + w.toPort.dx, w.to.y + w.toPort.dy);
   const ran = (w: VWire) => !!states && w.exec && states[w.from.id] === "done" && !!states[w.to.id] && states[w.to.id] !== "not_run";
   return (
     <svg class="gc-wires">
       {view.wires.map((w) => {
-        const d = path(w);
+        const d = w.d;
         const cls = `gw ${w.exec ? "exec" : `data ${typeClass(w.type)}`}${w.side ? " side" : ""}${ran(w) ? " ran" : ""}${byWire.get(w.name) === "error" ? " bad" : ""}${sel === w.index ? " sel" : ""}`;
         return edit ? (
           <g key={w.index}>
