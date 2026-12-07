@@ -292,9 +292,12 @@ export class PgRunStore implements RunStore {
 
   async read(run: RunId, afterSeq = 0, limit?: number): Promise<JournalEntry[]> {
     // One row back, parsed once: far cheaper than a row per entry through the driver.
+    // A page is a seq range, not ORDER BY ... LIMIT: seqs have no gaps (append numbers them), and with a LIMIT a
+    // planner that has no statistics yet (a fresh table, PGlite always) fetches and sorts the whole rest of the
+    // journal for every page: 100,000 entries in pages of 2,000 took 660 ms that way and 40 ms this way.
     const r = await this.db.query<{ j: string | null }>(
       `SELECT '[' || string_agg(entry, ',' ORDER BY seq) || ']' AS j
-       FROM (SELECT entry, seq FROM ${this.s}.journal WHERE run = $1 AND seq > $2 ORDER BY seq LIMIT $3) t`,
+       FROM ${this.s}.journal WHERE run = $1 AND seq > $2::int AND ($3::int IS NULL OR seq <= $2::int + $3::int)`,
       [run, afterSeq, limit ?? null],
     );
     const j = r.rows[0]?.j;
