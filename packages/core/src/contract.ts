@@ -112,8 +112,14 @@ export interface StepRequest {
   deadline: number;
   /** The scope the run was started in (a space id): limits and access are per scope. */
   scope: string;
-  /** Opaque: who the run acts as, as Spacesheep gave it at start. The engine only carries it. */
+  /** Opaque: who the run acts as, as Spacesheep gave it at start (Spacesheep seals it). The engine only carries it. */
   actor?: Json;
+  /**
+   * Set when a step that answered `wait` is run again: the signal that woke it, or its deadline passing.
+   * The host turns it into outputs and a port (an answer "approve" -> port "yes"). Same key as the first call.
+   * A wait on: "time" never comes back here: the engine finishes it itself on port "then".
+   */
+  resume?: { signal: Signal } | { timedOut: true };
 }
 
 export type StepResult =
@@ -124,7 +130,8 @@ export type StepResult =
   /**
    * Failed this attempt. retryable: false skips the remaining retries.
    * unknownOutcome: the side effect may have happened (a send timed out): the engine never retries it, it parks the
-   * step waiting on an answer {kind: "unknown_outcome"} so a person decides: retry, skip or fail.
+   * step waiting on an answer {kind: "unknown_outcome"} so a person decides: retry, skip or fail. That answer is a
+   * Signal named "answer" with payload {decision: "retry" | "skip" | "fail"}; the engine acts on it itself.
    */
   | { failed: { message: string; retryable?: boolean; unknownOutcome?: boolean } };
 
