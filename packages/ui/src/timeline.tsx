@@ -51,7 +51,7 @@ export function Timeline({ view, rows, segs, sel, onSel, zoom, now, phone }: Pro
   const pct = (x: number) => `${(x * 100).toFixed(3)}%`;
 
   return (
-    <div class="wf" ref={ref}>
+    <div class="wf" ref={ref} tabIndex={0} role="region" aria-label="Timeline: each step over time (↑ ↓ move between steps)">
       <div class="wf-inner" style={phone ? undefined : { width }}>
         <div class="axis">
           <span class="corner">Step</span>
