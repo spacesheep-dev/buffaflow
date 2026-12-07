@@ -1,4 +1,3 @@
-// The graph canvas the pages mount. Today the stand-in; when the editor's canvas lands, this one line points at
-// "./graph/index.ts" (same props, plus its graphCss for the shadow root).
-export { GraphCanvas, graphCss, type GraphCanvasProps } from "./canvas.tsx";
+// The graph canvas the pages mount: the editor's canvas in ./graph, and its styles for the shadow root.
+export { GraphCanvas, graphCss, type GraphCanvasProps } from "./graph/index.ts";
 export { nodeStates } from "./canvas.tsx";
