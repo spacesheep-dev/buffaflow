@@ -1,8 +1,10 @@
 /* The graph canvas. Sits inside .ge and uses its tokens (styles.css); adds only the colours of value types. */
-.gc{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;background-color:var(--bg);background-image:radial-gradient(var(--grid) 1.2px,transparent 1.2px);cursor:grab;font-size:13px}
+.gc{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;background-color:var(--bg);cursor:grab;font-size:13px}
 .gc.panning{cursor:grabbing}
 .gc:focus-visible{box-shadow:inset 0 0 0 2px var(--brand-text)}
-.gc-world{position:absolute;left:0;top:0;transform-origin:0 0}
+/* the dot grid: a layer of its own, moved by a transform, so a pan paints nothing (canvas.tsx, paint) */
+.gc-grid{position:absolute;inset:-64px;background-image:radial-gradient(var(--grid) 1.2px,transparent 1.2px);pointer-events:none;will-change:transform}
+.gc-world,.gc-scale{position:absolute;left:0;top:0;transform-origin:0 0}
 .gc.moving .gc-world{will-change:transform}
 .gc-wires{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 
@@ -25,11 +27,13 @@
 .gc.dragging .gc-wires{shape-rendering:optimizeSpeed}
 
 /* nodes */
-.gn{position:absolute;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;box-shadow:0 1px 2px rgba(20,16,70,.06);cursor:pointer;contain:layout style}
+.gn{position:absolute;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;box-shadow:0 1px 2px rgba(20,16,70,.06);cursor:pointer}
 .gc.edit .gn{cursor:grab}
 .gn-h{height:34px;display:flex;align-items:center;gap:7px;padding:0 10px;border-bottom:1px solid var(--border-soft);border-radius:8px 8px 0 0;white-space:nowrap}
-.gn-h b{font-weight:600;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.gn-id{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;max-width:45%}
+.gn-h b{font-weight:600;min-width:0}
+/* only labels that may not fit are clipped: see textWidth in canvas.tsx */
+.gn-h .cut,.gp span.cut{overflow:hidden;text-overflow:ellipsis}
+.gn-id{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--text-faint);flex:0 1 auto;min-width:0;max-width:45%}
 .gn-k{width:9px;height:9px;flex:none;border-radius:2px;background:var(--text-subtle)}
 .gn.k-event .gn-k{background:var(--brand);border-radius:50%}
 .gn.k-value .gn-k{background:#0e8a8a;transform:rotate(45deg)}
@@ -46,7 +50,6 @@
 
 /* ports: a triangle starts things, a ring carries a value */
 .gp{position:absolute;height:22px;display:flex;align-items:center;font-size:11.5px;color:var(--text-muted);max-width:60%;white-space:nowrap}
-.gp span{overflow:hidden;text-overflow:ellipsis}
 .gp.in{left:0;padding-left:11px}
 .gp.out{right:0;padding-right:11px;flex-direction:row-reverse}
 .gp .pin{position:absolute;top:6px;width:10px;height:10px;box-sizing:border-box}
@@ -94,14 +97,14 @@
 .gc-zoom{position:absolute;left:10px;bottom:10px;display:flex;z-index:3;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);overflow:hidden}
 .gc-zoom .btn{border:0;border-radius:0;height:28px;min-width:30px;justify-content:center}
 .gc-zoom .pct{min-width:48px;font-variant-numeric:tabular-nums;color:var(--text-subtle);font-weight:600;font-size:12px;display:grid;place-items:center;border-left:1px solid var(--border-soft);border-right:1px solid var(--border-soft)}
-.gc-legend{position:absolute;left:160px;bottom:10px;height:30px;overflow:hidden;z-index:3;display:flex;gap:4px 12px;align-items:center;font-size:11.5px;color:var(--text-subtle);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 10px;flex-wrap:wrap;max-width:calc(100% - 370px)}
-.gc.has-side .gc-legend{max-width:calc(100% - 690px)}
+.gc-legend{position:absolute;left:212px;bottom:10px;height:30px;overflow:hidden;z-index:3;display:flex;gap:4px 12px;align-items:center;font-size:11.5px;color:var(--text-subtle);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 10px;flex-wrap:wrap;max-width:calc(100% - 422px)}
+.gc.has-side .gc-legend{max-width:calc(100% - 742px)}
 .gc-legend svg{vertical-align:middle;margin-right:5px}
 .gc-legend span{display:inline-flex;align-items:center;white-space:nowrap}
 .gc-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;border:2px solid var(--wc);margin-right:5px}
 .gc-mini{position:absolute;right:10px;bottom:60px;width:184px;height:116px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);overflow:hidden;z-index:3;box-shadow:var(--shadow);cursor:pointer}
 .gc-mini canvas{width:100%;height:100%;display:block}
-.gc-mini-v{position:absolute;border:1.5px solid var(--brand);background:var(--brand-tint);opacity:.55;border-radius:2px;pointer-events:none;left:0;top:0}
+.gc-mini-v{position:absolute;border:1.5px solid var(--brand);background:var(--brand-tint);opacity:.55;border-radius:2px;pointer-events:none;left:0;top:0;will-change:transform}
 .gc.has-side .gc-mini{right:330px}
 .gc.all-in .gc-mini,.gc.no-map .gc-mini,.gc.covers:not(.map-on) .gc-mini{visibility:hidden}
 .gc-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--text-subtle);pointer-events:none;text-align:center;padding:20px}
