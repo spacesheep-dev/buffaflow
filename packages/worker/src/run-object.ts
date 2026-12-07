@@ -417,8 +417,13 @@ export class RunObject extends DurableObject<Env> {
       },
       host: {
         runStep: (req) => this.env.HOST.run(req),
+        // Best effort: a host without cancelJob (an RPC stub rejects an unknown method) just isn't told.
         cancelJob: async (req) => {
-          await this.env.HOST.cancelJob?.(req);
+          try {
+            await this.env.HOST.cancelJob?.(req);
+          } catch (err) {
+            console.error(`cancelJob ${req.key} failed`, err);
+          }
         },
         nodeType: (name) => this.types.get(name),
       },
