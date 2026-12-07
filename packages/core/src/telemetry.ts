@@ -35,7 +35,7 @@ export const METRICS = {
   "graph.runs.started": { kind: "counter", unit: "{run}", description: "Runs started" },
   "graph.runs.ended": { kind: "counter", unit: "{run}", description: "Runs ended, by graph.run.status" },
   "graph.steps": { kind: "counter", unit: "{step}", description: "Steps closed, by graph.step.outcome: done, failed or asked" },
-  "graph.step.duration": { kind: "histogram", unit: "ms", description: "Host call time, by graph.step.outcome: done, wait, failed or error" },
+  "graph.step.duration": { kind: "histogram", unit: "ms", description: "Host call time, by graph.step.outcome: done, wait, failed, error, timeout or invalid" },
   "graph.step.waits": { kind: "counter", unit: "{wait}", description: "Steps that began to wait, by graph.wait.on" },
   "graph.step.retries": { kind: "counter", unit: "{retry}", description: "Failed attempts that will be tried again" },
   "graph.step.timeouts": { kind: "counter", unit: "{timeout}", description: "Deadlines passed, by graph.timeout.kind: attempt or wait" },

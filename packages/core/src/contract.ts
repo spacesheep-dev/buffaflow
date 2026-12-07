@@ -350,14 +350,26 @@ export interface TraceContext {
 
 export type TelemetryAttrs = Record<string, string | number | boolean>;
 
+/** Where a span goes: under a parent, or a new root with a span link to another span (`link`), or a new root. */
+export type SpanParent = TraceContext | { link: TraceContext } | undefined;
+
+/** The open span, for fn: more attributes, and `fail` to mark it an error without throwing. */
+export interface SpanHandle {
+  set(attrs: TelemetryAttrs): void;
+  fail(message: string): void;
+}
+
 /**
  * What the engine reports. Core knows only this; @graph-engine/otel maps it to @opentelemetry/api,
  * and the host app picks the SDK and exporter. Telemetry must never fail or slow a run: an
  * implementation catches its own errors, and the engine never awaits anything but `span`'s fn.
  */
 export interface Telemetry {
-  /** Runs fn inside a span that is a child of parent (or a new root), and gives fn the span's context. */
-  span<T>(name: string, attrs: TelemetryAttrs, parent: TraceContext | undefined, fn: (ctx: TraceContext | undefined) => Promise<T>): Promise<T>;
+  /**
+   * Runs fn inside a span and gives fn the span's context and a handle on it. The span is a child of `parent`, or a
+   * new root linked to `parent.link`, or (undefined) a new root.
+   */
+  span<T>(name: string, attrs: TelemetryAttrs, parent: SpanParent, fn: (ctx: TraceContext | undefined, span: SpanHandle) => Promise<T>): Promise<T>;
   /** A counter (monotonic sum). */
   count(name: string, value: number, attrs?: TelemetryAttrs): void;
   /** A histogram value (durations in ms, sizes in bytes). */
