@@ -1,0 +1,217 @@
+// Waiting on you: every waiting step across runs, soonest deadline first. Answer an ask with its choices, send an
+// event or a job's result as JSON, and see when each timer wakes or times out.
+import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@graph-engine/core";
+import { useMemo, useState } from "preact/hooks";
+import { ApiError, type Client } from "./api.ts";
+import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
+import { fmtDur, isAsking, shortRun, stepTitle } from "./model.ts";
+import type { PageProps } from "./workflows.tsx";
+
+export interface Waiting {
+  view: RunView;
+  step: StepView;
+  node?: GraphNode;
+}
+
+export interface Choice {
+  label: string;
+  payload: Json;
+}
+
+const KIND: Record<string, string> = { answer: "Ask", event: "Event", job: "Job", time: "Timer" };
+
+/** Every waiting step: asks first (they need a person), then events and jobs, timers last; soonest deadline first in each. */
+export function waitingSteps(views: RunView[]): Waiting[] {
+  const out: Waiting[] = [];
+  for (const view of views) {
+    for (const step of view.steps) {
+      if (step.status !== "waiting") continue;
+      out.push({ view, step, node: view.graph.nodes.find((n) => n.id === step.node) });
+    }
+  }
+  const rank = (w: Waiting) => ["answer", "event", "job", "time"].indexOf(w.step.waitingOn?.on ?? "event");
+  return out.sort((a, b) => rank(a) - rank(b) || (a.step.deadline ?? Infinity) - (b.step.deadline ?? Infinity) || (a.step.startedAt ?? 0) - (b.step.startedAt ?? 0));
+}
+
+/**
+ * What a person can answer an ask with. An unknown outcome: retry, skip or fail (the engine acts on it, as
+ * {decision}). Else the node's `choices` value (strings, or {label, value}), each sent as {choice}, which the host
+ * turns into the port to follow. No choices: the type's execution outputs past then/failed/timeout stand in as the
+ * choices. None of those: the JSON form.
+ */
+export function choicesFor(w: Waiting, types: NodeTypeInfo[]): Choice[] {
+  const where = (w.step.waitingOn?.match?.where ?? {}) as Record<string, Json>;
+  if (isAsking(w.step)) return (["retry", "skip", "fail"] as const).map((d) => ({ label: d[0]!.toUpperCase() + d.slice(1), payload: { ...where, decision: d } }));
+  if (w.step.waitingOn?.on !== "answer") return [];
+  const given = w.node?.values?.choices;
+  const cap = (x: string) => x[0]!.toUpperCase() + x.slice(1);
+  if (Array.isArray(given)) {
+    return given.flatMap((c): Choice[] => {
+      if (typeof c === "string") return [{ label: cap(c), payload: { ...where, choice: c } }];
+      if (c && typeof c === "object" && !Array.isArray(c) && typeof c.label === "string") return [{ label: c.label, payload: { ...where, choice: (c.value ?? c.label) as Json } }];
+      return [];
+    });
+  }
+  const type = types.find((t) => t.name === w.node?.type);
+  return (type?.outputs ?? [])
+    .filter((o) => o.execution && !["then", "failed", "timeout"].includes(o.name))
+    .map((o) => ({ label: cap(o.name), payload: { ...where, choice: o.name } }));
+}
+
+export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
+  const { client } = p;
+  const now = useNow();
+  const load = useLoad(client, "waiting", () => client.waitingRuns(), 10_000);
+  const items = useMemo(() => waitingSteps(load.data ?? []), [load.data]);
+  const [filter, setFilter] = useState<"all" | "answer" | "event" | "job" | "time">("all");
+  const shown = items.filter((w) => filter === "all" || w.step.waitingOn?.on === filter);
+  const counts = (k: string) => items.filter((w) => w.step.waitingOn?.on === k).length;
+
+  return (
+    <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Waiting on you" }]} loads={[load as Loaded<unknown>]} keys={[["⇥", "next"]]}>
+      <div class="sheet">
+        <div class="sheet-head">
+          <h1>Waiting on you</h1>
+          {load.data && <span class="count">{items.length}</span>}
+          <div class="chips">
+            {(["all", "answer", "event", "job", "time"] as const).map((k) => (
+              <button key={k} class={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>
+                {k === "all" ? "All" : `${KIND[k]}s`} {load.data && <b>{k === "all" ? items.length : counts(k)}</b>}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Stale load={load} />
+        <Pending load={load} what="waiting steps" skeleton={<SkelRows n={4} cols={3} />} />
+        {load.data &&
+          (shown.length === 0 ? (
+            <div class="state">
+              <h3>{filter === "all" ? "Nothing is waiting" : `No ${KIND[filter]!.toLowerCase()}s waiting`}</h3>
+              <p>{filter === "all" ? "When a run asks a question, waits for an event or sleeps on a timer, it shows here." : "Other kinds of waits are under All."}</p>
+            </div>
+          ) : (
+            <div class="cards">
+              {shown.map((w) => (
+                <WaitCard key={`${w.view.index.run}/${w.step.step}`} client={client} w={w} types={p.types.data ?? []} now={now} say={p.say} onDone={load.reload} />
+              ))}
+            </div>
+          ))}
+      </div>
+    </Page>
+  );
+}
+
+function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: Waiting; types: NodeTypeInfo[]; now: number; say: (t: string, bad?: boolean) => void; onDone: () => void }) {
+  const wait = w.step.waitingOn;
+  const on = wait?.on ?? "event";
+  const choices = choicesFor(w, types);
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(wait?.match?.name ?? (on === "job" ? "job.done" : on === "answer" ? "answer" : ""));
+  const [payload, setPayload] = useState(JSON.stringify(wait?.match?.where ?? {}, null, 2));
+  const [bad, setBad] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const run = w.view.index.run;
+  const title = stepTitle(w.view, w.step);
+
+  const send = (sigName: string, body: Json | undefined, what: string) => {
+    setBusy(true);
+    setBad(undefined);
+    client.signal(run, { id: `ui_${Date.now().toString(36)}`, name: sigName, ...(body !== undefined ? { payload: body } : {}) }).then(
+      () => {
+        say(what);
+        onDone();
+      },
+      (e: Error) => {
+        setBusy(false);
+        setBad(e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e.message);
+      },
+    );
+  };
+  const sendJson = () => {
+    if (!name.trim()) return setBad("A signal needs a name.");
+    let body: Json | undefined;
+    try {
+      body = payload.trim() ? (JSON.parse(payload) as Json) : undefined;
+    } catch (e) {
+      return setBad(`Payload isn't JSON: ${(e as Error).message}`);
+    }
+    send(name.trim(), body, `Sent “${name.trim()}” to ${title}`);
+  };
+
+  const left = w.step.deadline ? w.step.deadline - now : undefined;
+  const when =
+    on === "time"
+      ? wait?.until
+        ? `Wakes in ${fmtDur(wait.until - now)}`
+        : "Wakes on time"
+      : left === undefined
+        ? "No deadline"
+        : left <= 0
+          ? "Timed out: wakes on its next check"
+          : `Times out in ${fmtDur(left)}`;
+
+  return (
+    <article class="card" aria-label={`${title}, ${KIND[on]}`}>
+      <div class="card-head">
+        <span class={`kind k-${on}`}>{KIND[on]}</span>
+        <h2>{title}</h2>
+        <a class="btn ghost open" href={`#/runs/${encodeURIComponent(run)}`}>
+          Open run ›
+        </a>
+      </div>
+      <div class="card-meta">
+        <b>{w.view.index.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span> · waiting {fmtDur(now - (w.step.startedAt ?? now))}
+        <span class={`timer${left !== undefined && left < 3600e3 && on !== "time" ? " soon" : ""}`}>{when}</span>
+      </div>
+      {on === "job" && wait?.job && (
+        <p class="subtle">
+          Handed off as job <span class="mono">{wait.job}</span>. It wakes when the job reports back, or send its result here.
+        </p>
+      )}
+      {on === "event" && wait?.match && (
+        <p class="subtle">
+          Wakes on an event named <span class="mono">{wait.match.name}</span>
+          {wait.match.where && Object.keys(wait.match.where).length > 0 && " whose payload has the values below"}.
+        </p>
+      )}
+      {isAsking(w.step) && <p class="subtle">The step's last try may or may not have worked. Retry it, skip it, or fail the run.</p>}
+      {choices.length > 0 && (
+        <div class="choices">
+          {choices.map((c) => (
+            <button key={c.label} class={`btn${c.label === "Fail" ? " danger" : c === choices[0] ? " primary" : ""}`} disabled={busy} onClick={() => send("answer", c.payload, `Answered “${c.label}” on ${title}`)}>
+              {c.label}
+            </button>
+          ))}
+          <button class="btn ghost" onClick={() => setOpen((x) => !x)} aria-expanded={open}>
+            {open ? "Hide JSON" : "Send JSON…"}
+          </button>
+        </div>
+      )}
+      {choices.length === 0 && !open && (
+        <div class="choices">
+          <button class="btn" onClick={() => setOpen(true)}>
+            {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
+          </button>
+        </div>
+      )}
+      {open && (
+        <div class="sigform">
+          <label>
+            Name
+            <input class="mono" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          </label>
+          <label>
+            Payload (JSON)
+            <textarea value={payload} onInput={(e) => setPayload((e.target as HTMLTextAreaElement).value)} />
+          </label>
+          <div>
+            <button class="btn primary" disabled={busy} onClick={sendJson}>
+              {busy ? "Sending…" : "Send"}
+            </button>
+          </div>
+        </div>
+      )}
+      {bad && <div class="errbox">{bad}</div>}
+    </article>
+  );
+}

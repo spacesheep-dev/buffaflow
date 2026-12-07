@@ -1,5 +1,5 @@
 // The runs inspector: the runs list (rail), a run's timeline and its step panel, the actions, and the four states.
-import type { JournalEntry, Json, RunIndexRow, RunView, StepView } from "@graph-engine/core";
+import type { JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, StepView } from "@graph-engine/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, OfflineError, type Client, type RunDetail } from "./api.ts";
 import {
@@ -23,6 +23,8 @@ import {
   type Chip,
   type ListFilter,
 } from "./model.ts";
+import { GraphLegend } from "./graph-legend.tsx";
+import { GraphCanvas, nodeStates } from "./graph-view.ts";
 import { Panel } from "./panel.tsx";
 import { Legend, Timeline, type Selection } from "./timeline.tsx";
 
@@ -30,9 +32,17 @@ export interface AppProps {
   client: Client;
   theme: "light" | "dark";
   phone: boolean;
-  run?: string; // open this run first
+  run?: string; // open this run first, and follow it when it changes
+  /** Show only this workflow's runs at first. */
+  workflow?: string;
+  /** The host's node types, for the graph tab; loaded on first use when not given. */
+  types?: NodeTypeInfo[];
+  /** Inside <graph-engine-app>: its nav has the logo. */
+  inShell?: boolean;
   onRoute?: (run: string | undefined) => void;
 }
+
+export type RunTab = "timeline" | "graph";
 
 interface Loadable<T> {
   data?: T;
@@ -55,13 +65,19 @@ function useNow(ms = 1000): number {
   return now;
 }
 
-export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps) {
+export function App({ client, theme, phone, run: initialRun, workflow: initialWorkflow, types: givenTypes, inShell, onRoute }: AppProps) {
   const now = useNow();
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const [offline, setOffline] = useState<OfflineError | undefined>();
-  const [filter, setFilter] = useState<ListFilter>({ chip: "look", workflow: "", query: "" });
+  const [filter, setFilter] = useState<ListFilter>({ chip: initialWorkflow ? "all" : "look", workflow: initialWorkflow ?? "", query: "" });
+  const [tab, setTab] = useState<RunTab>("timeline");
+  const [loadedTypes, setLoadedTypes] = useState<NodeTypeInfo[] | undefined>(() => client.cached<NodeTypeInfo[]>("node-types")?.data);
+  const types = givenTypes ?? loadedTypes;
+  useEffect(() => {
+    if (tab === "graph" && !givenTypes) client.nodeTypes().then(setLoadedTypes, () => {});
+  }, [tab === "graph", !!givenTypes]);
   const [mode, setMode] = useState<Mode>(initialRun ? "run" : "list");
   const [runId, setRunId] = useState<string | undefined>(initialRun);
   const [sel, setSel] = useState<Selection>({ row: -1, member: 0 });
@@ -114,6 +130,14 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
     if (!runId && !phone && shown[0]) setRunId(shown[0].run);
   }, [shown, phone]);
 
+  // follow the URL: back and forward, or a link to another run
+  useEffect(() => {
+    if (initialRun && initialRun !== runId) {
+      setRunId(initialRun);
+      setMode("run");
+    }
+  }, [initialRun]);
+
   // ---------- the open run ----------
 
   const [detail, setDetail] = useState<Loadable<RunDetail>>({ loading: false });
@@ -143,7 +167,8 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
 
   // live: follow the journal, refetch the view (debounced) as entries come
   const view = detail.data?.view;
-  const lastSeq = detail.data?.events.at(-1)?.seq;
+  // a run cut short at MAX_EVENTS follows from its end, so the watch doesn't stream the rest in
+  const lastSeq = detail.data?.truncated ? detail.data.view.lastSeq : detail.data?.events.at(-1)?.seq;
   const ended = view && ["done", "failed", "cancelled"].includes(view.index.status);
   useEffect(() => {
     if (!runId || lastSeq === undefined || offline) {
@@ -265,6 +290,7 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
       else setExpanded((x) => !x);
     } else if (mode === "run" && k === "ArrowRight") setZoom((z) => ZOOMS[Math.min(ZOOMS.indexOf(z) + 1, ZOOMS.length - 1)]!);
     else if (mode === "run" && k === "ArrowLeft") setZoom((z) => ZOOMS[Math.max(ZOOMS.indexOf(z) - 1, 0)]!);
+    else if (k === "g" && runId) setTab((t) => (t === "graph" ? "timeline" : "graph"));
     else if (k === "r") retry();
     else if (k === "R") openReset();
     else if (k === "e") openEvent();
@@ -305,11 +331,11 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
   return (
     <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} tabIndex={0} ref={rootRef} onKeyDown={onKey}>
       <div class="top">
-        <div class="logo">S</div>
+        {!inShell && <div class="logo">S</div>}
         <div class="crumbs">
           <span class="ws">aurelio</span>
           <span class="sep">/</span>
-          <span>Workflow runs</span>
+          <span>{inShell ? "Runs" : "Workflow runs"}</span>
         </div>
         <label class="search">
           ⌕
@@ -323,7 +349,7 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
           />
           <kbd>/</kbd>
         </label>
-        <div class="avatar">JB</div>
+        {!inShell && <div class="avatar">JB</div>}
         {refreshing && <div class="progress" aria-label="Refreshing" />}
       </div>
 
@@ -386,6 +412,9 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
               phone={phone}
               offline={!!offline}
               actions={{ canRetry, canReset, canCancel, canEvent, retry, openReset, openEvent, openCancel }}
+              tab={tab}
+              setTab={setTab}
+              types={types}
               onBack={back}
               onRetry={() => runId && loadRun(runId)}
             />
@@ -574,6 +603,9 @@ interface RunScreenProps {
   };
   onBack: () => void;
   onRetry: () => void;
+  tab: RunTab;
+  setTab: (t: RunTab) => void;
+  types?: NodeTypeInfo[];
 }
 
 function RunScreen(p: RunScreenProps) {
@@ -657,13 +689,45 @@ function RunScreen(p: RunScreenProps) {
         </div>
       </div>
       <div>
+        {d.truncated && (
+          <div class="truncnote" role="status">
+            This run has {view.lastSeq.toLocaleString("en-GB")} entries: the timeline shows the first {d.events.length.toLocaleString("en-GB")}. Export its journal for the rest.
+          </div>
+        )}
+        <div class="tabs" role="tablist" aria-label="Show the run as">
+          {(["timeline", "graph"] as const).map((t) => (
+            <button key={t} role="tab" class={`tab${p.tab === t ? " on" : ""}`} aria-selected={p.tab === t} onClick={() => p.setTab(t)}>
+              {t === "timeline" ? "Timeline" : "Graph"}
+            </button>
+          ))}
+          <span class="tabs-hint">
+            <kbd>G</kbd> switch
+          </span>
+        </div>
         {detail.error && !p.offline && (
           <div style={{ padding: "10px 20px", background: "var(--bg)" }}>
             <InlineError error={detail.error} onRetry={p.onRetry} />
           </div>
         )}
       </div>
-      {view.steps.length === 0 ? (
+      {p.tab === "graph" ? (
+        <div class="canvas-wrap run-graph">
+          <GraphCanvas
+            graph={view.graph}
+            types={p.types ?? []}
+            mode="run"
+            phone={p.phone}
+            states={nodeStates(view.steps)}
+            selected={step?.node}
+            onSelect={(node) => {
+              if (!node) return;
+              const i = p.rows.findIndex((r) => r.steps.some((s) => s.node === node));
+              if (i >= 0) p.setSel({ row: i, member: 0 });
+            }}
+          />
+          <GraphLegend run />
+        </div>
+      ) : view.steps.length === 0 ? (
         <div class="state">
           <h3>No steps yet</h3>
           <p>This run has started; its first step shows here as soon as it runs.</p>
@@ -724,11 +788,11 @@ function RunSkeleton() {
 
 // ---------- states ----------
 
-function describe(e: Error): string {
+export function describe(e: Error): string {
   return e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e instanceof OfflineError ? `${e.where}: no answer` : e.message;
 }
 
-function ErrorState({ title, error, onRetry }: { title: string; error: Error; onRetry: () => void }) {
+export function ErrorState({ title, error, onRetry }: { title: string; error: Error; onRetry: () => void }) {
   return (
     <div class="state">
       <div class="errbox">
@@ -744,7 +808,7 @@ function ErrorState({ title, error, onRetry }: { title: string; error: Error; on
   );
 }
 
-function InlineError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+export function InlineError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <div class="errbox" style={{ display: "flex", gap: "10px", alignItems: "center", padding: "6px 10px" }}>
       <span style={{ flex: 1, minWidth: 0 }}>

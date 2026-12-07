@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 
-// The app is index.html mounting <graph-runs>; dist/graph-runs.js is the same element alone, for embedding.
+// The app is index.html mounting <graph-engine-app> (runs.html: <graph-runs> alone). dist/graph-engine-app.js and
+// dist/graph-runs.js are the elements alone, for embedding.
 export default defineConfig({
   base: "./",
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
@@ -8,7 +9,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     rollupOptions: {
-      input: { index: "index.html", "graph-runs": "src/element.tsx" },
+      input: { index: "index.html", runs: "runs.html", "graph-runs": "src/element.tsx", "graph-engine-app": "src/app-element.tsx" },
       output: { entryFileNames: "[name].js", chunkFileNames: "[name].js", assetFileNames: "[name][extname]" },
     },
   },

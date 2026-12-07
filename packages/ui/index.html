@@ -3,22 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Workflow runs</title>
+    <title>Workflows</title>
     <style>
       html,body{margin:0;height:100%;background:#f8f7f4}
       @media (prefers-color-scheme: dark){html,body{background:#1c2028}}
-      graph-runs{height:100vh;height:100dvh}
+      graph-engine-app{display:block;height:100vh;height:100dvh}
     </style>
   </head>
   <body>
     <!-- ?theme=light|dark and ?base=<engine url> override the defaults: the engine is this page's origin -->
-    <graph-runs routing="hash" theme="auto"></graph-runs>
+    <graph-engine-app theme="auto"></graph-engine-app>
     <script>
-      const q = new URLSearchParams(location.search), el = document.querySelector("graph-runs");
+      const q = new URLSearchParams(location.search), el = document.querySelector("graph-engine-app");
       if (q.get("theme")) el.setAttribute("theme", q.get("theme"));
       if (q.get("base")) el.setAttribute("base-url", q.get("base"));
       if (el.getAttribute("theme") === "dark" || (el.getAttribute("theme") === "auto" && matchMedia("(prefers-color-scheme: dark)").matches)) document.body.style.background = "#1c2028";
     </script>
-    <script type="module" src="./src/element.tsx"></script>
+    <script type="module" src="./src/app-element.tsx"></script>
   </body>
 </html>
