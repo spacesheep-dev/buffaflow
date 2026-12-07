@@ -49,7 +49,7 @@ interface NodeProblems {
 type Gesture =
   | { kind: "pan"; sx: number; sy: number; ox: number; oy: number; moved: boolean }
   | { kind: "node"; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; at: Point }
-  | { kind: "link"; from: End; cands: { end: End; x: number; y: number }[]; snap: End | undefined }
+  | { kind: "link"; from: End; cands: { end: End; x: number; y: number; ok: boolean }[]; snap: End | undefined }
   | { kind: "pinch"; d: number; k: number }
   | { kind: "mini" };
 
@@ -315,14 +315,16 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const v = viewRef.current;
     const g = histRef.current.now;
     const out = from.port.side === "out";
-    const cands: { end: End; x: number; y: number }[] = [];
+    // every port on the other side, and whether the wire may land there: the nearest one decides, so a wire
+    // let go on a port it can't take never slips to the port beside it
+    const cands: { end: End; x: number; y: number; ok: boolean }[] = [];
     const keys = new Set<string>();
     for (const node of v.nodes) {
       for (const port of out ? node.ins : node.outs) {
         const end = { node, port };
-        if (canConnect(v, g, out ? from : end, out ? end : from) !== undefined) continue;
-        cands.push({ end, x: node.x + port.dx, y: node.y + port.dy });
-        keys.add(`${node.id}|${portKey(port)}`);
+        const ok = canConnect(v, g, out ? from : end, out ? end : from) === undefined;
+        cands.push({ end, x: node.x + port.dx, y: node.y + port.dy, ok });
+        if (ok) keys.add(`${node.id}|${portKey(port)}`);
       }
     }
     gesture.current = { kind: "link", from, cands, snap: undefined };
@@ -376,10 +378,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
         const d = Math.hypot(c.x - w.x, c.y - w.y);
         if (d < bestD) (bestD = d), (best = c);
       }
-      // anywhere on a node that has one place for it will do
-      if (!best) {
+      if (best && !best.ok) best = undefined;
+      else if (!best) {
+        // anywhere else on a node that has one place for it will do
         const over = viewRef.current.nodes.find((n) => w.x >= n.x && w.x <= n.x + n.w && w.y >= n.y && w.y <= n.y + n.h);
-        const on = over ? g.cands.filter((c) => c.end.node.id === over.id) : [];
+        const on = over ? g.cands.filter((c) => c.ok && c.end.node.id === over.id) : [];
         if (on.length === 1) best = on[0];
       }
       g.snap = best?.end;

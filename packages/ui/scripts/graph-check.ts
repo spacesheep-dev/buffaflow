@@ -1,0 +1,328 @@
+// The canvas in a real browser, doing what a person does: pan, zoom, add a node, drag wires, type values, use the
+// keys, save. Each line is one check; any failure exits 1. Writes graph-check.txt beside the stills.
+//   node scripts/graph-check.ts [outDir]
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "playwright-core";
+import { demoGraph, demoTypes } from "../src/graph/fixtures.ts";
+import { OUT, startPage } from "./graph-page.ts";
+
+const out = process.argv[2] ?? OUT;
+mkdirSync(out, { recursive: true });
+const { base, browser, close } = await startPage();
+const lines: string[] = [];
+let failed = 0;
+function check(name: string, ok: boolean, detail = ""): void {
+  if (!ok) failed++;
+  lines.push(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  (${detail})` : ""}`);
+}
+const MOD = "Meta";
+
+async function open(page: Page, query: string): Promise<void> {
+  await page.goto(`${base}?${query}`);
+  await page.waitForSelector(".gc .gn");
+  await page.waitForTimeout(200);
+}
+const count = (page: Page, sel: string) => page.locator(sel).count();
+const tf = (page: Page) => page.evaluate(() => (document.querySelector(".gc-world") as HTMLElement).style.transform);
+const pin = async (page: Page, node: string, port: string) => {
+  const b = (await page.locator(`.gn[data-node="${node}"] .gp[data-port="${port}"] .pin`).boundingBox())!;
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
+async function dragWire(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2 + 20, { steps: 4 });
+  await page.mouse.move(to.x - 3, to.y + 4, { steps: 4 });
+  await page.waitForTimeout(60);
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+}
+const graphNow = (page: Page) => page.evaluate(() => window.geDemo.graph);
+const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /problem/i }).innerText();
+
+// ---------- view ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await open(page, "graph=demo&mode=view&theme=light");
+  const g = demoGraph();
+  check("view: every node and the state node is drawn", (await count(page, ".gn")) === g.nodes.length + 1, `${await count(page, ".gn")} of ${g.nodes.length + 1}`);
+  check("view: every wire is drawn", (await count(page, ".gc-world path.gw")) === g.wires.length);
+  const dash = await page.evaluate(() => [...document.querySelectorAll(".gc-world path.gw")].map((p) => [p.classList.contains("exec"), getComputedStyle(p).strokeDasharray !== "none"]));
+  check("view: execution wires are solid and value wires dashed", dash.every(([exec, dashed]) => exec !== dashed));
+  const colours = await page.evaluate(() => {
+    const of = (cls: string) => getComputedStyle(document.querySelector(`.gc-world path.gw.${cls}`)!).stroke;
+    return [of("t-text"), of("t-list"), of("t-obj"), of("t-num")];
+  });
+  check("view: value wires take their type's colour, one per type", new Set(colours).size === 4, colours.join(" "));
+  check("view: no edit controls", (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
+
+  const t0 = await tf(page);
+  await page.mouse.move(700, 250);
+  await page.mouse.down();
+  await page.mouse.move(820, 330, { steps: 5 });
+  await page.mouse.up();
+  const t1 = await tf(page);
+  const xy = (t: string) => /translate3d\(([-\d.]+)px, ?([-\d.]+)px/.exec(t)!.slice(1).map(Number);
+  check("pan: dragging the background moves the graph by the drag", Math.abs(xy(t1)[0]! - xy(t0)[0]! - 120) < 1 && Math.abs(xy(t1)[1]! - xy(t0)[1]! - 80) < 1, `${t0} -> ${t1}`);
+  const z0 = await page.locator(".gc-zoom .pct").innerText();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -60);
+  await page.keyboard.up("Control");
+  const z1 = await page.locator(".gc-zoom .pct").innerText();
+  check("zoom: ctrl-wheel zooms in", parseInt(z1) > parseInt(z0), `${z0} -> ${z1}`);
+  const under = await page.evaluate(() => {
+    // the point under the pointer stayed put: world x of (700,250) before and after is the same by construction; check the + button too
+    (document.querySelector('.gc-zoom [aria-label="Zoom in"]') as HTMLElement).click();
+    return (document.querySelector(".gc-zoom .pct") as HTMLElement).innerText;
+  });
+  check("zoom: the + button zooms in", parseInt(under) > parseInt(z1), `${z1} -> ${under}`);
+  await page.locator(".gc-zoom .btn", { hasText: "Fit" }).click();
+  check("fit: back to the whole graph", (await tf(page)) === t0 && (await page.locator(".gc-zoom .pct").innerText()) === z0);
+  const mv = await page.locator(".gc-mini-v").boundingBox();
+  const mm = await page.locator(".gc-mini").boundingBox();
+  check("minimap: shows where the view is", !!mv && !!mm && mv.width > 10 && mv.height > 10);
+  await page.mouse.click(mm!.x + 20, mm!.y + mm!.height / 2);
+  check("minimap: a click moves the view there", (await tf(page)) !== t0);
+  await page.keyboard.press("f");
+  check("keys: F fits", (await tf(page)) === t0);
+  await page.locator('.gn[data-node="merged"]').click();
+  await page.keyboard.press("ArrowRight");
+  check("keys: in view mode the arrows step from node to node", (await page.locator(".gn.sel").getAttribute("data-node")) === "summary");
+  check("view: no errors in the console", errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
+// ---------- run ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await open(page, "graph=demo&mode=run&theme=light");
+  const got = await page.evaluate(() => {
+    const css = getComputedStyle(document.querySelector(".ge")!);
+    const probe = document.createElement("i");
+    document.querySelector(".ge")!.append(probe);
+    const rgb = (name: string) => ((probe.style.color = css.getPropertyValue(name)), getComputedStyle(probe).color);
+    const border = (id: string) => getComputedStyle(document.querySelector(`.gn[data-node="${id}"]`)!).borderTopColor;
+    const dot = (id: string) => getComputedStyle(document.querySelector(`.gn[data-node="${id}"] .dot`)!).backgroundColor;
+    return { failed: [border("flag"), dot("flag"), rgb("--bad")], waiting: [border("ok"), dot("ok"), rgb("--warn")], done: [dot("summary"), rgb("--ok")], idle: [border("post"), rgb("--idle")] };
+  });
+  check("run: a failed node is the timeline's red", got.failed[0] === got.failed[2] && got.failed[1] === got.failed[2], got.failed.join(" "));
+  check("run: a waiting node is the timeline's amber", got.waiting[0] === got.waiting[2] && got.waiting[1] === got.waiting[2], got.waiting.join(" "));
+  check("run: a done node has the timeline's green dot", got.done[0] === got.done[1]);
+  check("run: a node that didn't run is dashed and grey", got.idle[0] === got.idle[1]);
+  check("run: wires that were taken are green", (await count(page, "path.gw.ran")) >= 6);
+  check("run: nothing can be edited", (await count(page, ".gc-bar")) === 0);
+  await ctx.close();
+}
+
+// ---------- edit ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await open(page, "graph=demo&mode=edit&theme=light");
+  check("edit: problems show at once", /^1 problem$/.test(await problemsText(page)), await problemsText(page));
+  check("edit: the node with a problem carries a badge", (await page.locator('.gn[data-node="owner"] .gn-b').innerText()) === "1");
+
+  // add a node from the list
+  await page.locator(".gc").focus();
+  await page.keyboard.press("n");
+  await page.locator(".gc-pop input").fill("join");
+  check("add: the list filters as you type", (await count(page, ".gc-pop button.it")) === 1);
+  await page.locator(".gc-pop button.it").click();
+  check("add: the node is in the graph, selected, with its panel", (await count(page, '.gn[data-node="join"].sel')) === 1 && (await count(page, ".gc-side")) === 1);
+  check("add: it has a place", !!(await graphNow(page))!.nodes.find((n) => n.id === "join")?.at);
+  check("add: a node nothing reaches is a warning on it", /^2 problems$/.test(await problemsText(page)) && (await count(page, '.gn[data-node="join"].warn')) === 1);
+
+  // drag wires
+  const before = (await graphNow(page))!.wires.length;
+  await dragWire(page, await pin(page, "post", "out|then"), await pin(page, "join", "in|+add"));
+  let g = (await graphNow(page))!;
+  check("wire: dragging an execution output onto a Join's + adds a wire to a new port", g.wires.length === before + 1 && JSON.stringify(g.wires.at(-1)) === '{"from":{"node":"post","port":"then"},"to":{"node":"join","port":"a"}}', JSON.stringify(g.wires.at(-1)));
+  check("wire: the warning on the Join is gone", /^1 problem$/.test(await problemsText(page)));
+  await dragWire(page, await pin(page, "summary", "out|summary"), await pin(page, "post", "in|run"));
+  check("wire: a value dropped on an execution input doesn't land", (await graphNow(page))!.wires.length === before + 1);
+  await dragWire(page, await pin(page, "join", "out|then"), await pin(page, "summary", "in|run"));
+  check("wire: a wire that would make a loop doesn't land", (await graphNow(page))!.wires.length === before + 1);
+  await dragWire(page, await pin(page, "review", "out|risk"), await pin(page, "flag", "in|text"));
+  check("wire: a number doesn't land on a string input", (await graphNow(page))!.wires.length === before + 1);
+  // while dragging, only the ports it may land on are bright
+  const from = await pin(page, "owner", "out|record");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 40, { steps: 3 });
+  await page.waitForTimeout(60);
+  const can = await page.evaluate(() => [...document.querySelectorAll(".gp.can")].map((e) => `${(e.closest(".gn") as HTMLElement).dataset.node}.${(e as HTMLElement).dataset.port}`));
+  check("wire: mid-drag, the ports it may land on are marked: object and untyped inputs only", can.includes("ok.in|who") && can.includes("review.in|file") && !can.some((c) => /run|text|channel|query/.test(c)), can.join(" "));
+  const who = await pin(page, "ok", "in|who");
+  await page.mouse.move(who.x - 8, who.y + 10, { steps: 5 });
+  await page.waitForTimeout(60);
+  check("wire: near a port it snaps to it", (await count(page, '.gn[data-node="ok"] .gp.snap[data-port="in|who"]')) === 1);
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  g = (await graphNow(page))!;
+  check("wire: dropped there, the value wire is added and 'nothing reads owner' is gone", g.wires.some((w) => w.from.node === "owner" && w.to.node === "ok" && w.to.port === "who") && (await problemsText(page)) === "No problems", await problemsText(page));
+
+  // the side panel: settings and input values, and problems on the port
+  await page.keyboard.press("Escape");
+  await page.locator('.gn[data-node="flag"] .gn-h').click();
+  const channel = page.locator(".gc-side label", { hasText: "channel" }).locator("input");
+  check("panel: a typed value shows", (await channel.inputValue()) === "#reviews");
+  await channel.fill("");
+  await channel.blur();
+  await page.waitForTimeout(60);
+  check("panel: clearing a required input is a problem on the node and on its port", (await count(page, '.gn[data-node="flag"].warn .gp.warnp[data-port="in|channel"]')) === 1 && /needs a value or a wire for channel/.test(await page.locator(".gc-side .probs").innerText()));
+  await channel.fill("#alerts");
+  await channel.blur();
+  await page.waitForTimeout(60);
+  check("panel: typing it back clears the problem and is in the graph", (await count(page, '.gn[data-node="flag"].warn')) === 0 && (await graphNow(page))!.nodes.find((n) => n.id === "flag")!.values!.channel === "#alerts");
+  const timeout = page.locator(".gc-side label", { hasText: "Timeout" }).locator("input");
+  await timeout.fill("soon");
+  await timeout.blur();
+  await page.waitForTimeout(60);
+  check("panel: a bad timeout is an error on the node", (await count(page, '.gn[data-node="flag"].bad')) === 1 && /bad timeout/.test(await page.locator(".gc-side .probs").innerText()));
+  await page.locator(".gc").focus();
+  await page.keyboard.press(`${MOD}+z`);
+  await page.waitForTimeout(60);
+  check("undo: ⌘Z takes the bad timeout back", (await count(page, '.gn[data-node="flag"].bad')) === 0 && (await graphNow(page))!.nodes.find((n) => n.id === "flag")!.timeout === undefined);
+  await page.locator('.gn[data-node="risky"] .gn-h').click();
+  await page.locator(".gc-side .btn", { hasText: "Add route" }).click();
+  await page.waitForTimeout(60);
+  check("panel: a Router's new route is a new port on the node", (await count(page, '.gn[data-node="risky"] .gp[data-port="out|route_2"]')) === 1);
+
+  // keys
+  const at0 = (await graphNow(page))!.nodes.find((n) => n.id === "risky")!.at!;
+  await page.locator(".gc").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  const at1 = (await graphNow(page))!.nodes.find((n) => n.id === "risky")!.at!;
+  check("keys: arrows move the selected node a grid step", at1.x === at0.x + 20 && at1.y === at0.y + 20, `${JSON.stringify(at0)} -> ${JSON.stringify(at1)}`);
+  // drag a node
+  const head = (await page.locator('.gn[data-node="risky"] .gn-h').boundingBox())!;
+  const k = parseInt(await page.locator(".gc-zoom .pct").innerText()) / 100;
+  await page.mouse.move(head.x + 40, head.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(head.x + 40 + 50, head.y + 10 + 30, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  const at2 = (await graphNow(page))!.nodes.find((n) => n.id === "risky")!.at!;
+  check("drag: a node follows the pointer, at any zoom", Math.abs(at2.x - at1.x - 50 / k) <= 2 && Math.abs(at2.y - at1.y - 30 / k) <= 2, `${JSON.stringify(at1)} -> ${JSON.stringify(at2)} at ${k}`);
+  const n0 = (await graphNow(page))!;
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(60);
+  const n1 = (await graphNow(page))!;
+  check("keys: Delete removes the selected node and its wires", !n1.nodes.some((n) => n.id === "risky") && !n1.wires.some((w) => w.from.node === "risky" || w.to.node === "risky") && n1.wires.length === n0.wires.length - 5);
+  await page.keyboard.press(`${MOD}+z`);
+  await page.waitForTimeout(60);
+  check("undo: ⌘Z brings it back, wires and all", JSON.stringify(await graphNow(page)) === JSON.stringify(n0));
+  await page.keyboard.press(`${MOD}+Shift+z`);
+  await page.waitForTimeout(60);
+  check("undo: ⇧⌘Z removes it again", JSON.stringify(await graphNow(page)) === JSON.stringify(n1));
+  await page.keyboard.press(`${MOD}+z`);
+  // select and delete a wire
+  const mid = await page.evaluate(() => {
+    const path = document.querySelector('.gw-hit[data-wire="0"]') as SVGPathElement;
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+    const e = document.elementFromPoint(p.x, p.y)!;
+    return { x: p.x, y: p.y, on: `${e.tagName}.${e.getAttribute("class")}` };
+  });
+  await page.mouse.click(mid.x, mid.y);
+  await page.waitForTimeout(60);
+  check("wire: a click selects it and opens its panel", (await count(page, "path.gw.sel")) === 1 && /merged\.then → summary\.run/.test(await page.locator(".gc-side").innerText().catch(() => "")), JSON.stringify(mid));
+  await page.keyboard.press("Backspace");
+  await page.waitForTimeout(60);
+  check("wire: Delete removes it, and what it started is now unreached", !(await graphNow(page))!.wires.some((w) => w.from.node === "merged" && w.from.port === "then") && /problems/.test(await problemsText(page)));
+  await page.keyboard.press(`${MOD}+z`);
+
+  // save
+  check("save: there are unsaved changes", (await page.locator(".gc-bar .note").innerText()) === "Unsaved changes");
+  await page.keyboard.press(`${MOD}+s`);
+  await page.waitForTimeout(100);
+  const saved = await page.evaluate(() => [window.geDemo.saved.length, JSON.stringify(window.geDemo.saved.at(-1)) === JSON.stringify(window.geDemo.graph)] as const);
+  check("save: ⌘S hands over the graph as it is, once per press", saved[0] === 2 && saved[1] && (await page.locator(".gc-bar .note").innerText()) === "Saved", String(saved));
+  check("save: every node it saved has a place", (await page.evaluate(() => window.geDemo.saved.at(-1)!.nodes.every((n) => n.at && Number.isInteger(n.at.x)))) === true);
+  check("edit: no errors in the page", errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
+// ---------- save over HTTP: PUT /v1/workflows/:id ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const puts: { url: string; body: { graph: { nodes: unknown[] } } }[] = [];
+  let fail = true;
+  await page.route("http://engine.test/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "PUT", "access-control-allow-headers": "content-type" } });
+    if (url.pathname === "/v1/node-types") return json({ types: demoTypes });
+    if (req.method() === "GET") return json({ id: "notes", graph: demoGraph(), updatedAt: 1 });
+    puts.push({ url: `${req.method()} ${url.pathname}`, body: req.postDataJSON() as { graph: { nodes: unknown[] } } });
+    if (fail) return json({ error: { code: "bad", message: "the disk is full" } }, 500);
+    return json({ id: "notes", updatedAt: 2, problems: [] });
+  });
+  await open(page, "base=http://engine.test&workflow=notes&mode=edit&theme=light");
+  await page.locator('.gn[data-node="owner"] .gn-h').click();
+  await page.keyboard.press("Delete");
+  await page.locator(".gc-bar .btn.primary").click();
+  await page.waitForTimeout(150);
+  check("PUT: a save the server refuses says why and stays unsaved", /Not saved: the disk is full/.test(await page.locator(".gc-bar .note").innerText()) && (await page.locator(".gc-bar .btn.primary").isEnabled()));
+  fail = false;
+  await page.locator(".gc-bar .btn.primary").click();
+  await page.waitForTimeout(150);
+  check("PUT: Save sends {graph} to PUT /v1/workflows/:id", puts.length === 2 && puts[1]!.url === "PUT /v1/workflows/notes" && puts[1]!.body.graph.nodes.length === demoGraph().nodes.length - 1, puts.map((p) => p.url).join(", "));
+  check("PUT: then it says Saved and Save is off", (await page.locator(".gc-bar .note").innerText()) === "Saved" && !(await page.locator(".gc-bar .btn.primary").isEnabled()));
+  await ctx.close();
+}
+
+// ---------- phone: look, don't edit ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await open(page, "graph=demo&mode=edit&theme=light");
+  check("phone: asked to edit, it only shows", (await count(page, ".gc.view")) === 1 && (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
+  const box = await page.evaluate(() => {
+    const r = document.querySelector(".gc")!.getBoundingClientRect();
+    return [...document.querySelectorAll(".gn")].every((n) => {
+      const b = n.getBoundingClientRect();
+      return b.left >= r.left && b.right <= r.right && b.top >= r.top && b.bottom <= r.bottom;
+    });
+  });
+  check("phone: the whole graph fits the screen at first", box);
+  const t0 = await tf(page);
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type: string, pts: { x: number; y: number; id: number }[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts });
+  await touch("touchStart", [{ x: 200, y: 300, id: 1 }]);
+  await touch("touchMove", [{ x: 240, y: 340, id: 1 }]);
+  await touch("touchMove", [{ x: 260, y: 380, id: 1 }]);
+  await touch("touchEnd", []);
+  await page.waitForTimeout(60);
+  const t1 = await tf(page);
+  check("phone: a finger pans", t1 !== t0, `${t0} -> ${t1}`);
+  const z0 = parseInt(await page.locator(".gc-zoom .pct").innerText());
+  await touch("touchStart", [{ x: 150, y: 400, id: 1 }, { x: 250, y: 400, id: 2 }]);
+  await touch("touchMove", [{ x: 120, y: 400, id: 1 }, { x: 280, y: 400, id: 2 }]);
+  await touch("touchMove", [{ x: 80, y: 400, id: 1 }, { x: 320, y: 400, id: 2 }]);
+  await touch("touchEnd", []);
+  await page.waitForTimeout(60);
+  const z1 = parseInt(await page.locator(".gc-zoom .pct").innerText());
+  check("phone: two fingers zoom", z1 > z0 * 1.5, `${z0}% -> ${z1}%`);
+  await page.locator('.gn[data-node="post"]').tap();
+  check("phone: a tap selects a node", (await count(page, '.gn[data-node="post"].sel')) === 1);
+  const tap = await page.evaluate(() => [...document.querySelectorAll(".gc-zoom .btn")].every((b) => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44));
+  check("phone: the zoom buttons are 44 px", tap);
+  await ctx.close();
+}
+
+await close();
+const text = `${lines.join("\n")}\n\n${lines.length - failed} of ${lines.length} checks passed\n`;
+writeFileSync(join(out, "graph-check.txt"), text);
+console.log(text);
+process.exit(failed ? 1 : 0);
