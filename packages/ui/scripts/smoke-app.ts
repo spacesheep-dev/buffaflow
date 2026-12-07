@@ -124,6 +124,33 @@ await check("Waiting on you shows each waiting step with its timer", async () =>
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
 });
 
+await check("an ask's choice answers it with {choice}, and the run goes on", async () => {
+  // The first step waiting on a person's answer that isn't an unknown outcome (those send {decision}).
+  type V = { graph: { nodes: Array<{ id: string; label?: string }> }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
+  let found: { run: string; step: string; label: string } | undefined;
+  for (const r of (await api<{ runs: Array<{ run: string }> }>("/runs?status=waiting&limit=200")).runs) {
+    const v = await api<V>(`/runs/${encodeURIComponent(r.run)}`);
+    const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && x.waitingOn.match?.where?.step !== x.step);
+    if (s) found = { run: r.run, step: s.step, label: v.graph.nodes.find((n) => n.id === s.node)?.label ?? s.node };
+    if (found) break;
+  }
+  if (!found) throw new Error("no run is waiting on an answer: the seed has approval for this");
+  await go("#/waiting");
+  const card = q(".card").filter({ hasText: found.label }).first();
+  await card.waitFor({ timeout: 10000 });
+  const label = (await card.locator(".choices .btn.primary").textContent())!.trim();
+  await card.locator(".choices .btn.primary").click();
+  await until(`${found.step} to stop waiting`, async () => {
+    const v = await api<V>(`/runs/${encodeURIComponent(found!.run)}`);
+    return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";
+  });
+  const { events } = await api<{ events: Array<{ type: string; signal?: { name: string; payload?: Record<string, unknown> } }> }>(`/runs/${encodeURIComponent(found.run)}/events?after=0&limit=5000`);
+  const sent = events.find((e) => e.type === "signal_received" && e.signal?.name === "answer")?.signal?.payload;
+  if (!sent || typeof sent.choice !== "string" || sent.choice.toLowerCase() !== label.toLowerCase() || "port" in sent) {
+    throw new Error(`sent ${JSON.stringify(sent)} for "${label}"`);
+  }
+});
+
 await check("Node types lists the engine's catalogue, flow types included", async () => {
   const types = (await api<{ types: Array<{ name: string }> }>("/node-types")).types;
   await go("#/node-types");

@@ -1,5 +1,5 @@
 {
- "workflow": "Triage new issue",
+ "workflow": "triage",
  "input": {
   "issue": 912
  },

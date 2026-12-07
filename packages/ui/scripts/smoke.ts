@@ -3,7 +3,7 @@
 //
 //   node scripts/smoke.ts [--base http://localhost:8787]   (no --base: the mock, on a free port)
 //
-// Against a real engine it needs the same runs the mock has (a failed "Release notes", a running "Triage new issue").
+// Against a real engine it needs the same runs the mock has (a failed release, a running triage: scripts/real/seed.sh).
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,11 @@ import { chromium, type Page } from "playwright-core";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
 let base = args.includes("--base") ? args[args.indexOf("--base") + 1]! : "";
+const REAL = !!base;
+/** The seed's runs carry their workflow's id; the mock's, a name. */
+const W = REAL
+  ? { release: "release", invoice: "invoice", onboard: "onboard", triage: "triage" }
+  : { release: "Release notes", invoice: "Invoice totals", onboard: "Onboard new member", triage: "Triage new issue" };
 let mock: ReturnType<typeof spawn> | undefined;
 if (!base) {
   const port = 8900 + Math.floor(Math.random() * 90);
@@ -60,7 +65,7 @@ await check("/ searches, Return opens the match", async () => {
   await page.keyboard.press("/");
   await page.keyboard.type("invoice");
   await page.keyboard.press("Enter");
-  await until(page, ".head h1", "Invoice totals");
+  await until(page, ".head h1", W.invoice);
 });
 await check("Esc clears the search, ↓ moves down the list", async () => {
   await page.keyboard.press("Escape"); // run mode -> list
@@ -74,7 +79,7 @@ await check("Esc clears the search, ↓ moves down the list", async () => {
   if (before === after) throw new Error(`still on ${before}`);
 });
 
-await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf("Release notes", "failed")}`);
+await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf(W.release, "failed")}`);
 await until(page, ".lane.sel .lbl", "Summarise 7");
 await check("R retries the failed step and the run goes on, live", async () => {
   await page.keyboard.press("r");
@@ -89,7 +94,7 @@ await check("E sends the event the waiting step wants, and the run finishes", as
   await until(page, ".head .pill", "Done", 20000);
 });
 
-await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf("Invoice totals")}`);
+await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf(W.invoice)}`);
 await until(page, ".lane.sel .lbl", "Fetch invoices");
 await check("⇧R resets to the selected node and runs from there", async () => {
   await page.keyboard.press("Shift+R");
@@ -99,7 +104,7 @@ await check("⇧R resets to the selected node and runs from there", async () => 
   await until(page, ".head .pill", "Done", 20000);
 });
 
-await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf("Triage new issue", "running")}`);
+await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf(W.triage, "running")}`);
 await until(page, ".head .pill", "Running");
 await check("C cancels a running run", async () => {
   await page.keyboard.press("c");
