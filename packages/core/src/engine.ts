@@ -205,18 +205,6 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return st;
   }
 
-  async function readAll(run: RunId, after: number, last: number): Promise<JournalEntry[]> {
-    const all: JournalEntry[] = [];
-    let seq = after;
-    while (seq < last) {
-      const page = await store.read(run, seq, 2000);
-      if (!page.length) break;
-      for (const e of page) all.push(e);
-      seq = page[page.length - 1]!.seq;
-    }
-    return all;
-  }
-
   /** The run's state, up to the journal's last entry. `fresh`: check the store even when we have it in memory. */
   async function load(rt: Runtime, fresh: boolean): Promise<RunState | undefined> {
     if (rt.st && !fresh) return rt.st;

@@ -1,3 +1,7 @@
+// How much memory a run's state takes when its steps carry big payloads: 1,000 items x 4 steps, each step's output
+// about 15 KB (just under what an entry keeps inline). `node bench/state-payloads.ts [wired] [case]`: `wired` also
+// passes each output to the next step's input; one case a process gives a clean heap reading, e.g.
+// `node bench/state-payloads.ts wired "15 KB string"`.
 import v8 from "node:v8";
 import { createEngine, createMemoryBackend, FakeClock, countingIds, testNodeTypes, type Graph } from "../packages/core/src/index.ts";
 v8.setFlagsFromString("--expose-gc");
