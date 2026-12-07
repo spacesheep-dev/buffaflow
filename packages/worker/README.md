@@ -93,6 +93,9 @@ work over more runs. Not measured: a deployed Worker, where the 128 MB is enforc
 
 - Blobs live in the run's SQLite, in 1 MB parts; a single journal entry (a run's pinned graph) must stay under 2 MB.
 - `listRuns` across scopes (an admin view of every space) needs a second index; today it needs a scope.
+- A run object stores nothing until its run starts: `start` makes its tables. Any other call for an id nobody
+  started answers 404 (`getRun`: nothing; `wake`: does nothing) and leaves the object without tables, lease or alarm.
+  A `start` the engine refuses (a graph that doesn't compile) still leaves the five empty tables.
 - Limits and errors of `/v1` (body sizes, 400 with the field, 413, 429, live views): `docs/semantics.md` section 10.
   `test/harden.test.ts` holds the tests, with 800 random requests over every route.
 - `watchRun` closes at `run_ended`; a later `retryStep` or `resetToNode` needs a new watch.

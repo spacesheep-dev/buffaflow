@@ -110,6 +110,8 @@ export class RunObject extends DurableObject<Env> {
   // ---------- the engine's calls, for the Engine entrypoint ----------
 
   async start(run: RunId, req: StartRequest): Promise<{ run: RunId; existing: boolean }> {
+    // The one call that makes this object's tables: every other finds none for an id nobody started, and leaves none.
+    this.db.create();
     this.bind(run);
     await this.loadNodeTypes(req.graph, undefined);
     return this.working_(() => this.engine.start(req));
@@ -124,6 +126,7 @@ export class RunObject extends DurableObject<Env> {
   }
 
   async wake(run: RunId): Promise<void> {
+    if (!this.db.made) return; // the engine's wake of a run that doesn't exist does nothing, and so does this
     return this.change(run, () => this.engine.wake(run));
   }
 
@@ -136,18 +139,22 @@ export class RunObject extends DurableObject<Env> {
   }
 
   async getRun(run: RunId): Promise<RunView | undefined> {
+    if (!this.db.made) return undefined;
     return this.engine.getRun(run);
   }
 
   async listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]> {
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     return this.engine.listRunEvents(run, afterSeq, limit);
   }
 
   async getPayload(run: RunId, seq: number): Promise<Json> {
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     return this.engine.getPayload(run, seq);
   }
 
   async exportJournal(run: RunId): Promise<string> {
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     return this.engine.exportJournal(run);
   }
 
@@ -221,9 +228,10 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number } {
+  status(): { run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
     return {
       bytes: this.ctx.storage.sql.databaseSize,
+      tables: this.db.tables(),
       ...(this.run ? { run: this.run } : {}),
       lastSeq: this.db.lastSeq(),
       watching: this.watching,
@@ -243,6 +251,7 @@ export class RunObject extends DurableObject<Env> {
   /** Put this object on a clock that moves only when the test says, from `start` ms. Before the run starts. */
   testUseClock(start: number): void {
     if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test clock is off");
+    this.db.create();
     this.db.set("test_now", start);
     this.testClock = true;
   }
@@ -277,6 +286,12 @@ export class RunObject extends DurableObject<Env> {
   }
 
   /** Fire the alarm now, at the test clock's time. */
+  /** The alarm workerd holds for this object, if any. */
+  async testStoredAlarm(): Promise<number | null> {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test hooks are off");
+    return this.ctx.storage.getAlarm();
+  }
+
   async testAlarm(): Promise<void> {
     if (!this.testClock) throw new Error("not on the test clock");
     await this.alarm();
@@ -314,6 +329,8 @@ export class RunObject extends DurableObject<Env> {
     if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test store is off");
     const store = (this.testStoreApi ??= this.options().store) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
     const run = method === "putIndex" ? (args[0] as RunIndexRow).run : typeof args[0] === "string" ? args[0] : undefined;
+    // The suite writes to a store with no run started (a blob, a journal of its own): its setup makes the tables.
+    this.db.create();
     if (run !== undefined && method !== "getBlob") {
       this.bind(run);
       if (this.db.get("run") === undefined) this.db.set("run", run);
@@ -339,6 +356,7 @@ export class RunObject extends DurableObject<Env> {
   // ---------- the alarm ----------
 
   async alarm(): Promise<void> {
+    if (!this.db.made) return; // no run here: nothing set this alarm, and there is nothing to do
     const now = this.now();
     this.db.del("alarm_at");
     if (this.db.indexBehind() !== undefined) {
@@ -406,6 +424,8 @@ export class RunObject extends DurableObject<Env> {
 
   /** A change to an existing run: fetch its node types, then run the engine call while holding the lease. */
   private async change<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
+    // No run was ever started here: say so before the lease and its alarm are written for an id that doesn't exist.
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     if (this.run === undefined) this.run = this.db.get("run") ?? run;
     if (this.run === run) {
       const first = this.db.first();
