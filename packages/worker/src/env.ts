@@ -25,6 +25,8 @@ export interface Env {
   LIMITS?: string;
   /** A run that stops mid-step is woken again after this many ms without progress. Default 10000. */
   RESUME_AFTER_MS?: string;
+  /** "0": no W3C trace context on host calls (StepRequest.trace). On by default. */
+  TRACE_CONTEXT?: string;
   /** "1" lets a test put a run on a clock it moves itself (test/wrangler.toml only). */
   ALLOW_TEST_CLOCK?: string;
 }

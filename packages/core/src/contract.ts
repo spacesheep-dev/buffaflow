@@ -215,7 +215,14 @@ export type JournalEntry = EntryBase &
     | { type: "job_cancel_requested"; step: StepId; job: string }
     | { type: "step_reset"; step: StepId; by: "retry" | "reset"; actor?: Json }
     | { type: "state_set"; field: string; value: Json | BlobRef }
-    | { type: "run_ended"; status: "done" | "failed" | "cancelled"; reason?: string; outputs?: Record<string, Json> }
+    | {
+        type: "run_ended";
+        status: "done" | "failed" | "cancelled";
+        /** Why it failed, for code: "journal_full", "items_too_big", "step_failed", "timed_out"... Unset on older journals. */
+        code?: string;
+        reason?: string;
+        outputs?: Record<string, Json>;
+      }
   );
 
 export type JournalEntryType = JournalEntry["type"];

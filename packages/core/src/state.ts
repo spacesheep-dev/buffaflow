@@ -1,7 +1,7 @@
 // A run's state, and the ONE way it changes: apply(state, entry). The live engine writes an entry and applies it;
 // replay applies the same entries from the store. So what a replay rebuilds is, by construction, what the engine had.
 // apply reads only the entry and the graph as pinned in run_started (never a node type): docs/semantics.md, 7.
-import type { BlobRef, Graph, JournalEntry, Json, NodeTypeInfo, RunId, RunIndexRow, RunStatus, Signal, StepId, WaitSpec } from "./contract.ts";
+import type { BlobRef, Graph, JournalEntry, Json, NodeTypeInfo, RunId, RunIndexRow, RunStatus, Signal, StepId, TraceContext, WaitSpec } from "./contract.ts";
 import { JOURNAL_FORMAT } from "./contract.ts";
 import { compile, downstream, type NodePlan, type Plan } from "./plan.ts";
 import { EngineError, isBlobRef, roughChars } from "./util.ts";
@@ -75,6 +75,8 @@ export interface RunState {
   input: Json | BlobRef;
   startKey: string | undefined;
   actor: Json | undefined;
+  /** The run's trace (run_started.trace): every later activation joins it. */
+  trace: TraceContext | undefined;
   nodeTypes: Record<string, string>;
   plan: Plan;
   seq: number;
@@ -286,6 +288,7 @@ export function apply(st: RunState | undefined, e: JournalEntry, nodeTypes: Node
       input: e.input,
       startKey: e.startKey,
       actor: e.actor,
+      trace: e.trace,
       nodeTypes: e.nodeTypes,
       plan: compile(e.graph, nodeTypes),
       seq: e.seq,

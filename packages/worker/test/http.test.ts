@@ -1,13 +1,31 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { JournalEntry, RunView } from "@graph-engine/core";
-import { engine, asking, chain, untilStatus } from "./helpers.ts";
+import { engine, asking, chain, ledger, untilStatus } from "./helpers.ts";
 
 const http = (path: string, init?: RequestInit) => engine.fetch(new Request(`https://engine${path}`, init));
 const post = (path: string, body: unknown) =>
   http(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 
 describe("the runs UI's HTTP routes, through the service binding", () => {
+  it("joins the caller's trace: traceparent on start reaches every host call, each with its own span id", async () => {
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const res = await http("/v1/runs", {
+      method: "POST",
+      body: JSON.stringify({ scope: "space_http", workflow: "wf_trace", graph: chain, input: { x: 1 } }),
+      headers: { "content-type": "application/json", traceparent: `00-${traceId}-00f067aa0ba902b7-01` },
+    });
+    const { run } = (await res.json()) as { run: string };
+    await untilStatus(run, ["done"]);
+    const calls = await ledger().calls(run);
+    expect(calls.map((c) => c.step)).toEqual(["a", "b"]);
+    const parts = calls.map((c) => /^00-([0-9a-f]{32})-([0-9a-f]{16})-01$/.exec(c.traceparent));
+    for (const p of parts) expect(p?.[1]).toBe(traceId);
+    expect(new Set(parts.map((p) => p?.[2])).size).toBe(2);
+    const first = (await (await http(`/v1/runs/${run}/events?limit=1`)).json()) as { events: JournalEntry[] };
+    expect((first.events[0] as Extract<JournalEntry, { type: "run_started" }>).trace?.traceparent).toContain(traceId);
+  });
+
   it("starts, lists, reads and exports a run", async () => {
     const res = await post("/v1/runs", { scope: "space_http", workflow: "wf_http", graph: chain, input: { x: 1 } });
     expect(res.status).toBe(200);
