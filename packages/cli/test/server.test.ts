@@ -54,6 +54,10 @@ function fakeEngine() {
     async exportJournal(run) {
       return `{"format":1,"run":"${run}"}\n` + JSON.stringify(entry(1)) + "\n";
     },
+    async *exportJournalPages(run) {
+      yield `{"format":1,"run":"${run}"}\n`;
+      yield JSON.stringify(entry(1)) + "\n";
+    },
     async retryStep(run, step) {
       calls.push(["retryStep", run, step]);
       if (step === "busy") throw new ConflictError(run, 1, 2);

@@ -74,6 +74,20 @@ export class Engine extends WorkerEntrypoint<Env> {
     return this.runObject(run).exportJournal(run);
   }
 
+  /**
+   * The export a page at a time, for a run too big for one answer (32 MiB between Workers). In this Worker only:
+   * an async iterable can't cross a service binding. Another Worker reads GET /v1/runs/:run/journal, which streams
+   * these pages, or pages listRunEvents.
+   */
+  async *exportJournalPages(run: RunId): AsyncIterable<string> {
+    for (let after = 0; ; ) {
+      const page = await this.runObject(run).journalPage(run, after);
+      if (page.text) yield page.text;
+      if (page.end) return;
+      after = page.last;
+    }
+  }
+
   // ---------- change calls ----------
 
   async retryStep(run: RunId, step: StepId, actor?: Json): Promise<void> {

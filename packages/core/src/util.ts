@@ -89,7 +89,7 @@ export function jsonOver(v: Json, limit: number): boolean {
 }
 
 /** A lower bound on JSON.stringify(v).length, cut short once it passes `stop`. */
-function roughChars(v: Json, stop: number): number {
+export function roughChars(v: Json, stop: number): number {
   if (v === null) return 4;
   switch (typeof v) {
     case "string":

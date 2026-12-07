@@ -122,12 +122,19 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       return watch(engine, run, q.has("after") ? int(q.get("after"), "after") : undefined, req, res);
     case "GET /runs/:run/journal": {
       await mustExist(engine, run);
-      const text = await engine.exportJournal(run);
+      // A page at a time, each once the socket took the one before: a long journal is never held whole.
       res.writeHead(200, {
         "content-type": "application/x-ndjson",
         "content-disposition": `attachment; filename="${run}.jsonl"`,
       });
-      res.end(text.endsWith("\n") ? text : text + "\n");
+      try {
+        for await (const page of engine.exportJournalPages(run)) {
+          if (!res.write(page.endsWith("\n") ? page : page + "\n")) await new Promise<void>((go) => res.once("drain", go));
+        }
+        res.end();
+      } catch (err) {
+        res.destroy(err as Error); // the headers are sent: the reader sees a cut-off answer, not a short journal
+      }
       return;
     }
     case "POST /runs/:run/signal": {

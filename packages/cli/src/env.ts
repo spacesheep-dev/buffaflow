@@ -112,6 +112,10 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
     listRunEvents: async (run, after, limit) => (await learn(run), core.listRunEvents(run, after, limit)),
     getPayload: async (run, seq) => (await learn(run), core.getPayload(run, seq)),
     exportJournal: async (run) => (await learn(run), core.exportJournal(run)),
+    exportJournalPages: async function* (run) {
+      await learn(run);
+      yield* core.exportJournalPages(run);
+    },
     retryStep: async (run, step, actor) => (await learn(run), core.retryStep(run, step, actor)),
     resetToNode: async (run, node, actor) => (await learn(run), core.resetToNode(run, node, actor)),
     async *watchRun(run, after) {

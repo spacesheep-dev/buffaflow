@@ -132,6 +132,7 @@ function stubEngine(o: EngineOptions): EngineApi {
     },
     signal: nope, cancel: nope, listRuns: nope, getRun: nope, listRunEvents: nope, getPayload: nope, retryStep: nope, resetToNode: nope,
     watchRun: () => ({ [Symbol.asyncIterator]: () => ({ next: nope }) }),
+    exportJournalPages: () => ({ [Symbol.asyncIterator]: () => ({ next: nope }) }),
   };
 }
 

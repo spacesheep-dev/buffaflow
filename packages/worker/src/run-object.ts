@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { ConflictError, apply, cannedHost, compile, createEngine, indexRowOf } from "@graph-engine/core";
+import { ConflictError, EngineError, JOURNAL_FORMAT, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@graph-engine/core";
 import type {
   CannedHost,
   EngineApi,
@@ -136,6 +136,16 @@ export class RunObject extends DurableObject<Env> {
     return this.engine.exportJournal(run);
   }
 
+  /** A page of the export's JSONL after `afterSeq` (the first has the header line): the Engine's exportJournalPages. */
+  journalPage(run: RunId, afterSeq = 0): { text: string; last: number; end: boolean } {
+    const lastSeq = this.run === run ? this.db.lastSeq() : 0;
+    if (lastSeq === 0) throw new EngineError("not_found", `no run ${run}`);
+    const entries = this.db.read(afterSeq, 2000);
+    const last = entries.length ? entries[entries.length - 1]!.seq : afterSeq;
+    const head = afterSeq === 0 ? JSON.stringify({ format: JOURNAL_FORMAT, run }) + "\n" : "";
+    return { text: head + entries.map((e) => entryLine(e) + "\n").join(""), last, end: entries.length === 0 || last >= lastSeq };
+  }
+
   /**
    * New journal entries as they're written, one JSON entry per line, starting after `afterSeq`. Ends after
    * run_ended. Dies with this object (a deploy, a crash): the reader reconnects with the last seq it saw.
@@ -147,15 +157,27 @@ export class RunObject extends DurableObject<Env> {
       if (entries.length === 0) return;
       writer.write(enc.encode(entries.map((e) => JSON.stringify(e) + "\n").join(""))).catch(() => this.watchers.delete(writer));
     };
-    // The SQLite read is synchronous, so no append can land between it and joining the watchers.
-    const past = this.run === run ? this.db.read(afterSeq) : [];
-    send(past);
-    if (past.some((e) => e.type === "run_ended") || (this.run === run && this.ended())) {
-      writer.close().catch(() => {});
-    } else {
-      this.watchers.add(writer);
-      writer.closed.catch(() => this.watchers.delete(writer));
-    }
+    // What's already written goes out a page at a time, each once the reader took the one before: a long journal
+    // is never held whole. The SQLite read is synchronous, so no append can land between the page that comes back
+    // empty and joining the watchers.
+    void (async () => {
+      try {
+        for (let seq = afterSeq; this.run === run; ) {
+          const page = this.db.read(seq, 2000);
+          if (page.length === 0) break;
+          seq = page[page.length - 1]!.seq;
+          await writer.write(enc.encode(page.map((e) => JSON.stringify(e) + "\n").join("")));
+        }
+        if (this.run === run && this.ended()) {
+          await writer.close();
+        } else {
+          this.watchers.add(writer);
+          writer.closed.catch(() => this.watchers.delete(writer));
+        }
+      } catch {
+        // the reader went away
+      }
+    })();
     return readable;
   }
 
@@ -315,7 +337,12 @@ export class RunObject extends DurableObject<Env> {
   private rebuildIndex(): void {
     try {
       let st: ReturnType<typeof apply> | undefined;
-      for (const e of this.db.read()) st = apply(st, e);
+      for (let seq = 0; ; ) {
+        const page = this.db.read(seq, 2000);
+        if (page.length === 0) break;
+        for (const e of page) st = apply(st, e);
+        seq = page[page.length - 1]!.seq;
+      }
       if (st) {
         this.db.putIndex(indexRowOf(st));
         this.db.set("index_rebuilds", (this.db.getNum("index_rebuilds") ?? 0) + 1);

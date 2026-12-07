@@ -358,7 +358,7 @@ async function cmdExport(args: Parsed, io: Io): Promise<number> {
   const run = need(args, 0, "the run: graph-engine export <run> > run.jsonl");
   return withEnv(args, async (env) => {
     await getRun(env, run);
-    io.out((await env.engine.exportJournal(run)).replace(/\n$/, ""));
+    for await (const page of env.engine.exportJournalPages(run)) io.out(page.replace(/\n$/, ""));
     return 0;
   });
 }
