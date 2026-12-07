@@ -1,0 +1,156 @@
+// Graphs: nodes with input and output ports, joined by wires. Moved from Spacesheep's graph.proto (PR 2341);
+// the engine owns this format now. Encoded as proto3 JSON on the wire and in files.
+// Two kinds of wire, told apart by their ports: an execution wire says what runs next, a data wire carries a value
+// from an output to an input. A value is pulled when the node that reads it runs. A Phase 1 Task (tasks.proto) is a
+// graph's first two nodes, an event and an action, with one execution wire between them (shared/tasks.ts taskGraph).
+//
+// Names: a node type is `<provider>.<what>`, as a task's events and actions are (github.pr.merged,
+// spacesheep.record.set). Core's flow nodes are flow.router, flow.parallel, flow.for_each,
+// flow.join, flow.wait and flow.collect: the engine runs these itself; every other type goes to the host. Core and integrations register node types; a graph only names them.
+//
+// No calls here yet: Phase 2.1 gives Task its graph (field 9, reserved for it) and the run object.
+syntax = "proto3";
+
+package graphengine.v1;
+
+
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+
+// A graph: what a task does, from the event that starts it.
+message Graph {
+  repeated GraphNode nodes = 1;
+  repeated GraphWire wires = 2;
+  // Values the run keeps between nodes, drawn as one State node. Each field has a set port and a read port.
+  repeated GraphStateField state = 3;
+  // Set on every save; a run keeps the version it started on.
+  string version = 4;
+}
+
+// One node: a type, and the inputs typed into it instead of wired.
+message GraphNode {
+  // Unique in its graph: "ev", "find", "notify". A ref is {{ find.record }}.
+  string id = 1[a-z0-9_]{0,31}$"];
+  // A registered node type: "spacesheep.record.find".
+  string type = 2;
+  // Inputs typed in. An input that is also wired takes the wire's value; a text value's {{ node.port }} refs are
+  // turned into data wires at save (ref_inputs), and the text keeps {{ port }}.
+  map<string, google.protobuf.Value> values = 3;
+  // Inputs a ref added to this node: the save checks each comes from a node upstream of it.
+  repeated GraphPort ref_inputs = 4;
+  // What people read on the node, when the type's name isn't enough.
+  string label = 5;
+  // Its place on the canvas.
+  GraphPoint at = 6;
+  // Retries for a failed attempt; unset: one attempt. The step key stays the same across attempts.
+  RetryPolicy retry = 7;
+  // Longest one attempt may take before it counts as failed (and is retried). Unset: the node type's default.
+  google.protobuf.Duration timeout = 8;
+}
+
+message RetryPolicy {
+  // Attempts in all, the first included: 3 means up to two retries.
+  int32 max_attempts = 1;
+  google.protobuf.Duration initial_interval = 2;
+  // Each wait is the last times this; 2 doubles.
+  double backoff = 3;
+  google.protobuf.Duration max_interval = 4;
+}
+
+// A wire from an output port to an input port. Its kind is its ports': both execution, or both data of one type.
+message GraphWire {
+  GraphPortRef from = 1;
+  GraphPortRef to = 2;
+  // An execution wire only: what it starts runs on the side. Its failure doesn't fail the run, nothing waits for it,
+  // and a Join can't take it.
+  bool side = 3;
+  // A data wire only: what the input reads when the node upstream didn't run (a Router path not taken).
+  google.protobuf.Value default = 4;
+}
+
+message GraphPortRef {
+  string node = 1;
+  // "then", "failed", "number"; "set summary" and "summary" for a state field.
+  string port = 2;
+}
+
+// A value the run keeps. One wire into its set port at most: two paths that both set it meet at a Join first, and a
+// set inside a For each is a save error (set it from a Collect).
+message GraphStateField {
+  string name = 1[a-z0-9_]{0,31}$"];
+  // A port type: "text", "number", "list<record>".
+  string type = 2;
+  google.protobuf.Value default = 3;
+  GraphStateScope scope = 4;
+}
+
+enum GraphStateScope {
+  // This run only.
+  GRAPH_STATE_SCOPE_UNSPECIFIED = 0;
+  // Kept from one run to the next: "last week's count".
+  GRAPH_STATE_SCOPE_EVERY_RUN = 1;
+}
+
+message GraphPoint {
+  int32 x = 1;
+  int32 y = 2;
+}
+
+// A node type, registered by core or an integration. Read-only to a graph.
+message NodeType {
+  // "github.pr.merged"
+  string name = 1;
+  NodeKind kind = 2;
+  // Execution inputs first ("run"), then data inputs.
+  repeated GraphPort inputs = 3;
+  // Execution outputs first ("then", "failed"), then data outputs.
+  repeated GraphPort outputs = 4;
+  // What its run may wait on. Empty: its run never waits. The canvas marks the rest "waits", with a no-answer path.
+  repeated GraphWaitSpec may_wait = 5;
+  // "When a pull request is merged", for the menu.
+  string title = 6;
+}
+
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  // Starts a run: a schedule, a record changed, a pull request merged. No execution input.
+  NODE_KIND_EVENT = 1;
+  // Does something once its execution input fires: set a record, notify, run an agent.
+  NODE_KIND_ACTION = 2;
+  // Pure: no execution ports, run when a node reads its output (find a record, format text).
+  NODE_KIND_VALUE = 3;
+  // Steers the run: Router, Parallel, For each, Join, Wait, Collect.
+  NODE_KIND_FLOW = 4;
+}
+
+// A port on a node type.
+message GraphPort {
+  string name = 1;
+  // An execution port; else data.
+  bool execution = 2;
+  // A data port's type: "text", "number", "record", "list<record>".
+  string type = 3;
+  // A data input the save refuses to leave empty (no wire, no typed value, no default).
+  bool required = 4;
+  string description = 5;
+}
+
+// What a node's run may wait on. A run answers done(outputs) or wait(on, timeout); a wait parks the run.
+message GraphWaitSpec {
+  GraphWaitOn on = 1;
+  // The node's default; a node can set its own as the input "timeout". Past it, the no-answer path runs.
+  google.protobuf.Duration timeout = 2;
+}
+
+enum GraphWaitOn {
+  GRAPH_WAIT_ON_UNSPECIFIED = 0;
+  // A person's answer: yes/no, a choice, a form.
+  GRAPH_WAIT_ON_ANSWER = 1;
+  // Another event: the pull request merged, the record changed.
+  GRAPH_WAIT_ON_EVENT = 2;
+  // A long job: an agent run, a build.
+  GRAPH_WAIT_ON_JOB = 3;
+  // A time: the Wait node.
+  GRAPH_WAIT_ON_TIME = 4;
+}

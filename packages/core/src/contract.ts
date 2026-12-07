@@ -1,0 +1,386 @@
+// The engine's contract: every package builds against these types, and only the lead changes them.
+// A change here is a post in the build thread first (who it breaks, why), then one commit that fixes every user.
+//
+// Formats on the wire and on disk are proto3 JSON of proto/graphengine/v1/*.proto. These types mirror them.
+// The core imports nothing from Cloudflare, Node or Spacesheep: a store, a timer, a lock and a host are handed in.
+
+// ---------- values ----------
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** A run's id: "run_" + 26 chars (ULID-like, sortable by start time). */
+export type RunId = string;
+
+/**
+ * A step's id inside its run: the node id, plus the For-each path when inside one.
+ * "notify", "send[3]", "send[3].fmt[0]". Stable across replays: the same graph and journal give the same ids.
+ */
+export type StepId = string;
+
+/** A big value kept outside the journal (over STORE_INLINE_LIMIT bytes of JSON). */
+export interface BlobRef {
+  blob: string; // the store's id for it: "sha256:<hex>"
+  bytes: number;
+}
+
+/** Values over this many bytes of JSON go to putBlob and the journal keeps a BlobRef. */
+export const STORE_INLINE_LIMIT = 16 * 1024;
+
+/** Journal format version. Every journal's first entry names it; a reader refuses a newer one. */
+export const JOURNAL_FORMAT = 1;
+
+// ---------- graph (graph.proto) ----------
+
+export interface Graph {
+  nodes: GraphNode[];
+  wires: GraphWire[];
+  state?: GraphStateField[];
+  /** Set by whoever saves the graph; a run keeps the version it started on. */
+  version: string;
+}
+
+export interface GraphNode {
+  id: string; // ^[a-z][a-z0-9_]{0,31}$
+  type: string; // "flow.router", "spacesheep.record.set"
+  values?: Record<string, Json>;
+  label?: string;
+  at?: { x: number; y: number };
+  retry?: RetryPolicy;
+  /** proto Duration as JSON: "30s", "1.5s". */
+  timeout?: string;
+}
+
+export interface RetryPolicy {
+  maxAttempts: number;
+  initialInterval?: string; // default "1s"
+  backoff?: number; // default 2
+  maxInterval?: string; // default "5m"
+}
+
+export interface PortRef {
+  node: string;
+  port: string;
+}
+
+export interface GraphWire {
+  from: PortRef;
+  to: PortRef;
+  side?: boolean;
+  default?: Json;
+}
+
+export interface GraphStateField {
+  name: string;
+  type: string;
+  default?: Json;
+  scope?: "GRAPH_STATE_SCOPE_UNSPECIFIED" | "GRAPH_STATE_SCOPE_EVERY_RUN";
+}
+
+export type NodeKind = "event" | "action" | "value" | "flow";
+
+export interface PortSpec {
+  name: string;
+  execution?: boolean;
+  type?: string;
+  required?: boolean;
+}
+
+/** What the engine must know about a node type to walk a graph. Flow types are built into the core. */
+export interface NodeTypeInfo {
+  name: string;
+  kind: NodeKind;
+  inputs: PortSpec[];
+  outputs: PortSpec[]; // every action has execution outputs "then" and "failed"
+  /** Default per-attempt timeout, as a Duration string. Unset: "60s". */
+  timeout?: string;
+  /** Node type version: a run resumed after a type's code changed sees a different version in its journal. */
+  version?: string;
+}
+
+// ---------- the host: Spacesheep (or a test, or the CLI's stand-ins) ----------
+
+export interface StepRequest {
+  run: RunId;
+  step: StepId;
+  node: GraphNode;
+  /** Every data input, resolved: wired values, typed values, defaults. */
+  input: Record<string, Json>;
+  /** Idempotency key: "<run>/<step>". The same on every attempt and every replay of this step. */
+  key: string;
+  attempt: number; // from 1
+  /** ms since epoch: the host should give up by then. */
+  deadline: number;
+  /** The scope the run was started in (a space id): limits and access are per scope. */
+  scope: string;
+  /** Opaque: who the run acts as, as Spacesheep gave it at start. The engine only carries it. */
+  actor?: Json;
+}
+
+export type StepResult =
+  /** Finished. `outputs` by data port; `port` is the execution output to follow (default "then"). */
+  | { done: { outputs?: Record<string, Json>; port?: string } }
+  /** Park the step until a signal matches or the deadline passes (then its "timeout" port, else it fails). */
+  | { wait: WaitSpec }
+  /**
+   * Failed this attempt. retryable: false skips the remaining retries.
+   * unknownOutcome: the side effect may have happened (a send timed out): the engine never retries it, it parks the
+   * step waiting on an answer {kind: "unknown_outcome"} so a person decides: retry, skip or fail.
+   */
+  | { failed: { message: string; retryable?: boolean; unknownOutcome?: boolean } };
+
+export interface WaitSpec {
+  on: "answer" | "event" | "job" | "time";
+  /** Signals whose `name` equals this, and whose payload contains every key/value here, wake the step. */
+  match?: { name: string; where?: Record<string, Json> };
+  /** Duration string. Required for every wait except on: "time" (which uses `until`). Max "366d". */
+  timeout?: string;
+  /** on: "time" only: ms since epoch. */
+  until?: number;
+  /** on: "job" only: the job id the host started (a box or machine hand-off), so cancel can reach it. */
+  job?: string;
+}
+
+export interface Host {
+  /** Run one non-flow node. Must be safe to call again with the same key (it is, after a crash or deploy). */
+  runStep(req: StepRequest): Promise<StepResult>;
+  /** Called on cancel for every step parked on a job. Best effort; the engine records that it asked. */
+  cancelJob?(req: { run: RunId; step: StepId; job: string; key: string }): Promise<void>;
+  /** The registry. undefined: an unknown type, and the run fails at start with its name. */
+  nodeType(name: string): NodeTypeInfo | undefined;
+}
+
+// ---------- signals ----------
+
+export interface Signal {
+  /** The sender's id for it: a second signal with the same id is dropped (recorded once). */
+  id: string;
+  name: string; // "answer", "github.pr.merged", "job.done"
+  payload?: Json;
+}
+
+// ---------- the journal (journal.proto) ----------
+
+interface EntryBase {
+  /** 1, 2, 3… per run, no gaps. */
+  seq: number;
+  /** ms since epoch, from the clock handed in. */
+  at: number;
+}
+
+export type JournalEntry = EntryBase &
+  (
+    | {
+        type: "run_started";
+        format: number; // JOURNAL_FORMAT
+        run: RunId;
+        scope: string;
+        graph: Graph; // pinned: the whole graph, not a reference
+        input: Json | BlobRef;
+        startKey?: string;
+        actor?: Json;
+        nodeTypes: Record<string, string>; // type name -> version, as seen at start
+      }
+    | { type: "step_started"; step: StepId; node: string; input: Record<string, Json> | BlobRef; key: string; attempt: number }
+    | {
+        type: "step_done";
+        step: StepId;
+        outputs: Record<string, Json> | BlobRef;
+        port: string; // the execution output taken
+        /** The steps this makes ready, written in the same append as the result. */
+        next: StepId[];
+      }
+    | { type: "step_waiting"; step: StepId; wait: WaitSpec; deadline: number | null }
+    | {
+        type: "step_failed";
+        step: StepId;
+        attempt: number;
+        message: string;
+        /** What happens next: a retry at a time, the node's "failed" port, a person's answer, or the run fails. */
+        then: { retryAt: number } | { port: "failed"; next: StepId[] } | { ask: true } | { runFails: true };
+      }
+    | { type: "signal_received"; signal: Signal }
+    | { type: "signal_taken"; signalId: string; step: StepId }
+    | { type: "step_timed_out"; step: StepId; port: "timeout" | null; next: StepId[] }
+    | { type: "job_cancel_requested"; step: StepId; job: string }
+    | { type: "step_reset"; step: StepId; by: "retry" | "reset"; actor?: Json }
+    | { type: "state_set"; field: string; value: Json | BlobRef }
+    | { type: "run_ended"; status: "done" | "failed" | "cancelled"; reason?: string; outputs?: Record<string, Json> }
+  );
+
+export type JournalEntryType = JournalEntry["type"];
+/** An entry before the store numbers it. */
+export type NewEntry = DistributiveOmit<JournalEntry, "seq">;
+type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
+
+// ---------- storage, time, locks ----------
+
+export class ConflictError extends Error {
+  constructor(public run: RunId, public expected: number, public actual: number) {
+    super(`journal of ${run} is at ${actual}, not ${expected}`);
+  }
+}
+
+export type RunStatus = "running" | "waiting" | "done" | "failed" | "cancelled";
+
+/** One row per run, kept up to date by the engine after each append. The runs list reads only these. */
+export interface RunIndexRow {
+  run: RunId;
+  scope: string;
+  workflow: string; // the graph's id from the host's start call ("" when none)
+  graphVersion: string;
+  status: RunStatus;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  /** For the list: the step that failed, or what it waits on. */
+  summary?: string;
+  steps: number; // step_done count
+}
+
+export interface ListRunsQuery {
+  scope?: string;
+  workflow?: string;
+  status?: RunStatus[];
+  /** Runs started before this (ms), newest first. */
+  before?: number;
+  limit?: number; // default 50, max 500
+  /** Opaque cursor from the last page. */
+  cursor?: string;
+  /** Failed runs first, then the rest newest first (the UI's default). */
+  failedFirst?: boolean;
+}
+
+export interface RunStore {
+  /**
+   * Append entries atomically, numbering them from expectSeq + 1. All or none are written.
+   * Throws ConflictError when the journal's last seq isn't expectSeq (another writer got there first).
+   * Returns the last seq written.
+   */
+  append(run: RunId, entries: NewEntry[], expectSeq: number): Promise<number>;
+  /** Entries with seq > afterSeq, in order. */
+  read(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]>;
+  lastSeq(run: RunId): Promise<number>; // 0 for no journal
+
+  putIndex(row: RunIndexRow): Promise<void>;
+  getIndex(run: RunId): Promise<RunIndexRow | undefined>;
+  listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }>;
+
+  /** One run per start key per scope: returns the run that holds the key (this one if it was free). */
+  claimStartKey(scope: string, startKey: string, run: RunId): Promise<RunId>;
+
+  putBlob(data: Uint8Array): Promise<BlobRef>; // content-addressed: same bytes, same ref
+  getBlob(ref: BlobRef): Promise<Uint8Array>;
+
+  /** "Every run" state fields, kept across a workflow's runs. */
+  getSharedState(scope: string, workflow: string): Promise<Record<string, Json>>;
+  setSharedState(scope: string, workflow: string, field: string, value: Json): Promise<void>;
+}
+
+export interface Clock {
+  now(): number;
+}
+
+/** One wake-up per run: scheduling again replaces it. At-least-once: a wake may come twice, or late. */
+export interface Timer {
+  wakeAt(run: RunId, at: number): Promise<void>;
+  clear(run: RunId): Promise<void>;
+}
+
+/** One writer per run at a time, across processes for the SQLite and Postgres stores. */
+export interface Lock {
+  withRun<T>(run: RunId, fn: () => Promise<T>): Promise<T>;
+}
+
+/** Per scope: at most `concurrent` steps of a node type at once, `perMinute` starts a minute. */
+export interface Limiter {
+  acquire(scope: string, nodeType: string): Promise<{ ok: true; release: () => Promise<void> } | { ok: false; retryAt: number }>;
+}
+
+export interface Ids {
+  run(): RunId;
+}
+
+export interface EngineOptions {
+  store: RunStore;
+  timer: Timer;
+  lock: Lock;
+  clock: Clock;
+  host: Host;
+  ids: Ids;
+  limiter?: Limiter;
+  /** Called after every append, for live views (WatchRun) and the index. */
+  onAppend?: (run: RunId, entries: JournalEntry[]) => void;
+}
+
+// ---------- the engine's calls (runs.proto) ----------
+
+export interface StartRequest {
+  scope: string;
+  workflow?: string;
+  graph: Graph;
+  input?: Json;
+  startKey?: string;
+  actor?: Json;
+}
+
+export interface StepView {
+  step: StepId;
+  node: string;
+  status: "not_run" | "running" | "waiting" | "done" | "failed" | "timed_out" | "cancelled" | "skipped";
+  attempts: number;
+  startedAt?: number;
+  endedAt?: number;
+  /** seq of its step_started and its last entry, for GetPayload. */
+  firstSeq?: number;
+  lastSeq?: number;
+  waitingOn?: WaitSpec;
+  deadline?: number | null;
+  error?: string;
+}
+
+export interface RunView {
+  index: RunIndexRow;
+  graph: Graph;
+  input: Json;
+  steps: StepView[]; // in start order; nodes that never ran appear once with status "not_run"
+  outputs?: Record<string, Json>;
+  lastSeq: number;
+}
+
+export interface EngineApi {
+  start(req: StartRequest): Promise<{ run: RunId; existing: boolean }>;
+  signal(run: RunId, signal: Signal): Promise<void>;
+  cancel(run: RunId, reason: string, actor?: Json): Promise<void>;
+  /** The timer fired, or a process restarted: replay the journal and carry on. Safe to call any time. */
+  wake(run: RunId): Promise<void>;
+
+  // read calls
+  listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }>;
+  getRun(run: RunId): Promise<RunView | undefined>;
+  listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]>;
+  getPayload(run: RunId, seq: number): Promise<Json>; // the entry's input/outputs, blobs resolved, secrets removed
+  watchRun(run: RunId, afterSeq?: number): AsyncIterable<JournalEntry>;
+  exportJournal(run: RunId): Promise<string>; // JSONL, first line {"format":1,"run":...}
+
+  // change calls
+  retryStep(run: RunId, step: StepId, actor?: Json): Promise<void>;
+  resetToNode(run: RunId, node: string, actor?: Json): Promise<void>;
+}
+
+/**
+ * HTTP for the runs UI, served the same by the Worker and by the local dev server (`graph-engine dev`).
+ * JSON bodies; errors are {error: {code, message}} with 400/404/409/500.
+ *
+ *   GET  /v1/runs?scope&workflow&status=failed,waiting&before&limit&cursor&failedFirst=1 -> {runs, cursor?}
+ *   POST /v1/runs                         {scope, workflow?, graph, input?, startKey?}  -> {run, existing}
+ *   GET  /v1/runs/:run                                                                  -> RunView
+ *   GET  /v1/runs/:run/events?after&limit                                               -> {events: JournalEntry[]}
+ *   GET  /v1/runs/:run/payload/:seq                                                     -> Json
+ *   GET  /v1/runs/:run/watch?after         text/event-stream, one JournalEntry per `data:` line
+ *   GET  /v1/runs/:run/journal             application/x-ndjson (ExportJournal)
+ *   POST /v1/runs/:run/signal              Signal
+ *   POST /v1/runs/:run/cancel              {reason}
+ *   POST /v1/runs/:run/retry               {step}
+ *   POST /v1/runs/:run/reset               {node}
+ */
+export const HTTP_PREFIX = "/v1";
