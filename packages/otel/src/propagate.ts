@@ -38,12 +38,13 @@ export function childContext(parent: TraceContext | undefined): TraceContext {
 const NOTHING: SpanHandle = { set() {}, fail() {} };
 
 /**
- * Passes W3C trace context through the engine to the host; records no spans or metrics. A linked parent (a later
- * activation) starts a new trace, as the full hook does: no link is recorded, the host's spans carry the run's id.
+ * Passes W3C trace context through the engine to the host; records no spans or metrics. A later activation (a linked
+ * parent) stays in the run's trace: with no spans of the engine's to carry a link, the trace id is all that ties a
+ * run's host calls together.
  */
 export function traceContextTelemetry(): Telemetry {
   return {
-    span: (_name, _attrs, parent, fn) => fn(childContext(parent && "traceparent" in parent ? parent : undefined), NOTHING),
+    span: (_name, _attrs, parent, fn) => fn(childContext(parent && "link" in parent ? parent.link : parent), NOTHING),
     count() {},
     record() {},
   };

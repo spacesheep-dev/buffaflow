@@ -55,11 +55,15 @@ function sdk() {
   return { telemetry, spans, metrics, tracerProvider };
 }
 
-function label(s: ReadableSpan): string {
+function label(s: ReadableSpan, byId: Map<string, ReadableSpan>): string {
   const a = s.attributes;
   let text = s.name;
   if (s.name === "graph.run.activation") text += ` ${a[ATTR.activation]}`;
-  if (s.name === "graph.step") text += ` ${a[ATTR.step]} (${a[ATTR.nodeType]}) attempt ${a[ATTR.attempt]}${a[ATTR.resume] ? `, resumed by ${a[ATTR.resume]}` : ""}`;
+  if (s.name === "graph.step") text += ` ${a[ATTR.step]} (${a[ATTR.nodeType]}) attempt ${a[ATTR.attempt]}${a[ATTR.resume] ? `, resumed by ${a[ATTR.resume]}` : ""}: ${a[ATTR.outcome]}`;
+  for (const l of s.links) {
+    const to = byId.get(l.context.spanId);
+    text += ` [link → ${to ? `${to.name} ${to.attributes[ATTR.activation] ?? ""}`.trim() : "?"}]`;
+  }
   if (s.name === "graph.journal.append") text += ` ${a[ATTR.entries]} entries`;
   if (s.status.code === SpanStatusCode.ERROR) text += ` ERROR ${s.status.message}`;
   return text;
@@ -67,7 +71,8 @@ function label(s: ReadableSpan): string {
 
 /** The spans as an indented tree, children in the order they started. */
 function tree(spans: ReadableSpan[]): string {
-  const ids = new Set(spans.map((s) => s.spanContext().spanId));
+  const byId = new Map(spans.map((s) => [s.spanContext().spanId, s]));
+  const ids = new Set(byId.keys());
   const kids = new Map<string | undefined, ReadableSpan[]>();
   for (const s of spans) {
     const p = s.parentSpanContext?.spanId;
@@ -77,7 +82,7 @@ function tree(spans: ReadableSpan[]): string {
   const lines: string[] = [];
   const walk = (parent: string | undefined, depth: number) => {
     for (const s of kids.get(parent) ?? []) {
-      lines.push("  ".repeat(depth) + label(s));
+      lines.push("  ".repeat(depth) + label(s, byId));
       walk(s.spanContext().spanId, depth + 1);
     }
   };
@@ -108,28 +113,38 @@ describe("@graph-engine/otel", () => {
       [
         "graph.run.activation start",
         "  graph.journal.append 4 entries",
-        "  graph.step ask (test.approval) attempt 1",
-        "  graph.run.activation answer",
-        "    graph.journal.append 1 entries",
-        "  graph.run.activation signal",
-        "    graph.journal.append 2 entries",
-        "    graph.step ask (test.approval) attempt 1, resumed by signal",
-        "  graph.run.activation answer",
-        "    graph.journal.append 2 entries",
-        "    graph.step ship (test.action) attempt 1",
-        "  graph.run.activation answer",
-        "    graph.journal.append 2 entries",
+        "  graph.step ask (test.approval) attempt 1: wait",
+        "graph.run.activation answer [link → graph.run.activation start]",
+        "  graph.journal.append 1 entries",
+        "graph.run.activation signal [link → graph.run.activation start]",
+        "  graph.journal.append 2 entries",
+        "  graph.step ask (test.approval) attempt 1, resumed by signal: done",
+        "graph.run.activation answer [link → graph.run.activation start]",
+        "  graph.journal.append 2 entries",
+        "  graph.step ship (test.action) attempt 1: done",
+        "graph.run.activation answer [link → graph.run.activation start]",
+        "  graph.journal.append 2 entries",
       ].join("\n"),
     );
 
-    // One trace; every span carries the run, none carries a step's input or outputs.
-    const traceId = spans[0]!.spanContext().traceId;
+    // Every span carries the run, none carries a step's input or outputs. Each later activation is the root of a
+    // trace of its own, linked to the start; its append and host calls are in its trace.
+    const top = spans[0]!;
+    const traceId = top.spanContext().traceId;
     for (const s of spans) {
-      expect(s.spanContext().traceId).toBe(traceId);
       expect(s.attributes[ATTR.run]).toBe(r.run);
       expect(JSON.stringify(s.attributes)).not.toContain("james");
     }
-    const top = spans[0]!;
+    const later = spans.filter((s) => s.name === "graph.run.activation" && s !== top);
+    expect(later).toHaveLength(4);
+    const traces = new Set([traceId]);
+    for (const a of later) {
+      expect(a.parentSpanContext).toBeUndefined();
+      expect(a.links.map((l) => l.context)).toMatchObject([{ traceId, spanId: top.spanContext().spanId }]);
+      traces.add(a.spanContext().traceId);
+    }
+    expect(traces.size).toBe(5);
+    for (const s of spans) if (s.parentSpanContext) expect(traces.has(s.spanContext().traceId)).toBe(true);
     expect(top.attributes).toMatchObject({ [ATTR.scope]: "space_test", [ATTR.workflow]: "approval_resume" });
 
     // run_started keeps the start activation's context; otherwise the journal is the golden one.
@@ -157,28 +172,45 @@ describe("@graph-engine/otel", () => {
     expect((m.get("graph.journal.append.duration")!.dataPoints as DataPoint<Histogram>[])[0]!.value.count).toBe(5); // one per append
   });
 
-  it("a failed answer marks its step span as an error, and retries and timeouts are counted", async () => {
+  it("a failed answer, a thrown call and a timeout mark their step spans as errors; retries and timeouts are counted", async () => {
     const o = sdk();
     providers.push(o.tracerProvider);
     const r = await runFixture(load("retry_backoff"), { telemetry: o.telemetry });
     const steps = o.spans().filter((s) => s.name === "graph.step");
-    const failed = steps.filter((s) => s.status.code === SpanStatusCode.ERROR);
     // retry_backoff's host: failed "503", throws "socket hang up", failed "503 again", then done.
-    expect(failed.map((s) => [s.attributes["error.type"], s.status.message])).toEqual([
-      ["StepFailed", "503"],
-      ["Error", "socket hang up"],
-      ["StepFailed", "503 again"],
+    expect(steps.map((s) => [s.attributes[ATTR.step], s.attributes[ATTR.outcome], s.status.code === SpanStatusCode.ERROR, s.status.message])).toEqual([
+      ["flaky", "failed", true, "503"],
+      ["flaky", "error", true, "socket hang up"],
+      ["flaky", "failed", true, "503 again"],
+      ["flaky", "done", false, undefined],
+      ["after", "done", false, undefined],
     ]);
-    expect(steps.map((s) => s.attributes[ATTR.step])).toEqual(["flaky", "flaky", "flaky", "flaky", "after"]);
+    // A failed answer is no exception: only the thrown call has an exception event and an error.type.
+    expect(steps.map((s) => [s.attributes["error.type"], s.events.map((e) => e.name)])).toEqual([
+      [undefined, []],
+      ["Error", ["exception"]],
+      [undefined, []],
+      [undefined, []],
+      [undefined, []],
+    ]);
     const m = await o.metrics();
     const retries = r.entries.filter((e) => e.type === "step_failed" && "retryAt" in e.then).length;
     expect(retries).toBeGreaterThan(0);
     expect(sum(m.get("graph.step.retries"))).toBe(retries);
 
+    // attempt_timeout's host hangs on the first call: its span ends at the deadline, as a timeout.
     const t = sdk();
     providers.push(t.tracerProvider);
     await runFixture(load("attempt_timeout"), { telemetry: t.telemetry });
-    expect(sum((await t.metrics()).get("graph.step.timeouts"), { [ATTR.timeout]: "attempt" })).toBeGreaterThan(0);
+    const slow = t.spans().filter((s) => s.name === "graph.step" && s.attributes[ATTR.step] === "slow");
+    expect(slow.map((s) => [s.attributes[ATTR.attempt], s.attributes[ATTR.outcome], s.status.code === SpanStatusCode.ERROR, s.status.message])).toEqual([
+      [1, "timeout", true, "timed out after 30s"],
+      [2, "done", false, undefined],
+    ]);
+    const tm = await t.metrics();
+    expect(sum(tm.get("graph.step.timeouts"), { [ATTR.timeout]: "attempt" })).toBe(1);
+    const byOutcome = (tm.get("graph.step.duration")!.dataPoints as DataPoint<Histogram>[]).map((p) => p.attributes[ATTR.outcome]);
+    expect(byOutcome).toContain("timeout");
   });
 
   it("a run started with the caller's trace joins it", async () => {
@@ -193,9 +225,17 @@ describe("@graph-engine/otel", () => {
     await engine.settled(run);
     const spans = o.spans();
     const callerSc = parseTraceContext(caller)!;
-    expect(spans[0]!.parentSpanContext?.spanId).toBe(callerSc.spanId);
-    for (const s of spans) expect(s.spanContext().traceId).toBe(callerSc.traceId);
-    for (const c of host.calls) expect(parseTraceContext(c.trace!)?.traceId).toBe(callerSc.traceId);
+    // The start joins the caller's trace, with its append and first host call; later activations link to the start.
+    const start = spans[0]!;
+    expect(start.parentSpanContext?.spanId).toBe(callerSc.spanId);
+    expect(start.spanContext().traceId).toBe(callerSc.traceId);
+    expect(parseTraceContext(host.calls[0]!.trace!)?.traceId).toBe(callerSc.traceId);
+    const later = spans.filter((s) => s.name === "graph.run.activation" && s !== start);
+    expect(later.length).toBeGreaterThan(0);
+    for (const a of later) {
+      expect(a.spanContext().traceId).not.toBe(callerSc.traceId);
+      expect(a.links[0]?.context).toMatchObject({ traceId: callerSc.traceId, spanId: start.spanContext().spanId });
+    }
   });
 
   it("a trace-context-only hook passes the caller's trace to the host", async () => {
@@ -206,15 +246,12 @@ describe("@graph-engine/otel", () => {
     const engine = createEngine({ ...backend, host, telemetry: traceContextTelemetry() });
     const { run } = await engine.start({ scope: "space_test", graph: fx.graph, trace: caller });
     await engine.settled(run);
+    // No spans, so no links: every call, later activations' too, stays in the caller's trace with its own span id.
     const traceId = parseTraceContext(caller)!.traceId;
-    expect(host.calls.length).toBeGreaterThan(0);
-    const spanIds = new Set<string>();
-    for (const c of host.calls) {
-      const sc = parseTraceContext(c.trace!)!;
-      expect(sc.traceId).toBe(traceId);
-      spanIds.add(sc.spanId);
-    }
-    expect(spanIds.size).toBe(host.calls.length);
+    expect(host.calls.length).toBeGreaterThan(1);
+    const calls = host.calls.map((c) => parseTraceContext(c.trace!)!);
+    for (const sc of calls) expect(sc.traceId).toBe(traceId);
+    expect(new Set(calls.map((sc) => sc.spanId)).size).toBe(host.calls.length);
   });
 
   it("a tracer that throws never fails the run", async () => {
