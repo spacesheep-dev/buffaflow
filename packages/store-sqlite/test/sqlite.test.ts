@@ -94,4 +94,80 @@ describe("sqlite store", () => {
       await b.close();
     }
   });
+
+  const row = (run: string, steps: number, status: "running" | "done" = "running") => ({
+    run, scope: "s", workflow: "w", graphVersion: "1", status, startedAt: 1, updatedAt: 1 + steps, steps,
+  });
+  const tick = () => new Promise<void>((r) => setImmediate(r));
+
+  it("group commit: an index row is read back at once, and written by the next append or the end of the tick", async () => {
+    const path = file();
+    const [a, c] = [openSqlite(path), openSqlite(path)];
+    const run = runId();
+    await a.store.putIndex(row(run, 1));
+    expect((await a.store.getIndex(run))?.steps).toBe(1);
+    expect((await a.store.listRuns({ scope: "s" })).runs.map((r) => r.steps)).toEqual([1]); // a list writes them first
+    await a.store.putIndex(row(run, 2));
+    expect(await c.store.getIndex(run)).toMatchObject({ steps: 1 }); // the other connection: not yet
+    await a.store.append(run, sampleEntries(run, 2), 0);
+    expect(await c.store.getIndex(run)).toMatchObject({ steps: 2 }); // rode in the append's transaction
+    await a.store.putIndex(row(run, 3));
+    await a.store.putIndex(row(run, 4, "done")); // an indexed column changes: the full write
+    await tick();
+    expect(await c.store.getIndex(run)).toMatchObject({ steps: 4, status: "done" });
+    // A losing append still writes the rows that waited.
+    await a.store.putIndex(row(run, 5, "done"));
+    await expect(a.store.append(run, sampleEntries(run, 3).slice(1), 0)).rejects.toBeInstanceOf(ConflictError);
+    expect(await c.store.getIndex(run)).toMatchObject({ steps: 5 });
+    expect(await c.store.lastSeq(run)).toBe(2);
+    // close writes what is left.
+    await a.store.putIndex(row(run, 6, "done"));
+    await a.close();
+    expect(await c.store.getIndex(run)).toMatchObject({ steps: 6 });
+    await c.close();
+  });
+
+  it("group commit: a run's lock is kept for the tick, then another connection gets it", async () => {
+    const path = file();
+    const [a, c] = [openSqlite(path), openSqlite(path)];
+    const run = runId();
+    const leases = () => (a.db.prepare("SELECT owner FROM leases").all() as { owner: string }[]).map((l) => l.owner);
+    const order: string[] = [];
+    await a.lock.withRun(run, async () => void order.push("a1"));
+    const first = leases();
+    expect(first).toHaveLength(1);
+    await a.lock.withRun(run, async () => void order.push("a2"));
+    expect(leases()).toEqual(first); // the same lease, not taken again
+    const other = c.lock.withRun(run, async () => void order.push("c"));
+    await a.lock.withRun(run, async () => void order.push("a3"));
+    await other; // a gives it back when its tick ends
+    expect(order).toEqual(["a1", "a2", "a3", "c"]);
+    await tick();
+    await tick();
+    expect(leases()).toEqual([]);
+    // Still one at a time between the two connections.
+    let inside = 0;
+    let most = 0;
+    const work = async () => {
+      most = Math.max(most, ++inside);
+      await sleep(2);
+      inside--;
+    };
+    await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? a : c).lock.withRun(run, work)));
+    expect(most).toBe(1);
+    await a.close();
+    await c.close();
+  });
+
+  it("groupCommit false: every index write and lock release is in the file at once", async () => {
+    const path = file();
+    const [a, c] = [openSqlite(path, { groupCommit: false }), openSqlite(path)];
+    const run = runId();
+    await a.store.putIndex(row(run, 1));
+    expect(await c.store.getIndex(run)).toMatchObject({ steps: 1 });
+    await a.lock.withRun(run, async () => {});
+    expect(a.db.prepare("SELECT count(*) AS n FROM leases").get()).toEqual({ n: 0 });
+    await a.close();
+    await c.close();
+  });
 });

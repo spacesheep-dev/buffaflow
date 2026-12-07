@@ -36,6 +36,14 @@ export interface SqliteOptions {
   slotTtlMs?: number;
   /** When `concurrent` is full, retryAt is now + this (ms). Default 1s. */
   busyRetryMs?: number;
+  /**
+   * Group commit (default true): one commit per append instead of four. A `putIndex` is kept in memory and written
+   * inside the next append's transaction, or when the current tick ends, whichever is first; this connection reads
+   * it back at once. A run's lock lease is kept until the tick ends, so back-to-back transactions on a run take it
+   * once. An append is still committed before its promise resolves. A crash can lose only index rows of the last
+   * tick, which the engine writes again from the journal. false: every write commits by itself.
+   */
+  groupCommit?: boolean;
 }
 
 /** A Timer that a process drives: start() delivers due wakes to onWake until stop() is called. */
@@ -102,9 +110,10 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
   tx(db, () => db.exec(SCHEMA));
 
   const clock = opts.clock ?? systemClock;
-  const store = new SqliteRunStore(db);
+  const group = opts.groupCommit !== false;
+  const store = new SqliteRunStore(db, group);
   const timer = new SqliteTimer(db, clock, opts.redeliverMs ?? 30_000);
-  const lock = new SqliteLock(db, opts.leaseMs ?? 10_000);
+  const lock = new SqliteLock(db, opts.leaseMs ?? 10_000, group);
   const limiter = new SqliteLimiter(db, clock, opts.limits ?? {}, opts.slotTtlMs ?? 15 * 60_000, opts.busyRetryMs ?? 1000);
   let closed = false;
   return {
@@ -118,6 +127,7 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
       closed = true;
       timer.stopAll();
       await lock.drain();
+      store.flush();
       db.close();
     },
   };
@@ -144,8 +154,13 @@ export class SqliteRunStore implements RunStore {
   private db: DatabaseSync;
   private q: Record<string, StatementSync>;
   private listCache = new Map<string, StatementSync>();
+  private group: boolean;
+  /** Index rows not yet written (group commit): the next append's transaction, or the end of this tick, writes them. */
+  private pending = new Map<RunId, RunIndexRow>();
+  private flushAt: ReturnType<typeof setImmediate> | undefined;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, groupCommit = false) {
+    this.group = groupCommit;
     this.db = db;
     const p = (sql: string) => db.prepare(sql);
     this.q = {
@@ -158,6 +173,10 @@ export class SqliteRunStore implements RunStore {
           graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
           started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
           summary = excluded.summary, steps = excluded.steps`),
+      // The usual change (a step went by) touches no indexed column: this leaves the five indexes alone, which
+      // halves the cost of a commit. No row changed: the full statement above runs.
+      touchIndex: p(`UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?
+        WHERE run = ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?`),
       getIndex: p(`SELECT * FROM runs WHERE run = ?`),
       claim: p(`INSERT INTO start_keys (scope, key, run) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`),
       claimed: p(`SELECT run FROM start_keys WHERE scope = ? AND key = ?`),
@@ -172,12 +191,48 @@ export class SqliteRunStore implements RunStore {
   async append(run: RunId, entries: NewEntry[], expectSeq: number): Promise<number> {
     // Serialize before the transaction: a value JSON can't hold fails here, with nothing written.
     const rows = entries.map((e, i) => JSON.stringify({ seq: expectSeq + 1 + i, ...e }));
-    return tx(this.db, () => {
+    // Index rows waiting to be written go in this transaction too. They stay written when the append conflicts.
+    let conflict: ConflictError | undefined;
+    const end = tx(this.db, () => {
+      this.writePending();
       const actual = (this.q.lastSeq!.get(run) as { s: number }).s;
-      if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
+      if (actual !== expectSeq) {
+        conflict = new ConflictError(run, expectSeq, actual);
+        return actual;
+      }
       for (let i = 0; i < rows.length; i++) this.q.insert!.run(run, expectSeq + 1 + i, rows[i]!);
       return expectSeq + rows.length;
     });
+    this.pending.clear();
+    if (conflict) throw conflict;
+    return end;
+  }
+
+  private writeIndex(r: RunIndexRow): void {
+    const touched = this.q.touchIndex!.run(
+      r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps,
+      r.run, r.scope, r.workflow, r.graphVersion, r.status, r.startedAt,
+    );
+    if (touched.changes === 1) return;
+    this.q.putIndex!.run(
+      r.run, r.scope, r.workflow, r.graphVersion, r.status, r.status === "failed" ? 1 : 0,
+      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps,
+    );
+  }
+
+  private writePending(): void {
+    for (const r of this.pending.values()) this.writeIndex(r);
+  }
+
+  /** Write the index rows still in memory (group commit). close() calls it. */
+  flush(): void {
+    if (this.flushAt !== undefined) {
+      clearImmediate(this.flushAt);
+      this.flushAt = undefined;
+    }
+    if (!this.pending.size || !this.db.isOpen) return;
+    tx(this.db, () => this.writePending());
+    this.pending.clear();
   }
 
   async read(run: RunId, afterSeq = 0, limit?: number): Promise<JournalEntry[]> {
@@ -192,18 +247,27 @@ export class SqliteRunStore implements RunStore {
   }
 
   async putIndex(r: RunIndexRow): Promise<void> {
-    this.q.putIndex!.run(
-      r.run, r.scope, r.workflow, r.graphVersion, r.status, r.status === "failed" ? 1 : 0,
-      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps,
-    );
+    if (!this.group) return this.writeIndex(r);
+    this.pending.set(r.run, { ...r });
+    this.flushAt ??= setImmediate(() => {
+      this.flushAt = undefined;
+      try {
+        this.flush();
+      } catch {
+        // busy or closed: the rows stay in memory for the next append, read or close
+      }
+    });
   }
 
   async getIndex(run: RunId): Promise<RunIndexRow | undefined> {
+    const waiting = this.pending.get(run);
+    if (waiting) return { ...waiting };
     const row = this.q.getIndex!.get(run) as Row | undefined;
     return row && toIndexRow(row);
   }
 
   async listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
+    this.flush();
     const built = buildListQuery(q, () => "?");
     let stmt = this.listCache.get(built.sql);
     if (!stmt) {
@@ -405,14 +469,25 @@ export class SqliteTimer implements PollingTimer {
 
 // ---------- the lock: a lease row per run, renewed while held ----------
 
+interface Lease {
+  owner: string;
+  renewedAt: number;
+  renew: ReturnType<typeof setInterval> | undefined;
+  drop: ReturnType<typeof setImmediate> | undefined;
+}
+
 export class SqliteLock implements Lock {
   private leaseMs: number;
   private q: Record<string, StatementSync>;
   private tails = new Map<string, Promise<void>>();
   private db: DatabaseSync;
+  private group: boolean;
+  /** Leases this process has. `idle`: nobody is inside; it is given back when the tick ends unless taken again. */
+  private held = new Map<string, Lease>();
 
-  constructor(db: DatabaseSync, leaseMs: number) {
+  constructor(db: DatabaseSync, leaseMs: number, groupCommit = false) {
     this.db = db;
+    this.group = groupCommit;
     this.leaseMs = leaseMs;
     this.q = {
       take: db.prepare(`INSERT INTO leases (name, owner, expires) VALUES (?, ?, ?)
@@ -440,32 +515,72 @@ export class SqliteLock implements Lock {
 
   private async hold<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
     const name = `run:${run}`;
-    const owner = `${process.pid}:${randomUUID()}`;
-    // Lease times are wall-clock: they must agree between processes, whatever clock the engine was given.
-    for (let wait = 1; ; wait = Math.min(wait * 2, 25)) {
+    let lease = this.held.get(name);
+    if (lease) {
+      // Ours from a moment ago (the in-process queue lets one caller in at a time). Still ours in the table?
+      if (lease.drop !== undefined) clearImmediate(lease.drop);
+      lease.drop = undefined;
       const now = Date.now();
-      if (this.q.take!.run(name, owner, now + this.leaseMs, now).changes === 1) break;
-      await sleep(wait);
-    }
-    const renew = setInterval(() => {
-      try {
-        if (this.db.isOpen) this.q.renew!.run(Date.now() + this.leaseMs, name, owner);
-      } catch {
-        // busy for longer than busy_timeout: try again next tick, the lease still has two thirds left
+      if (now - lease.renewedAt > this.leaseMs / 3) {
+        let ours = false;
+        try {
+          ours = this.q.renew!.run(now + this.leaseMs, name, lease.owner).changes === 1;
+        } catch {
+          // busy: take it again below
+        }
+        if (ours) lease.renewedAt = now;
+        else {
+          this.forget(name, lease, false);
+          lease = undefined;
+        }
       }
-    }, Math.max(1, Math.floor(this.leaseMs / 3)));
-    renew.unref?.();
+    }
+    if (!lease) {
+      const owner = `${process.pid}:${randomUUID()}`;
+      // Lease times are wall-clock: they must agree between processes, whatever clock the engine was given.
+      let now = Date.now();
+      for (let wait = 1; ; wait = Math.min(wait * 2, 25)) {
+        now = Date.now();
+        if (this.q.take!.run(name, owner, now + this.leaseMs, now).changes === 1) break;
+        await sleep(wait);
+      }
+      const mine: Lease = { owner, renewedAt: now, renew: undefined, drop: undefined };
+      mine.renew = setInterval(() => {
+        try {
+          if (this.db.isOpen && this.q.renew!.run(Date.now() + this.leaseMs, name, owner).changes === 1) mine.renewedAt = Date.now();
+        } catch {
+          // busy for longer than busy_timeout: try again next tick, the lease still has two thirds left
+        }
+      }, Math.max(1, Math.floor(this.leaseMs / 3)));
+      mine.renew.unref?.();
+      this.held.set(name, mine);
+      lease = mine;
+    }
+    const mine = lease;
     try {
       return await fn();
     } finally {
-      clearInterval(renew);
-      if (this.db.isOpen) this.q.drop!.run(name, owner);
+      if (this.group) mine.drop = setImmediate(() => this.forget(name, mine, true));
+      else this.forget(name, mine, true);
+    }
+  }
+
+  private forget(name: string, lease: Lease, drop: boolean): void {
+    if (lease.drop !== undefined) clearImmediate(lease.drop);
+    lease.drop = undefined;
+    clearInterval(lease.renew);
+    if (this.held.get(name) === lease) this.held.delete(name);
+    try {
+      if (drop && this.db.isOpen) this.q.drop!.run(name, lease.owner);
+    } catch {
+      // busy: the lease runs out by itself
     }
   }
 
   /** Wait for every holder in this process to finish (close() calls it). */
   async drain(): Promise<void> {
     await Promise.all([...this.tails.values()]);
+    for (const [name, lease] of [...this.held]) this.forget(name, lease, true);
   }
 }
 
