@@ -10,7 +10,7 @@
 // Flags: --quick (fewer samples), --only memory|sqlite, --stub (check the harness on bench/selfcheck's toy engine;
 // its numbers are not the engine's and never go in RESULTS.md), --no-write.
 
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { cpus, totalmem } from "node:os";
 import { dirname, join } from "node:path";
@@ -413,7 +413,12 @@ async function main() {
   const md = report(rows, missing, loaded.core, failures);
   console.log("\n" + md);
   if (WRITE) {
-    writeFileSync(join(here, "RESULTS.md"), md);
+    // The Worker's part is written by bench/worker.ts: keep it.
+    const file = join(here, "RESULTS.md");
+    const old = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const [from, to] = [old.indexOf("<!-- worker:start -->"), old.indexOf("<!-- worker:end -->")];
+    const worker = from >= 0 && to > from ? "\n" + old.slice(from, to + "<!-- worker:end -->".length) + "\n" : "";
+    writeFileSync(file, md.trimEnd() + "\n" + worker);
     writeFileSync(join(here, "results.json"), JSON.stringify({ at: new Date().toISOString(), node: process.version, quick: QUICK, rows, missing, failures }, null, 2) + "\n");
   }
   if (failures.length) process.exitCode = 1;

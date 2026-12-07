@@ -67,6 +67,8 @@ export class RunObject extends DurableObject<Env> {
   private testCut: string | undefined;
   private testDropPushes = 0;
   private testStoreApi: RunStore | undefined;
+  /** Where this instance's time went, for status(): calls out of the object, and ms waited for their answers. */
+  private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, index: 0, indexCalls: 0 };
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -147,7 +149,7 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; alarmAt: number | null; bytes: number } {
+  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number } {
     return {
       bytes: this.ctx.storage.sql.databaseSize,
       ...(this.run ? { run: this.run } : {}),
@@ -157,6 +159,8 @@ export class RunObject extends DurableObject<Env> {
       indexPending: this.db.unpushed() !== undefined,
       ...(this.db.indexBehind() !== undefined ? { indexBehind: this.db.indexBehind() } : {}),
       indexRebuilds: this.db.getNum("index_rebuilds") ?? 0,
+      ...(this.run && this.db.getIndex(this.run) ? { runStatus: this.db.getIndex(this.run)!.status } : {}),
+      spent: { ...this.spent },
       alarmAt: this.db.getNum("alarm_at") ?? null,
     };
   }
@@ -507,10 +511,21 @@ export class RunObject extends DurableObject<Env> {
     const limiter: Limiter = {
       async acquire(scope, nodeType) {
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
+        const t0 = Date.now();
         const got = await stub.acquire(nodeType, self.now());
+        self.spent.limiter += Date.now() - t0;
+        self.spent.limiterCalls++;
         if (!got.ok) return { ok: false, retryAt: got.retryAt };
         const lease = got.lease;
-        return { ok: true, release: async () => void (await stub.release(lease)) };
+        return {
+          ok: true,
+          release: async () => {
+            const t1 = Date.now();
+            await stub.release(lease);
+            self.spent.limiter += Date.now() - t1;
+            self.spent.limiterCalls++;
+          },
+        };
       },
     };
 
@@ -527,7 +542,18 @@ export class RunObject extends DurableObject<Env> {
         },
       },
       host: {
-        runStep: (req) => (testHosts.get(req.run) ?? { runStep: (r: typeof req) => this.env.HOST.run(r) }).runStep(req),
+        runStep: (req) => {
+          const test = testHosts.get(req.run);
+          if (test) return test.runStep(req);
+          const t0 = Date.now();
+          const count = () => {
+            this.spent.host += Date.now() - t0;
+            this.spent.hostCalls++;
+          };
+          const answer = this.env.HOST.run(req);
+          answer.then(count, count);
+          return answer;
+        },
         // Best effort: a host without cancelJob (an RPC stub rejects an unknown method) just isn't told.
         cancelJob: async (req) => {
           const test = testHosts.get(req.run);
@@ -583,7 +609,10 @@ export class RunObject extends DurableObject<Env> {
           this.testDropPushes--;
           throw new Error("test: the index object is away");
         }
+        const t0 = Date.now();
         await (this.env.INDEX.getByName(pending.row.scope) as unknown as Remote<IndexObject>).putRow(pending.row, pending.rev);
+        this.spent.index += Date.now() - t0;
+        this.spent.indexCalls++;
         this.db.markPushed(pending.row.run, pending.rev);
         this.db.del("index_tries");
       } catch (err) {
