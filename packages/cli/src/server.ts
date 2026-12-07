@@ -12,8 +12,8 @@ import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
 export interface ServeOptions {
   engine: EngineApi;
-  /** Before a run starts: stand-in hosts learn its graph's node types. */
-  beforeStart?: (graph: Graph) => void;
+  /** Before a run starts: stand-in hosts learn its graph's node types (and the dev server picks the workflow's fixtures). */
+  beforeStart?: (graph: Graph, workflow?: string) => void;
   /** Before a call that carries a run on (signal, cancel, retry, reset): its host learns its graph. */
   beforeChange?: (run: string) => Promise<void>;
   /** The runs UI's built files; a placeholder page when missing. */
@@ -32,7 +32,7 @@ export interface Library {
   /** Every node type a graph can use here. */
   nodeTypes(): NodeTypeInfo[];
   /** Node types for checking this graph (a stand-in host learns the graph's own first, as it does when a run starts). */
-  typesFor(graph: Graph): (name: string) => NodeTypeInfo | undefined;
+  typesFor(graph: Graph, workflow?: string): (name: string) => NodeTypeInfo | undefined;
 }
 
 /** An error with an HTTP status: {error: {code, message}}. */
@@ -118,7 +118,7 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
     case "POST /runs": {
       const body = (await readJson(req)) as { scope?: string; workflow?: string; graph?: Graph; input?: Json; startKey?: string; actor?: Json; trace?: TraceContext };
       if (!body.graph || !Array.isArray(body.graph.nodes)) throw new HttpError(400, "invalid", "body needs a graph");
-      opts.beforeStart?.(body.graph);
+      opts.beforeStart?.(body.graph, typeof body.workflow === "string" ? body.workflow : undefined);
       const started = await engine.start({ ...body, scope: body.scope ?? opts.scope ?? "local", graph: body.graph, ...traceOf(req, body) });
       return sendJson(res, 200, started);
     }
@@ -220,7 +220,7 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       const id = workflowId(run);
       const graph = graphIn(await readJson(req));
       const updatedAt = lib.workflows.write(id, graph);
-      return sendJson(res, 200, { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph)) });
+      return sendJson(res, 200, { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph, id)) });
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);

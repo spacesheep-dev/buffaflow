@@ -163,6 +163,61 @@ describe("workflow routes on graph-engine dev", () => {
     expect(types.find((t: { name: string }) => t.name === "demo.start").kind).toBe("event");
   });
 
+  it("a workflow's own fixtures (<id>.fixtures.json) answer its runs and show its data ports", async () => {
+    const { call, wf } = await start();
+    const graph: Graph = {
+      version: "1",
+      nodes: [
+        { id: "merged", type: "gh.pr_merged" },
+        { id: "list", type: "gh.commits" },
+        { id: "each", type: "flow.for_each" },
+        { id: "note", type: "demo.note" },
+      ],
+      wires: [
+        { from: { node: "merged", port: "then" }, to: { node: "list", port: "run" } },
+        { from: { node: "list", port: "then" }, to: { node: "each", port: "run" } },
+        { from: { node: "list", port: "commits" }, to: { node: "each", port: "items" } },
+        { from: { node: "each", port: "each" }, to: { node: "note", port: "run" } },
+      ],
+    };
+    await call("PUT", "/v1/workflows/notes", { graph });
+    writeFileSync(
+      join(wf, "notes.fixtures.json"),
+      JSON.stringify({
+        input: { pr: 7, repo: "acme/app", dry: false },
+        steps: { list: { done: { outputs: { commits: ["a", "b"], title: "Fix", by: "{{input.pr}}" } } } },
+      }),
+    );
+    // the fixtures file isn't a workflow
+    expect((await call("GET", "/v1/workflows")).json.workflows.map((w: { id: string }) => w.id)).toEqual(["notes"]);
+
+    const types = (await call("GET", "/v1/node-types")).json.types as Array<{ name: string; kind: string; outputs: unknown[] }>;
+    // the event's outputs are the run's input, typed: the start form's fields
+    expect(types.find((t) => t.name === "gh.pr_merged")).toMatchObject({
+      kind: "event",
+      outputs: [{ name: "then", execution: true }, { name: "pr", type: "number" }, { name: "repo", type: "string" }, { name: "dry", type: "boolean" }],
+    });
+    // an action's are what its answers give; a templated value has no type
+    expect(types.find((t) => t.name === "gh.commits")!.outputs).toEqual([
+      { name: "then", execution: true },
+      { name: "commits", type: "list" },
+      { name: "failed", execution: true },
+      { name: "title", type: "string" },
+      { name: "by" },
+    ]);
+
+    // A run of the workflow gets the file's answers: the For each has its list.
+    const { run } = (await call("POST", "/v1/runs", { workflow: "notes", graph, input: { pr: 7 } })).json;
+    let view: any;
+    for (let i = 0; i < 50; i++) {
+      view = (await call("GET", `/v1/runs/${run}`)).json;
+      if (view.index.status !== "running") break;
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+    expect(view.index.status).toBe("done");
+    expect(view.steps.filter((s: { node: string }) => s.node === "note")).toHaveLength(2);
+  });
+
   it("serves settings: the fixtures' limits and where traces go, never a secret", async () => {
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://me:hunter2@otel.example.com:4318/base?api_key=sekrit";
     process.env.OTEL_EXPORTER_OTLP_HEADERS = "authorization=Bearer topsecret";
