@@ -134,6 +134,30 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const t2 = await tf(page);
   const mv = await page.locator(".gc-mini-v").boundingBox();
   const mm = await page.locator(".gc-mini").boundingBox();
+  // on a desktop too it waits behind the Map button whenever it would cover a node
+  const underMap = () =>
+    page.evaluate(() => {
+      const o = document.querySelector(".gc-mini")!.getBoundingClientRect();
+      return [...document.querySelectorAll(".gn")].some((n) => {
+        const b = n.getBoundingClientRect();
+        return b.right > o.left && b.left < o.right && b.bottom > o.top && b.top < o.bottom;
+      });
+    });
+  const pressed = () => page.locator(".gc-zoom .map").getAttribute("aria-pressed");
+  const hid = await underMap();
+  check("minimap: closed while it would cover a node, open while it wouldn't", (await mapShown()) === !hid && (await pressed()) === String(!hid), `a node under it: ${hid}, shown: ${await mapShown()}, pressed: ${await pressed()}`);
+  if (!hid) {
+    // bring a node under it
+    const box = await page.locator(".gn").first().boundingBox();
+    await page.mouse.move(700, 120);
+    await page.mouse.down();
+    await page.mouse.move(700 + mm!.x + 40 - box!.x, 120 + mm!.y + 30 - box!.y, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+  }
+  const closed = (await underMap()) && !(await mapShown()) && (await pressed()) === "false";
+  await page.locator(".gc-zoom .map").click();
+  check("minimap: the Map button opens it over a node", closed && (await mapShown()) && (await pressed()) === "true", `closed first: ${closed}, shown: ${await mapShown()}`);
   check("minimap: shows where the view is, once there is more than fits", (await mapShown()) && !!mv && !!mm && mv.width > 10 && mv.height > 10);
   await page.mouse.click(mm!.x + 20, mm!.y + mm!.height / 2);
   check("minimap: a click moves the view there", (await tf(page)) !== t2);
