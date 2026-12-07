@@ -178,6 +178,7 @@ export async function replay(journal: Journal, opts: ReplayOptions = {}): Promis
   try {
     const req: Parameters<Env["engine"]["start"]>[0] = { scope: first.scope, graph: first.graph };
     if (first.input !== null && first.input !== undefined) req.input = first.input as never;
+    if (first.workflow) req.workflow = first.workflow;
     if (first.startKey) req.startKey = first.startKey;
     if (first.actor !== undefined) req.actor = first.actor;
     await env.engine.start(req);
