@@ -69,6 +69,11 @@ for (const w of [1440, 390]) {
       // 500 nodes, laid out by itself
       await open(page, `graph=big&n=500&mode=view&theme=${theme}`);
       await shot(page, `graph-500-${tag}`);
+      // and all of it at once: Fit
+      await page.locator(".gc").focus();
+      await page.keyboard.press("f");
+      await page.waitForTimeout(400);
+      await shot(page, `graph-500-fit-${tag}`);
     }
     await ctx.close();
   }
