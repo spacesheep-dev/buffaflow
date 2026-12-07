@@ -1,9 +1,9 @@
 # Benchmarks
 
-Written by `node bench/run.ts` on 2026-12-07 14:27 UTC. Median and p95 over each task's samples (n).
+Written by `node bench/run.ts` on 2026-12-07 14:40 UTC. Median and p95 over each task's samples (n).
 
 - Machine: Apple M4 Max × 16, 128 GB, Node v26.12.1
-- Bench: `4daf662` (gehammer); core: `4daf662` (gehammer)
+- Bench: `7fb7b4a` (gehammer-bench); core: `7fb7b4a` (gehammer-bench)
 - Power: AC Power
 - Host: a stand-in that answers each step at once, so these are the engine's and the store's costs alone.
 
@@ -11,29 +11,29 @@ Written by `node bench/run.ts` on 2026-12-07 14:27 UTC. Median and p95 over each
 
 | Metric | memory median | memory p95 | sqlite median | sqlite p95 | n | Notes |
 |---|--:|--:|--:|--:|--:|---|
-| linear 1,000: run time (ms) | 4.85 | 6.50 | 97.2 | 145 | 30 |  |
-| linear 1,000: steps/s (steps/s) | 206,499 | 153,955 | 10,301 | 6,894 | 30 | 1001 step_done (flow steps too); p95 = rate at the p95 run time |
-| linear 1,000: host steps/s (steps/s) | 206,293 | 153,802 | 10,291 | 6,887 | 30 | 1000 host calls |
-| linear 1,000: journal bytes/step (B) | 395 | 395 | 395 | 395 | 1 | 2004 entries, 1001 steps done, 395359 B exported |
-| linear 1,000: journal bytes/step without run_started (B) | 269 | 269 | 269 | 269 | 1 | run_started (the pinned graph) is 125837 B |
+| linear 1,000: run time (ms) | 4.74 | 6.79 | 98.7 | 127 | 30 |  |
+| linear 1,000: steps/s (steps/s) | 211,115 | 147,517 | 10,144 | 7,885 | 30 | 1001 step_done (flow steps too); p95 = rate at the p95 run time |
+| linear 1,000: host steps/s (steps/s) | 210,904 | 147,370 | 10,134 | 7,877 | 30 | 1000 host calls |
+| linear 1,000: journal bytes/step (B) | 395 | 395 | 395 | 395 | 1 | 2004 entries, 1001 steps done, 395384 B exported |
+| linear 1,000: journal bytes/step without run_started (B) | 269 | 269 | 269 | 269 | 1 | run_started (the pinned graph) is 125862 B |
 | linear 1,000: disk bytes/step (B) | – | – | 597 | 597 | 1 | db file after a WAL checkpoint |
-| for_each 10,000: run time (ms) | 66.4 | 79.2 | 1,060 | 1,146 | 15 |  |
-| for_each 10,000: steps/s (steps/s) | 301,350 | 252,484 | 18,872 | 17,459 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
-| for_each 10,000: host steps/s (steps/s) | 150,660 | 126,229 | 9,435 | 8,729 | 15 | 10000 host calls |
-| for_each 10,000: journal bytes/step (B) | 312 | 312 | 312 | 312 | 1 | 40006 entries, 20002 steps done, 6237159 B exported |
-| for_each 10,000: journal bytes/step without run_started (B) | 312 | 312 | 312 | 312 | 1 | run_started (the pinned graph) is 743 B |
+| for_each 10,000: run time (ms) | 70.7 | 81.1 | 1,051 | 1,336 | 15 |  |
+| for_each 10,000: steps/s (steps/s) | 283,022 | 246,607 | 19,035 | 14,975 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
+| for_each 10,000: host steps/s (steps/s) | 141,497 | 123,291 | 9,516 | 7,487 | 15 | 10000 host calls |
+| for_each 10,000: journal bytes/step (B) | 312 | 312 | 312 | 312 | 1 | 40006 entries, 20002 steps done, 6237190 B exported |
+| for_each 10,000: journal bytes/step without run_started (B) | 312 | 312 | 312 | 312 | 1 | run_started (the pinned graph) is 774 B |
 | for_each 10,000: disk bytes/step (B) | – | – | 455 | 455 | 1 | db file after a WAL checkpoint |
-| for_each 10,000, concurrency 100: run time (ms) | 54.2 | 64.5 | 143 | 192 | 15 |  |
-| for_each 10,000, concurrency 100: steps/s (steps/s) | 368,849 | 309,896 | 140,239 | 103,981 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
-| for_each 10,000, concurrency 100: host steps/s (steps/s) | 184,406 | 154,933 | 70,113 | 51,985 | 15 | 10000 host calls |
-| for_each 10,000, concurrency 100: journal bytes/step (B) | 312 | 312 | 312 | 312 | 1 | 40006 entries, 20002 steps done, 6237178 B exported |
-| for_each 10,000, concurrency 100: journal bytes/step without run_started (B) | 312 | 312 | 312 | 312 | 1 | run_started (the pinned graph) is 762 B |
+| for_each 10,000, concurrency 100: run time (ms) | 55.2 | 63.9 | 139 | 166 | 15 |  |
+| for_each 10,000, concurrency 100: steps/s (steps/s) | 362,165 | 313,192 | 144,099 | 120,472 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
+| for_each 10,000, concurrency 100: host steps/s (steps/s) | 181,064 | 156,581 | 72,043 | 60,230 | 15 | 10000 host calls |
+| for_each 10,000, concurrency 100: journal bytes/step (B) | 312 | 312 | 312 | 312 | 1 | 40006 entries, 20002 steps done, 6237211 B exported |
+| for_each 10,000, concurrency 100: journal bytes/step without run_started (B) | 312 | 312 | 312 | 312 | 1 | run_started (the pinned graph) is 795 B |
 | for_each 10,000, concurrency 100: disk bytes/step (B) | – | – | 454 | 454 | 1 | db file after a WAL checkpoint |
-| resume 10,001-entry run: new engine, wake (ms) | 16.0 | 19.4 | 21.3 | 23.3 | 30 | 10001 entries |
-| resume 10,001-entry run: reopen file, new engine, wake (ms) | – | – | 21.3 | 24.2 | 30 | 10001 entries |
-| waiting run: heap bytes/run (B) | 3,268 | 3,374 | 1,749 | 1,807 | 10 | 1000 runs parked per sample; store + engine, after GC |
-| waiting run: journal bytes/run (B) | 1,003 | 1,003 | 1,003 | 1,003 | 10 | export JSONL |
-| waiting run: disk bytes/run (B) | – | – | 1,864 | 1,864 | 10 | db file growth, WAL checkpointed |
+| resume 10,001-entry run: new engine, wake (ms) | 16.6 | 19.8 | 20.5 | 23.5 | 30 | 10001 entries |
+| resume 10,001-entry run: reopen file, new engine, wake (ms) | – | – | 20.8 | 25.4 | 30 | 10001 entries |
+| waiting run: heap bytes/run (B) | 3,288 | 3,413 | 1,749 | 1,820 | 10 | 1000 runs parked per sample; store + engine, after GC |
+| waiting run: journal bytes/run (B) | 1,024 | 1,024 | 1,024 | 1,024 | 10 | export JSONL |
+| waiting run: disk bytes/run (B) | – | – | 1,855 | 1,855 | 10 | db file growth, WAL checkpointed |
 
 ## How it measures
 
