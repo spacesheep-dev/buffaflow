@@ -1,0 +1,33 @@
+import type { NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@graph-engine/core";
+import type { IndexObject } from "./index-object.ts";
+import type { LimiterObject } from "./limiter-object.ts";
+import type { RunObject } from "./run-object.ts";
+
+/**
+ * The host, as the engine sees it over the HOST service binding: Spacesheep's `Steps` entrypoint.
+ * `run` does one non-flow step. `nodeTypes` is the registry: the engine needs a node type synchronously while it
+ * walks, so a run fetches the types its graph uses before each engine call and keeps them in its SQLite.
+ */
+export interface Steps {
+  run(req: StepRequest): Promise<StepResult>;
+  /** The types asked for that the host knows; unknown names are left out. */
+  nodeTypes(names: string[]): Promise<NodeTypeInfo[]>;
+  /** Optional: stop a hand-off (a box or machine job) when its run is cancelled. */
+  cancelJob?(req: { run: RunId; step: StepId; job: string; key: string }): Promise<void>;
+}
+
+export interface Env {
+  RUN: DurableObjectNamespace<RunObject>;
+  INDEX: DurableObjectNamespace<IndexObject>;
+  LIMITER: DurableObjectNamespace<LimiterObject>;
+  HOST: Fetcher & Steps;
+  /** JSON: {"*": {concurrent, perMinute}, "<node type>": {...}, "leaseMs"?: number}. */
+  LIMITS?: string;
+  /** A run that stops mid-step is woken again after this many ms without progress. Default 10000. */
+  RESUME_AFTER_MS?: string;
+}
+
+/** A Durable Object's methods as its stub gives them: every call async. Keeps RPC's deep types out of the checker. */
+export type Remote<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never;
+};

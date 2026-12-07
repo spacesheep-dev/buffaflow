@@ -1,0 +1,35 @@
+# The graph engine's Worker. Reached only through service bindings: Spacesheep binds its `Engine` entrypoint
+# (RPC, and fetch() for the runs UI's HTTP routes, which Spacesheep proxies). No public route, no D1, no R2,
+# no secrets: every run's journal lives in its own Durable Object's SQLite.
+name = "graph-engine"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# The host: Spacesheep's `Steps` entrypoint, which does every non-flow step's real work.
+[[services]]
+binding = "HOST"
+service = "spacesheep"
+entrypoint = "Steps"
+
+[[durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
+
+[vars]
+# Per scope and node type: at most `concurrent` steps at once and `perMinute` starts a minute. "*" is the default.
+LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}}'
+# A run whose object stops mid-step (a crash, a deploy) is woken again after this long without progress.
+RESUME_AFTER_MS = "10000"

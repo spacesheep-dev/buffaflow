@@ -1,0 +1,95 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
+import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest, StepId } from "@graph-engine/core";
+import type { Env, Remote } from "./env.ts";
+import type { IndexObject } from "./index-object.ts";
+import type { RunObject } from "./run-object.ts";
+import { serveHttp, HttpError } from "./http.ts";
+import { newRunId, RUN_ID } from "./ids.ts";
+
+export { RunObject } from "./run-object.ts";
+export { IndexObject } from "./index-object.ts";
+export { LimiterObject } from "./limiter-object.ts";
+export type { Env, Steps } from "./env.ts";
+
+/**
+ * The engine, for Spacesheep's service binding: every EngineApi call over RPC, and the runs UI's HTTP routes through
+ * fetch() (Spacesheep checks access and proxies them). watchRun gives a stream of JSON lines, one journal entry each.
+ */
+export class Engine extends WorkerEntrypoint<Env> {
+  override async fetch(req: Request): Promise<Response> {
+    return serveHttp(req, this);
+  }
+
+  async start(req: StartRequest): Promise<{ run: RunId; existing: boolean }> {
+    if (!req || typeof req.scope !== "string" || !req.scope) throw new HttpError(400, "bad_request", "scope is required");
+    if (!req.graph || !Array.isArray(req.graph.nodes)) throw new HttpError(400, "bad_request", "graph is required");
+    const run = newRunId();
+    return this.runObject(run).start(run, req);
+  }
+
+  async signal(run: RunId, signal: Signal): Promise<void> {
+    await this.runObject(run).signal(run, signal);
+  }
+
+  async cancel(run: RunId, reason: string, actor?: Json): Promise<void> {
+    await this.runObject(run).cancel(run, reason, actor);
+  }
+
+  /** The timer fired, or someone wants the run looked at again: safe to call any time. */
+  async wake(run: RunId): Promise<void> {
+    await this.runObject(run).wake(run);
+  }
+
+  // ---------- read calls ----------
+
+  async listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
+    if (!q?.scope) throw new HttpError(400, "bad_request", "listRuns needs a scope: the index is kept per scope");
+    return (this.env.INDEX.getByName(q.scope) as unknown as Remote<IndexObject>).listRuns(q);
+  }
+
+  async getRun(run: RunId): Promise<RunView | undefined> {
+    if (!RUN_ID.test(run)) return undefined;
+    return this.runObject(run).getRun(run);
+  }
+
+  async listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]> {
+    return this.runObject(run).listRunEvents(run, afterSeq, limit);
+  }
+
+  async getPayload(run: RunId, seq: number): Promise<Json> {
+    return this.runObject(run).getPayload(run, seq);
+  }
+
+  async watchRun(run: RunId, afterSeq?: number): Promise<ReadableStream<Uint8Array>> {
+    return this.runObject(run).watch(run, afterSeq ?? 0);
+  }
+
+  async exportJournal(run: RunId): Promise<string> {
+    return this.runObject(run).exportJournal(run);
+  }
+
+  // ---------- change calls ----------
+
+  async retryStep(run: RunId, step: StepId, actor?: Json): Promise<void> {
+    await this.runObject(run).retryStep(run, step, actor);
+  }
+
+  async resetToNode(run: RunId, node: string, actor?: Json): Promise<void> {
+    await this.runObject(run).resetToNode(run, node, actor);
+  }
+
+  private runObject(run: RunId) {
+    if (typeof run !== "string" || !RUN_ID.test(run)) throw new HttpError(404, "not_found", `no run ${String(run)}`);
+    return this.env.RUN.getByName(run) as unknown as Remote<RunObject>;
+  }
+}
+
+/** No public route: the Worker is reached only through its service binding. */
+export default {
+  async fetch(): Promise<Response> {
+    return new Response(JSON.stringify({ error: { code: "not_found", message: "use the Engine service binding" } }), {
+      status: 404,
+      headers: { "content-type": "application/json" },
+    });
+  },
+} satisfies ExportedHandler<Env>;
