@@ -8,30 +8,37 @@ export interface Limit {
 
 export interface Limits {
   byType: Record<string, Limit>;
-  /** A lease a run never released (its object died mid-step) frees itself after this long. */
+  /** A slot taken without a hold time frees itself after this long. */
   leaseMs: number;
+  /** A slot taken with a hold time (the step's timeout) frees itself this long after it. */
+  graceMs: number;
 }
 
 const MINUTE = 60_000;
 const DEFAULT_LEASE_MS = 15 * MINUTE;
+const DEFAULT_GRACE_MS = 30_000;
 
 export function parseLimits(json: string | undefined): Limits {
   const byType: Record<string, Limit> = {};
   let leaseMs = DEFAULT_LEASE_MS;
-  if (!json) return { byType, leaseMs };
+  let graceMs = DEFAULT_GRACE_MS;
+  if (!json) return { byType, leaseMs, graceMs };
   const raw = JSON.parse(json) as Record<string, unknown>;
   for (const [k, v] of Object.entries(raw)) {
     if (k === "leaseMs" && typeof v === "number") leaseMs = v;
+    else if (k === "graceMs" && typeof v === "number") graceMs = v;
     else if (v && typeof v === "object") byType[k] = v as Limit;
   }
-  return { byType, leaseMs };
+  return { byType, leaseMs, graceMs };
 }
 
 export type Acquired = { ok: true; lease: string } | { ok: false; retryAt: number };
 
 /**
  * The limiter for one scope: at most `concurrent` steps of a node type at once, and `perMinute` starts a minute.
- * A slot is a lease, so a run that dies holding one can't block its scope for longer than `leaseMs`.
+ * A slot is a lease that runs out by itself: `holdMs` (the step's timeout) plus `graceMs` after it was taken, or
+ * `leaseMs` when the caller gives no hold time. So a run that dies holding one, or whose give-back is lost, can't
+ * keep the slot for good, and a step is never past its own deadline when its slot runs out.
  */
 export class LimiterObject extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -51,9 +58,11 @@ export class LimiterObject extends DurableObject<Env> {
 
   /**
    * `now` is the run's clock (the run object passes it). The same rules, in the same order, as core's MemoryLimiter:
-   * the per-minute window first, then the concurrent slots.
+   * the per-minute window first, then the concurrent slots. `releaseFirst`: slots the caller gives back in the
+   * same call, before it asks (a run that finished one step and starts the next makes one call, not two).
    */
-  acquire(nodeType: string, now = Date.now()): Acquired {
+  acquire(nodeType: string, now = Date.now(), releaseFirst?: string[], holdMs?: number): Acquired {
+    if (releaseFirst) for (const lease of releaseFirst) this.release(lease);
     const limits = this.testLimits() ?? this.limits;
     const limit = limits.byType[nodeType] ?? limits.byType["*"];
     if (!limit) return { ok: true, lease: "" };
@@ -75,7 +84,7 @@ export class LimiterObject extends DurableObject<Env> {
       if (held >= limit.concurrent) return { ok: false, retryAt: now + 1000 };
     }
     const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + limits.leaseMs);
+    this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs));
     this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
     return { ok: true, lease: id };
   }
@@ -99,6 +108,10 @@ export class LimiterObject extends DurableObject<Env> {
 
   release(lease: string): void {
     if (lease) this.sql.exec("DELETE FROM leases WHERE id = ?", lease);
+  }
+
+  releaseAll(leases: string[]): void {
+    for (const lease of leases) this.release(lease);
   }
 
   held(nodeType: string): number {
