@@ -1,0 +1,58 @@
+{
+ "nodes": [
+  {
+   "id": "opened",
+   "type": "test.event",
+   "label": "Issue opened"
+  },
+  {
+   "id": "classify",
+   "type": "model",
+   "label": "Classify",
+   "timeout": "30m"
+  },
+  {
+   "id": "label",
+   "type": "github",
+   "label": "Add labels"
+  },
+  {
+   "id": "notify",
+   "type": "post",
+   "label": "Tell the owner"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "opened",
+    "port": "then"
+   },
+   "to": {
+    "node": "classify",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "classify",
+    "port": "then"
+   },
+   "to": {
+    "node": "label",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "label",
+    "port": "then"
+   },
+   "to": {
+    "node": "notify",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

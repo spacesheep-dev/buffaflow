@@ -1,0 +1,16 @@
+{
+ "workflow": "Triage new issue",
+ "input": {
+  "issue": 912
+ },
+ "steps": {
+  "classify": {
+   "done": {
+    "outputs": {
+     "kind": "bug"
+    }
+   },
+   "delay": "10m"
+  }
+ }
+}
