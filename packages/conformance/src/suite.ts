@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ConflictError, type JournalEntry, type RunId, type RunIndexRow, type RunStatus } from "@graph-engine/core";
+import { ConflictError, type JournalEntry, type ListRunsQuery, type RunId, type RunIndexRow, type RunStatus } from "@graph-engine/core";
 import { indexRow, runId, sampleEntries, sha256Hex, sleep, TestClock, waitFor } from "./helpers.ts";
 import type { Backend, ConformanceTarget, LimitConfig, OpenContext } from "./types.ts";
 
@@ -16,6 +16,9 @@ const LIMITS: LimitConfig = {
  */
 export function runConformance(target: ConformanceTarget): void {
   const skip = new Set(target.skip ?? []);
+  const oneScope = target.listNeedsScope === true;
+  /** A list query, with the scope a per-scope index needs. */
+  const lq = (q: ListRunsQuery): ListRunsQuery => (oneScope && q.scope === undefined ? { ...q, scope: "space_1" } : q);
   const open: Array<{ close(): Promise<void> }> = [];
 
   async function setup(limits: LimitConfig = LIMITS) {
@@ -184,7 +187,7 @@ export function runConformance(target: ConformanceTarget): void {
           const startedAt = 1_700_000_000_000 + Math.floor(i / 3) * 1000; // ties: three runs per startedAt
           rows.push(
             indexRow(runId(startedAt), {
-              scope: i % 4 === 0 ? "space_2" : "space_1",
+              scope: i % 4 === 0 && !oneScope ? "space_2" : "space_1",
               workflow: i % 3 === 0 ? "wf_b" : "wf_a",
               status: statuses[i % 5]!,
               startedAt,
@@ -201,7 +204,7 @@ export function runConformance(target: ConformanceTarget): void {
         const out: RunIndexRow[] = [];
         let cursor: string | undefined;
         for (let pages = 0; pages < 100; pages++) {
-          const page = await b.store.listRuns({ ...q, cursor });
+          const page = await b.store.listRuns(lq({ ...q, cursor }));
           expect(page.runs.length).toBeLessThanOrEqual(q.limit ?? 50);
           out.push(...page.runs);
           if (!page.cursor) return out;
@@ -261,9 +264,9 @@ export function runConformance(target: ConformanceTarget): void {
         const { b } = await setup();
         const rows = Array.from({ length: 520 }, (_, i) => indexRow(runId(), { startedAt: 1_700_000_000_000 + i }));
         for (const r of rows) await b.store.putIndex(r);
-        expect((await b.store.listRuns({})).runs).toHaveLength(50);
-        expect((await b.store.listRuns({ limit: 10_000 })).runs).toHaveLength(500);
-        const first = await b.store.listRuns({ limit: 3 });
+        expect((await b.store.listRuns(lq({}))).runs).toHaveLength(50);
+        expect((await b.store.listRuns(lq({ limit: 10_000 }))).runs).toHaveLength(500);
+        const first = await b.store.listRuns(lq({ limit: 3 }));
         expect(first.runs.map((r) => r.run)).toEqual(rows.slice(-3).reverse().map((r) => r.run));
         expect(first.cursor).toBeTypeOf("string");
       });

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { apply, cannedHost, createEngine, indexRowOf } from "@graph-engine/core";
+import { ConflictError, apply, cannedHost, createEngine, indexRowOf } from "@graph-engine/core";
 import type {
   CannedHost,
   EngineApi,
@@ -66,6 +66,7 @@ export class RunObject extends DurableObject<Env> {
   private testClock: boolean;
   private testCut: string | undefined;
   private testDropPushes = 0;
+  private testStoreApi: RunStore | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -220,6 +221,31 @@ export class RunObject extends DurableObject<Env> {
   testDropIndexPushes(n: number): void {
     if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
     this.testDropPushes = n;
+  }
+
+  /**
+   * One call on this object's RunStore, for the conformance suite. A ConflictError comes back as data: an error's
+   * class doesn't cross an RPC call. `putIndex` also waits for the row to reach the IndexObject.
+   */
+  async testStore(method: string, args: unknown[]): Promise<{ value?: unknown; conflict?: { expected: number; actual: number } }> {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test store is off");
+    const store = (this.testStoreApi ??= this.options().store) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const run = method === "putIndex" ? (args[0] as RunIndexRow).run : typeof args[0] === "string" ? args[0] : undefined;
+    if (run !== undefined && method !== "getBlob") {
+      this.bind(run);
+      if (this.db.get("run") === undefined) this.db.set("run", run);
+    }
+    try {
+      const value = await store[method]!(...args);
+      if (method === "putIndex") {
+        await this.pushIndex();
+        if (this.db.unpushed()) throw new Error("the index row was not pushed");
+      }
+      return { value };
+    } catch (err) {
+      if (err instanceof ConflictError) return { conflict: { expected: err.expected, actual: err.actual } };
+      throw err;
+    }
   }
 
   /** Die as a crash or a deploy would: memory gone, storage kept. */
