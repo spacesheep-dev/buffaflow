@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "pnpm -r --if-present typecheck",
     "golden": "vitest run packages/core/test/golden.test.ts",
-    "bench": "node bench/run.ts"
+    "bench": "node bench/run.ts",
+    "graph-engine": "node packages/cli/bin/graph-engine.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

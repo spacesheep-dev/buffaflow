@@ -1,0 +1,179 @@
+{
+ "nodes": [
+  {
+   "id": "pr_merged",
+   "type": "test.event",
+   "label": "PR merged"
+  },
+  {
+   "id": "get_pr",
+   "type": "record.get",
+   "label": "Get PR"
+  },
+  {
+   "id": "list_commits",
+   "type": "github",
+   "label": "List commits"
+  },
+  {
+   "id": "each_commit",
+   "type": "flow.for_each",
+   "label": "For each commit",
+   "values": {
+    "concurrency": 4
+   }
+  },
+  {
+   "id": "summarise",
+   "type": "model",
+   "label": "Summarise",
+   "retry": {
+    "maxAttempts": 3,
+    "initialInterval": "1s"
+   }
+  },
+  {
+   "id": "gather",
+   "type": "flow.collect",
+   "label": "Join"
+  },
+  {
+   "id": "draft",
+   "type": "model",
+   "label": "Draft notes"
+  },
+  {
+   "id": "ask",
+   "type": "ask",
+   "label": "Ask James"
+  },
+  {
+   "id": "post",
+   "type": "post",
+   "label": "Post to #releases"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "pr_merged",
+    "port": "then"
+   },
+   "to": {
+    "node": "get_pr",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "get_pr",
+    "port": "then"
+   },
+   "to": {
+    "node": "list_commits",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "list_commits",
+    "port": "then"
+   },
+   "to": {
+    "node": "each_commit",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "list_commits",
+    "port": "commits"
+   },
+   "to": {
+    "node": "each_commit",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "each_commit",
+    "port": "each"
+   },
+   "to": {
+    "node": "summarise",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "each_commit",
+    "port": "item"
+   },
+   "to": {
+    "node": "summarise",
+    "port": "commit"
+   }
+  },
+  {
+   "from": {
+    "node": "summarise",
+    "port": "then"
+   },
+   "to": {
+    "node": "gather",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "summarise",
+    "port": "summary"
+   },
+   "to": {
+    "node": "gather",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "each_commit",
+    "port": "done"
+   },
+   "to": {
+    "node": "draft",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "list"
+   },
+   "to": {
+    "node": "draft",
+    "port": "summaries"
+   }
+  },
+  {
+   "from": {
+    "node": "draft",
+    "port": "then"
+   },
+   "to": {
+    "node": "ask",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "then"
+   },
+   "to": {
+    "node": "post",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

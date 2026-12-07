@@ -1,0 +1,22 @@
+{
+ "workflow": "Onboard new member",
+ "input": {
+  "member": "Ada"
+ },
+ "steps": {
+  "welcome": {
+   "done": {
+    "outputs": {}
+   },
+   "delay": "300ms"
+  },
+  "ask_intro": {
+   "done": {
+    "outputs": {
+     "intro": "Hi, I'm Ada"
+    }
+   },
+   "delay": "500ms"
+  }
+ }
+}

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { JournalEntry, RunIndexRow } from "@graph-engine/core";
 import { deriveView } from "../mock/derive.ts";
@@ -87,6 +88,19 @@ describe("the timeline", () => {
     expect(segs.map((g) => g.kind)).toEqual(["fail", "gap", "fail", "gap", "fail"]);
     expect(segs.filter((g) => g.kind === "fail").map((g) => g.to - g.from)).toEqual([60 * S, 60 * S, 60 * S]);
     expect(segs.filter((g) => g.kind === "fail").map((g) => g.attempt)).toEqual([1, 2, 3]);
+  });
+
+  it("counts a For each's items across all its body nodes (the real engine's journal)", () => {
+    // graph-engine dev: 12 commits, 4 at once, each item Summarise then Join; commit 7 fails 3 times and the run fails
+    const entries = readFileSync(new URL("./real-release-notes.jsonl", import.meta.url), "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith('{"seq"'))
+      .map((l) => JSON.parse(l) as JournalEntry);
+    const run = { workflow: "Release notes", entries };
+    const end = entries.at(-1)!.at;
+    const rows = buildRows(deriveView(run), buildSegments(entries, end));
+    // not overwritten by the Join rows: they are the same items
+    expect(rows.find((r) => r.key === "each_commit")!.meta).toBe("8 ✓ 1 ✕ · 4 at once");
   });
 
   it("packs finished For-each items onto shared rows and gives a failed item its own", () => {

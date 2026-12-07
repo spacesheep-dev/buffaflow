@@ -1,0 +1,90 @@
+{
+ "nodes": [
+  {
+   "id": "joined",
+   "type": "test.event",
+   "label": "Member joined"
+  },
+  {
+   "id": "welcome",
+   "type": "post",
+   "label": "Welcome post"
+  },
+  {
+   "id": "ask_intro",
+   "type": "ask",
+   "label": "Ask for an intro"
+  },
+  {
+   "id": "make_profile",
+   "type": "record.set",
+   "label": "Make profile"
+  },
+  {
+   "id": "week_later",
+   "type": "flow.wait",
+   "label": "A week later",
+   "values": {
+    "duration": "7d"
+   }
+  },
+  {
+   "id": "check_in",
+   "type": "post",
+   "label": "Check in"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "joined",
+    "port": "then"
+   },
+   "to": {
+    "node": "welcome",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "welcome",
+    "port": "then"
+   },
+   "to": {
+    "node": "ask_intro",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask_intro",
+    "port": "then"
+   },
+   "to": {
+    "node": "make_profile",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "make_profile",
+    "port": "then"
+   },
+   "to": {
+    "node": "week_later",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "week_later",
+    "port": "then"
+   },
+   "to": {
+    "node": "check_in",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

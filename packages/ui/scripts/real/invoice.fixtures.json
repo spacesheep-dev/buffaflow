@@ -1,0 +1,30 @@
+{
+ "workflow": "Invoice totals",
+ "input": {},
+ "steps": {
+  "fetch": [
+   {
+    "failed": {
+     "message": "HTTP 401: token expired",
+     "retryable": false
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "rows": 31
+     }
+    },
+    "delay": "400ms"
+   }
+  ],
+  "total": {
+   "done": {
+    "outputs": {
+     "total": 18240
+    }
+   },
+   "delay": "200ms"
+  }
+ }
+}

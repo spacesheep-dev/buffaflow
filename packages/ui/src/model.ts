@@ -395,6 +395,8 @@ export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
   const node = (id: string) => nodes.find((n) => n.id === id);
   const rows: Row[] = [];
   const seen = new Set<string>();
+  /** Every body step under each For each, across its body nodes: its counts are per item, not per body node. */
+  const body = new Map<Row, StepView[]>();
   const span = (s: StepView): [number, number] => {
     const l = (segs.get(s.step) ?? []).filter((g) => !g.old);
     return [l[0]?.from ?? s.startedAt ?? 0, l.at(-1)?.to ?? s.endedAt ?? s.startedAt ?? 0];
@@ -448,9 +450,23 @@ export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
           break;
         }
       }
-      const ok = members.filter((m) => m.status === "done").length;
-      const bad = members.filter((m) => m.status === "failed" || m.status === "timed_out").length;
-      const conc = maxConcurrent(members.filter((m) => m.startedAt).map(span));
+      const all = [...(body.get(parent) ?? []), ...members];
+      body.set(parent, all);
+      // per item: done when all its body steps are, failed when one of them is; spans from its first start to last end
+      const items = new Map<string, StepView[]>();
+      for (const m of all) {
+        const it = m.step.slice(0, m.step.lastIndexOf("]") + 1);
+        items.set(it, [...(items.get(it) ?? []), m]);
+      }
+      const its = [...items.values()];
+      const ok = its.filter((l) => l.every((m) => m.status === "done")).length;
+      const bad = its.filter((l) => l.some((m) => m.status === "failed" || m.status === "timed_out")).length;
+      const conc = maxConcurrent(
+        its.filter((l) => l.some((m) => m.startedAt)).map((l) => {
+          const sp = l.filter((m) => m.startedAt).map(span);
+          return [Math.min(...sp.map((x) => x[0])), Math.max(...sp.map((x) => x[1]))] as [number, number];
+        }),
+      );
       parent.meta = [ok && `${ok} ✓`, bad && `${bad} ✕`].filter(Boolean).join(" ") + (conc > 1 ? ` · ${conc} at once` : "");
     }
     rows.push(...group);

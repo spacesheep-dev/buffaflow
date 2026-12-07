@@ -1,0 +1,57 @@
+{
+ "nodes": [
+  {
+   "id": "schedule",
+   "type": "test.event",
+   "label": "Every morning"
+  },
+  {
+   "id": "fetch",
+   "type": "http",
+   "label": "Fetch invoices"
+  },
+  {
+   "id": "total",
+   "type": "code",
+   "label": "Add up totals"
+  },
+  {
+   "id": "write",
+   "type": "record.set",
+   "label": "Write to sheet"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "schedule",
+    "port": "then"
+   },
+   "to": {
+    "node": "fetch",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fetch",
+    "port": "then"
+   },
+   "to": {
+    "node": "total",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "total",
+    "port": "then"
+   },
+   "to": {
+    "node": "write",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}
