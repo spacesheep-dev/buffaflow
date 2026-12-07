@@ -1,0 +1,229 @@
+// The library's routes on `graph-engine dev`: workflows in a folder, node types, graph checks, settings.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { EngineApi, Graph } from "@graph-engine/core";
+import { startDev, type DevServer } from "../src/dev.ts";
+import { scaffold } from "../src/scaffold.ts";
+import { createApiServer } from "../src/server.ts";
+import { parseArgs } from "../src/util.ts";
+import { checkGraph, settingsView, withoutSecrets, WORKFLOW_ID } from "../src/workflows.ts";
+import { tmp } from "./helpers.ts";
+
+const io = { out: () => {}, err: () => {}, color: false };
+const FLOWS = ["flow.collect", "flow.for_each", "flow.join", "flow.parallel", "flow.router", "flow.wait"];
+
+/** Two things wrong: a bad timeout on send, and no event node. */
+const broken = (): Graph => {
+  const { graph } = scaffold("x");
+  graph.nodes = graph.nodes.filter((n) => n.id !== "start");
+  graph.nodes.find((n) => n.id === "send")!.timeout = "soon";
+  return graph;
+};
+
+let dev: DevServer | undefined;
+let dir: string;
+
+async function start(extra: string[] = []) {
+  dir = tmp();
+  const fixtures = join(dir, "fixtures.json");
+  writeFileSync(
+    fixtures,
+    JSON.stringify({
+      nodeTypes: { "demo.notify": { kind: "action", inputs: [{ name: "run", execution: true }, { name: "text" }], outputs: [{ name: "then", execution: true }] } },
+      limits: { "demo.notify": { concurrent: 2 } },
+    }),
+  );
+  const args = ["--port", "0", "--memory", "--quiet", "--host", fixtures, "--ui", join(dir, "no-ui"), "--workflows", join(dir, "wf"), ...extra];
+  dev = await startDev(parseArgs(args), io);
+  const call = async (method: string, path: string, body?: unknown) => {
+    const init: RequestInit = { method };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      init.headers = { "content-type": "application/json" };
+    }
+    const res = await fetch(dev!.url + path, init);
+    const text = await res.text();
+    let json: any;
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    return { status: res.status, json, headers: res.headers };
+  };
+  return { call, wf: join(dir, "wf") };
+}
+
+const saved = { ...process.env };
+beforeEach(() => {
+  for (const k of Object.keys(process.env)) if (k.startsWith("OTEL_")) delete process.env[k];
+});
+afterEach(async () => {
+  await dev?.close();
+  dev = undefined;
+  process.env = { ...saved };
+});
+
+describe("workflow routes on graph-engine dev", () => {
+  it("lists an empty library when the folder is missing", async () => {
+    const { call, wf } = await start();
+    expect(existsSync(wf)).toBe(false);
+    expect(await call("GET", "/v1/workflows")).toMatchObject({ status: 200, json: { workflows: [] } });
+  });
+
+  it("saves a workflow atomically, reads it back and lists it with its node count", async () => {
+    const { call, wf } = await start();
+    const { graph } = scaffold("hello");
+    const put = await call("PUT", "/v1/workflows/hello", { graph });
+    expect(put.status).toBe(200);
+    expect(put.json).toEqual({ id: "hello", updatedAt: expect.any(Number), problems: [] });
+    // Written whole, by rename: only the file itself is left in the folder.
+    expect(readdirSync(wf)).toEqual(["hello.json"]);
+    expect(JSON.parse(readFileSync(join(wf, "hello.json"), "utf8"))).toEqual(graph);
+
+    const got = await call("GET", "/v1/workflows/hello");
+    expect(got.json).toEqual({ id: "hello", graph, updatedAt: put.json.updatedAt });
+
+    const list = await call("GET", "/v1/workflows");
+    expect(list.json).toEqual({ workflows: [{ id: "hello", nodes: graph.nodes.length, updatedAt: put.json.updatedAt }] });
+  });
+
+  it("shows the newest run started with the workflow's id as its lastRun", async () => {
+    const { call } = await start();
+    const { graph } = scaffold("hello");
+    await call("PUT", "/v1/workflows/hello", { graph });
+    await call("PUT", "/v1/workflows/other", { graph });
+    const first = await call("POST", "/v1/runs", { graph, workflow: "hello", input: { name: "A" } });
+    await new Promise((r) => setTimeout(r, 5));
+    const second = await call("POST", "/v1/runs", { graph, workflow: "hello", input: { name: "B" } });
+    expect(first.json.run).not.toBe(second.json.run);
+
+    const { workflows } = (await call("GET", "/v1/workflows")).json;
+    const hello = workflows.find((w: { id: string }) => w.id === "hello");
+    expect(hello.lastRun).toEqual({ run: second.json.run, status: expect.any(String), startedAt: expect.any(Number) });
+    expect(workflows.find((w: { id: string }) => w.id === "other").lastRun).toBeUndefined();
+    // ?scope narrows the runs it looks at: dev starts runs in "local".
+    const elsewhere = (await call("GET", "/v1/workflows?scope=elsewhere")).json.workflows;
+    expect(elsewhere.find((w: { id: string }) => w.id === "hello").lastRun).toBeUndefined();
+  });
+
+  it("answers 404 for a missing workflow and 400 for a bad id", async () => {
+    const { call, wf } = await start();
+    expect(await call("GET", "/v1/workflows/nope")).toMatchObject({ status: 404, json: { error: { code: "not_found" } } });
+    const { graph } = scaffold("x");
+    for (const id of ["Hello", "-x", "a.b", "..%2Fescape", "a%2Fb", "x%00", "a".repeat(65), "a%20b"]) {
+      const put = await call("PUT", `/v1/workflows/${id}`, { graph });
+      expect(put.status, id).toBe(400);
+      expect(put.json.error.code).toBe("invalid");
+      expect((await call("GET", `/v1/workflows/${id}`)).status, id).toBe(400);
+    }
+    expect(existsSync(wf)).toBe(false);
+    expect((await call("PUT", "/v1/workflows/ok", { graph: [] })).status).toBe(400);
+    expect((await call("PUT", "/v1/workflows/ok", {})).status).toBe(400);
+    expect(WORKFLOW_ID.test("a".repeat(64))).toBe(true);
+  });
+
+  it("saves a graph with problems and says what they are", async () => {
+    const { call } = await start();
+    const put = await call("PUT", "/v1/workflows/draft", { graph: broken() });
+    expect(put.status).toBe(200);
+    expect(put.json.problems.length).toBeGreaterThanOrEqual(1);
+    expect(put.json.problems[0]).toMatchObject({ severity: "error", message: expect.any(String) });
+    expect((await call("GET", "/v1/workflows/draft")).json.graph).toEqual(broken());
+  });
+
+  it("checks a graph without saving it", async () => {
+    const { call, wf } = await start();
+    expect((await call("POST", "/v1/graphs/check", { graph: scaffold("x").graph })).json).toEqual({ problems: [] });
+    const r = await call("POST", "/v1/graphs/check", { graph: broken() });
+    expect(r.status).toBe(200);
+    // compile stops at its first error; core's checkGraph, once in, reports both.
+    expect(r.json.problems.length).toBeGreaterThanOrEqual(1);
+    expect(r.json.problems.every((p: { severity: string }) => p.severity === "error")).toBe(true);
+    expect((await call("POST", "/v1/graphs/check", { graph: "no" })).status).toBe(400);
+    expect(existsSync(wf)).toBe(false);
+  });
+
+  it("lists the core's flow types, the fixtures' node types and the types saved graphs use", async () => {
+    const { call } = await start();
+    const before = (await call("GET", "/v1/node-types")).json.types.map((t: { name: string }) => t.name);
+    expect(before).toEqual([...FLOWS, "demo.notify"].sort());
+
+    await call("PUT", "/v1/workflows/hello", { graph: scaffold("hello").graph });
+    const { types } = (await call("GET", "/v1/node-types")).json;
+    expect(types.map((t: { name: string }) => t.name)).toEqual(
+      [...FLOWS, "demo.ask_person", "demo.greet", "demo.notify", "demo.start"].sort(),
+    );
+    expect(types.find((t: { name: string }) => t.name === "flow.wait")).toMatchObject({
+      kind: "flow",
+      outputs: [{ name: "then", execution: true }, { name: "timeout", execution: true }],
+    });
+    // The fixtures' own type wins over what the graph shows.
+    expect(types.find((t: { name: string }) => t.name === "demo.notify").outputs).toEqual([{ name: "then", execution: true }]);
+    expect(types.find((t: { name: string }) => t.name === "demo.start").kind).toBe("event");
+  });
+
+  it("serves settings: the fixtures' limits and where traces go, never a secret", async () => {
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://me:hunter2@otel.example.com:4318/base?api_key=sekrit";
+    process.env.OTEL_EXPORTER_OTLP_HEADERS = "authorization=Bearer topsecret";
+    process.env.OTEL_SERVICE_NAME = "my-dev";
+    const { call } = await start();
+    const r = await call("GET", "/v1/settings");
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({
+      limits: { "demo.notify": { concurrent: 2 } },
+      telemetry: { endpoint: "https://otel.example.com:4318/base", service: "my-dev" },
+    });
+    const text = JSON.stringify(r.json);
+    for (const secret of ["topsecret", "Bearer", "hunter2", "me:", "sekrit"]) expect(text).not.toContain(secret);
+  });
+
+  it("allows PUT from the UI's origin", async () => {
+    const { call } = await start();
+    const r = await call("OPTIONS", "/v1/workflows/hello");
+    expect(r.status).toBe(204);
+    expect(r.headers.get("access-control-allow-methods")).toContain("PUT");
+  });
+});
+
+describe("without a library (as on the Worker)", () => {
+  it("answers 404 for workflows, node types, checks and settings", async () => {
+    const server = createApiServer({ engine: {} as EngineApi });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      for (const [method, path] of [["GET", "/v1/workflows"], ["GET", "/v1/workflows/a"], ["PUT", "/v1/workflows/a"], ["GET", "/v1/node-types"], ["POST", "/v1/graphs/check"], ["GET", "/v1/settings"]]) {
+        const res = await fetch(base + path!, { method, body: method === "GET" ? undefined : "{}" });
+        expect(res.status, `${method} ${path}`).toBe(404);
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+describe("settings and checks", () => {
+  it("takes the traces endpoint first and leaves out what isn't set", () => {
+    expect(settingsView({}, {})).toEqual({ limits: {}, telemetry: {} });
+    expect(settingsView({}, { OTEL_EXPORTER_OTLP_ENDPOINT: "http://a:4318", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://b:4318/v1/traces" }).telemetry).toEqual({
+      endpoint: "http://b:4318/v1/traces",
+    });
+  });
+
+  it("strips userinfo, queries and fragments from an endpoint", () => {
+    expect(withoutSecrets("http://localhost:4318")).toBe("http://localhost:4318");
+    expect(withoutSecrets("https://u:p@h.example/v1/traces")).toBe("https://h.example/v1/traces");
+    expect(withoutSecrets("https://h.example/x?token=1#y")).toBe("https://h.example/x");
+    expect(withoutSecrets("u:p@not a url?k=1")).toBe("not a url");
+    expect(withoutSecrets("http://a:b@c@h:4318")).toBe("http://h:4318");
+  });
+
+  it("names the node in a problem about one", () => {
+    const graph = scaffold("x").graph;
+    graph.nodes.find((n) => n.id === "send")!.timeout = "soon";
+    const types = (name: string) => ({ name, kind: name === "demo.start" ? ("event" as const) : ("action" as const), inputs: [], outputs: [] });
+    expect(checkGraph(graph, types)).toEqual([{ node: "send", message: expect.stringContaining("bad timeout"), severity: "error" }]);
+    expect(checkGraph({ nodes: "x" } as unknown as Graph, types)).toEqual([{ message: "graph needs nodes and wires", severity: "error" }]);
+  });
+});

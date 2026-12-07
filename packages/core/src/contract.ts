@@ -435,6 +435,7 @@ export interface EngineApi {
  *   GET  /v1/workflows/:id                 -> {id, graph, updatedAt}
  *   PUT  /v1/workflows/:id                 {graph}   -> {id, updatedAt, problems: GraphProblem[]}  (saved even with problems)
  *   POST /v1/graphs/check                  {graph}   -> {problems: GraphProblem[]}
+ *   GET  /v1/settings                      -> SettingsView (404: the host does not say)
  */
 export const HTTP_PREFIX = "/v1";
 
@@ -445,6 +446,15 @@ export interface WorkflowSummary {
   updatedAt: number;
   /** Its newest run's status, when the host knows it. */
   lastRun?: { run: RunId; status: RunStatus; startedAt: number };
+}
+
+/** Limits by node type ("*" for every type), per scope. The same shape the stores and the Worker's LIMITS use. */
+export type LimitConfig = Record<string, { concurrent?: number; perMinute?: number }>;
+
+/** What the settings page shows: read-only, from the host's config and env. Never a secret (no OTLP headers). */
+export interface SettingsView {
+  limits: LimitConfig;
+  telemetry: { endpoint?: string; service?: string };
 }
 
 /** One thing wrong with a graph, from a check that reports every problem, not only the first. */
