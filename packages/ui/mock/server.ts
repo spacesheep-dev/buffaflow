@@ -22,6 +22,8 @@ const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : Number(process.en
 
 const library = workflows(Date.now());
 const runs = new Map<string, MockRun>();
+/** "<scope>|<startKey>" -> run: a second start with the same key opens the first run, as the engine does. */
+const startKeys = new Map<string, string>();
 for (const r of [...fixtureRuns(Date.now(), TESTDATA), ...extraRuns(Date.now())]) runs.set((r.entries[0] as { run: string }).run, r);
 
 type Watcher = (e: JournalEntry) => void;
@@ -226,10 +228,13 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
   }
   if (parts.length === 2 && method === "POST") {
     const b = await body(req);
+    const key = typeof b.startKey === "string" && b.startKey ? `${String(b.scope ?? "aurelio")}|${b.startKey}` : "";
+    if (key && startKeys.has(key)) return send(res, 200, { run: startKeys.get(key), existing: true });
     const t0 = Date.now();
     const j = new Journal(runId(t0));
     j.start(t0, b.graph as never, (b.input ?? null) as Json, String(b.scope ?? "aurelio"));
     runs.set(j.run, { workflow: String(b.workflow ?? ""), entries: j.entries });
+    if (key) startKeys.set(key, j.run);
     void proceed(j.run, (b.graph as { nodes: GraphNode[] }).nodes);
     return send(res, 200, { run: j.run, existing: false });
   }

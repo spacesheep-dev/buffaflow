@@ -34,26 +34,28 @@ export function waitingSteps(views: RunView[]): Waiting[] {
 }
 
 /**
- * What a person can answer an ask with. An unknown outcome: retry, skip or fail (the engine acts on it). Else the
- * node's `choices` value (strings, or {label, port}), else its type's execution outputs past then/failed/timeout,
- * each sent as {port}, which the host turns into the port to follow. None of those: the JSON form.
+ * What a person can answer an ask with. An unknown outcome: retry, skip or fail (the engine acts on it, as
+ * {decision}). Else the node's `choices` value (strings, or {label, value}), each sent as {choice}, which the host
+ * turns into the port to follow. No choices: the type's execution outputs past then/failed/timeout stand in as the
+ * choices. None of those: the JSON form.
  */
 export function choicesFor(w: Waiting, types: NodeTypeInfo[]): Choice[] {
   const where = (w.step.waitingOn?.match?.where ?? {}) as Record<string, Json>;
   if (isAsking(w.step)) return (["retry", "skip", "fail"] as const).map((d) => ({ label: d[0]!.toUpperCase() + d.slice(1), payload: { ...where, decision: d } }));
   if (w.step.waitingOn?.on !== "answer") return [];
   const given = w.node?.values?.choices;
+  const cap = (x: string) => x[0]!.toUpperCase() + x.slice(1);
   if (Array.isArray(given)) {
     return given.flatMap((c): Choice[] => {
-      if (typeof c === "string") return [{ label: c, payload: { ...where, port: c } }];
-      if (c && typeof c === "object" && !Array.isArray(c) && typeof c.label === "string") return [{ label: c.label, payload: { ...where, port: (c.port ?? c.label) as Json } }];
+      if (typeof c === "string") return [{ label: cap(c), payload: { ...where, choice: c } }];
+      if (c && typeof c === "object" && !Array.isArray(c) && typeof c.label === "string") return [{ label: c.label, payload: { ...where, choice: (c.value ?? c.label) as Json } }];
       return [];
     });
   }
   const type = types.find((t) => t.name === w.node?.type);
   return (type?.outputs ?? [])
     .filter((o) => o.execution && !["then", "failed", "timeout"].includes(o.name))
-    .map((o) => ({ label: o.name[0]!.toUpperCase() + o.name.slice(1), payload: { ...where, port: o.name } }));
+    .map((o) => ({ label: cap(o.name), payload: { ...where, choice: o.name } }));
 }
 
 export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
@@ -149,7 +151,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
           : `Times out in ${fmtDur(left)}`;
 
   return (
-    <article class="card s-waiting" aria-label={`${title}, ${KIND[on]}`}>
+    <article class="card" aria-label={`${title}, ${KIND[on]}`}>
       <div class="card-head">
         <span class={`kind k-${on}`}>{KIND[on]}</span>
         <h2>{title}</h2>
@@ -187,7 +189,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
       )}
       {choices.length === 0 && !open && (
         <div class="choices">
-          <button class={`btn${on === "time" ? " ghost" : ""}`} onClick={() => setOpen(true)}>
+          <button class="btn" onClick={() => setOpen(true)}>
             {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
           </button>
         </div>

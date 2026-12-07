@@ -473,7 +473,7 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
         )}
         <label>
           <span class="flabel">
-            Start key <span class="faint">· starting again with the same key opens the first run</span>
+            Start key <span class="faint">Starting again with the same key opens the first run.</span>
           </span>
           <span class="keyrow">
             <input class="mono" value={key} onInput={(e) => setKey((e.target as HTMLInputElement).value)} />

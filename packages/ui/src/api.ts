@@ -67,7 +67,14 @@ class Cache {
 export interface RunDetail {
   view: RunView;
   events: JournalEntry[];
+  /** More entries than the UI loads (MAX_EVENTS): only the first ones are shown. */
+  truncated?: boolean;
 }
+
+/** A page of events is at most this many, and may be fewer (the Worker also stops a page at about 4 MB). */
+const PAGE = 5000;
+/** The most entries a run's screen loads: past this, the timeline shows the start of the run and says so. */
+export const MAX_EVENTS = 50_000;
 
 export interface WorkflowDetail {
   id: string;
@@ -123,13 +130,22 @@ export class Client {
   }
 
   async getRun(run: string): Promise<RunDetail> {
-    const [view, ev] = await Promise.all([
-      this.req<RunView>("GET", `/runs/${encodeURIComponent(run)}`),
-      this.req<{ events: JournalEntry[] }>("GET", `/runs/${encodeURIComponent(run)}/events?limit=5000`),
-    ]);
-    const d = { view, events: ev.events };
-    this.cache.set(`run:${run}`, d, ev.events.length < 3000);
+    const [view, events] = await Promise.all([this.req<RunView>("GET", `/runs/${encodeURIComponent(run)}`), this.allEvents(run)]);
+    const d: RunDetail = { view, events: events.list, ...(events.truncated ? { truncated: true } : {}) };
+    this.cache.set(`run:${run}`, d, events.list.length < 3000);
     return d;
+  }
+
+  /** Every entry, page by page until a page comes back empty (a short page isn't the end), up to MAX_EVENTS. */
+  private async allEvents(run: string): Promise<{ list: JournalEntry[]; truncated: boolean }> {
+    const list: JournalEntry[] = [];
+    for (;;) {
+      const after = list.at(-1)?.seq ?? 0;
+      const page = await this.req<{ events: JournalEntry[] }>("GET", `/runs/${encodeURIComponent(run)}/events?after=${after}&limit=${PAGE}`);
+      if (!page.events.length) return { list, truncated: false };
+      list.push(...page.events);
+      if (list.length >= MAX_EVENTS) return { list, truncated: true };
+    }
   }
 
   async getView(run: string): Promise<RunView> {

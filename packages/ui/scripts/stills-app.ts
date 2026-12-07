@@ -17,6 +17,8 @@ const flag = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : unde
 const out = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? join(homedir(), "Documents/message-board/output/proj-54-build/full");
 const only = flag("--only") ?? "";
 const noStates = args.includes("--no-states");
+/** The workflow to show: the mock's "Release notes", or the real seed's "release". */
+const WF = encodeURIComponent(flag("--workflow") ?? "Release notes");
 mkdirSync(out, { recursive: true });
 
 const CHROME = process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
@@ -63,7 +65,7 @@ const failedRun = async () => {
 
 const PAGES: Array<[string, string]> = [
   ["workflows", "#/workflows"],
-  ["workflow", "#/workflows/Release%20notes"],
+  ["workflow", `#/workflows/${WF}`],
   ["waiting", "#/waiting"],
   ["node-types", "#/node-types"],
   ["settings", "#/settings"],
@@ -85,14 +87,14 @@ for (const w of [1440, 390]) {
     }
     if (want("workflow")) {
       // a node picked: its ports and settings beside the graph
-      await open(page, base, theme, "#/workflows/Release%20notes");
-      await page.locator("graph-engine-app .gnode", { hasText: "Summarise" }).click();
+      await open(page, base, theme, `#/workflows/${WF}`);
+      await page.locator("graph-engine-app .gnode", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(200);
       if (w < 600) await page.locator("graph-engine-app .side").scrollIntoViewIfNeeded();
       await shot(page, `workflow-node-${tag}`);
     }
     if (want("start")) {
-      await open(page, base, theme, "#/workflows/Release%20notes/start");
+      await open(page, base, theme, `#/workflows/${WF}/start`);
       await shot(page, `start-${tag}`);
     }
     if (want("runs")) {
@@ -103,7 +105,7 @@ for (const w of [1440, 390]) {
       await page.waitForTimeout(300);
       await shot(page, `run-graph-${tag}`);
       // the same click on a node opens the same step panel
-      await page.locator("graph-engine-app .gnode", { hasText: "Post to" }).click();
+      await page.locator("graph-engine-app .gnode", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(300);
       await shot(page, `run-graph-step-${tag}`);
     }

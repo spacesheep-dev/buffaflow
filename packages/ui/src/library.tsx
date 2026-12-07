@@ -91,14 +91,14 @@ export function Page(p: {
   return (
     <div class={`ge page${p.phone ? " phone" : ""}`} data-theme={p.theme} tabIndex={-1} ref={root} onKeyDown={p.onKey}>
       <div class="top">
-        <nav class="crumbs" aria-label="Where you are">
+        <nav class={`crumbs${p.crumbs.length > 1 ? " has-up" : ""}`} aria-label="Where you are">
           <span class="ws">aurelio</span>
           {p.crumbs.map((c, i) => (
             <Fragment key={i}>
               <span class="sep">/</span>
               {c.href && i < p.crumbs.length - 1 ? (
-                <a class="crumb" href={c.href}>
-                  {c.label}
+                <a class={`crumb${i === p.crumbs.length - 2 ? " up" : ""}`} href={c.href}>
+                  {p.phone && i === p.crumbs.length - 2 ? `‹ ${c.label}` : c.label}
                 </a>
               ) : (
                 <span class="crumb-last">{c.label}</span>

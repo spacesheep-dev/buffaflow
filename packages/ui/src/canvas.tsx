@@ -184,8 +184,8 @@ const STATE_WORD: Record<StepView["status"], string> = {
   cancelled: "Stopped",
 };
 
-/** The smallest zoom "fit" goes to: below it, text is too small to read, so the graph scrolls instead. */
-const MIN_FIT = 0.6;
+/** The smallest zoom "fit" goes to: below it, port labels drop under 11 px, so the graph scrolls instead. */
+const MIN_FIT = 1;
 
 export function GraphCanvas({
   graph,

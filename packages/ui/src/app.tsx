@@ -167,7 +167,8 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
 
   // live: follow the journal, refetch the view (debounced) as entries come
   const view = detail.data?.view;
-  const lastSeq = detail.data?.events.at(-1)?.seq;
+  // a run cut short at MAX_EVENTS follows from its end, so the watch doesn't stream the rest in
+  const lastSeq = detail.data?.truncated ? detail.data.view.lastSeq : detail.data?.events.at(-1)?.seq;
   const ended = view && ["done", "failed", "cancelled"].includes(view.index.status);
   useEffect(() => {
     if (!runId || lastSeq === undefined || offline) {
@@ -688,6 +689,11 @@ function RunScreen(p: RunScreenProps) {
         </div>
       </div>
       <div>
+        {d.truncated && (
+          <div class="truncnote" role="status">
+            This run has {view.lastSeq.toLocaleString("en-GB")} entries: the timeline shows the first {d.events.length.toLocaleString("en-GB")}. Export its journal for the rest.
+          </div>
+        )}
         <div class="tabs" role="tablist" aria-label="Show the run as">
           {(["timeline", "graph"] as const).map((t) => (
             <button key={t} role="tab" class={`tab${p.tab === t ? " on" : ""}`} aria-selected={p.tab === t} onClick={() => p.setTab(t)}>
