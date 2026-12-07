@@ -1,0 +1,39 @@
+# Test-only config: the real Worker, plus a fake host on the same Worker (HOST -> FakeSteps) and the Ledger it writes.
+name = "graph-engine-test"
+main = "test-worker.ts"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "HOST"
+service = "graph-engine-test"
+entrypoint = "FakeSteps"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine-test"
+entrypoint = "Engine"
+
+[[durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject", "Ledger"]
+
+[vars]
+LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}, "test.limited": {"concurrent": 1}}'
+RESUME_AFTER_MS = "1000"
+ALLOW_TEST_CLOCK = "1"
