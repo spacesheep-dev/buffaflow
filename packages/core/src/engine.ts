@@ -328,24 +328,24 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           const st = await load(rt, fresh || attempt > 0);
           if (!st) return fn(undefined);
           const ctx = newCtx(rt, st);
-          const decide = async (): Promise<T> => {
-            const r = await fn(ctx);
-            if (rt.cold) {
-              rt.cold = false;
-              // An ended run's job cancels are asked again: the first ask may have died with the process.
-              if (st.ended) for (const c of st.jobCancels) ctx.cancels.push({ run, step: c.step, job: c.job, key: keyOf(st, c.step) });
-            }
-            await advance(ctx);
-            failure = await commit(ctx);
-            return r;
-          };
           try {
-            const r = tel
-              ? await tel.span(SPAN_ACTIVATION, activationAttrs(st, kind), st.trace, (t) => {
-                  ctx.trace = t;
-                  return decide();
-                })
-              : await decide();
+            let r: T;
+            if (tel) {
+              // The same steps as below, inside the activation's span (unset, no extra async frame at all).
+              r = await tel.span(SPAN_ACTIVATION, activationAttrs(st, kind), st.trace, async (t) => {
+                ctx.trace = t;
+                const got = await fn(ctx);
+                repairCold(ctx);
+                await advance(ctx);
+                failure = await commit(ctx);
+                return got;
+              });
+            } else {
+              r = await fn(ctx);
+              repairCold(ctx);
+              await advance(ctx);
+              failure = await commit(ctx);
+            }
             done = ctx;
             return r;
           } catch (err) {
@@ -360,6 +360,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     } finally {
       release(rt);
     }
+  }
+
+  /** Just replayed: an ended run's job cancels are asked again (the first ask may have died with the process). */
+  function repairCold(ctx: Ctx): void {
+    const { rt, st } = ctx;
+    if (!rt.cold) return;
+    rt.cold = false;
+    if (st.ended) for (const c of st.jobCancels) ctx.cancels.push({ run: rt.run, step: c.step, job: c.job, key: keyOf(st, c.step) });
   }
 
   function launch(rt: Runtime, ctx: Ctx): void {
