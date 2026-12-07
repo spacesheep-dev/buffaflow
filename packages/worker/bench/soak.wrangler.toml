@@ -1,0 +1,35 @@
+# Soak-only config (bench/soak-worker.ts at the repo root): the real Worker with a host on the same Worker whose
+# steps park. LIMITS has no perMinute, which would hold 2,000 starts to 300 a minute.
+name = "graph-engine-soak"
+main = "soak-worker.ts"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "HOST"
+service = "graph-engine-soak"
+entrypoint = "SoakSteps"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine-soak"
+entrypoint = "Engine"
+
+[[durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
+
+[vars]
+LIMITS = '{"*": {"concurrent": 20}}'
+RESUME_AFTER_MS = "10000"

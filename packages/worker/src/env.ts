@@ -25,6 +25,8 @@ export interface Env {
   LIMITS?: string;
   /** A run that stops mid-step is woken again after this many ms without progress. Default 10000. */
   RESUME_AFTER_MS?: string;
+  /** A quiet live view is sent a blank line this often (ms), which is how a reader that left is found. Default 15000. */
+  WATCH_PING_MS?: string;
   /** "0": no W3C trace context on host calls (StepRequest.trace). On by default. */
   TRACE_CONTEXT?: string;
   /** "1" lets a test put a run on a clock it moves itself (test/wrangler.toml only). */

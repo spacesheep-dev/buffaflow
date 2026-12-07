@@ -171,7 +171,11 @@ function sse(lines: ReadableStream<Uint8Array>): Response {
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl);
           buf = buf.slice(nl + 1);
-          if (!line) continue;
+          // A blank line is the run object's keep-alive: passed on, so a reader that left is found here too.
+          if (!line) {
+            c.enqueue(enc.encode(": ping\n\n"));
+            continue;
+          }
           const seq = (JSON.parse(line) as { seq: number }).seq;
           c.enqueue(enc.encode(`id: ${seq}\ndata: ${line}\n\n`));
         }

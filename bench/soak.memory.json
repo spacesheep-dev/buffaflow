@@ -1,8 +1,16 @@
 {
-  "commit": "a9d8f12",
+  "target": "memory",
+  "what": "The dev server's HTTP API over the memory store; the engine keeps 256 runs in memory and replays the rest when touched.",
+  "notes": [
+    "Heap is Node's heap after two forced GCs. Each run's journal is in that heap from the start.",
+    "Run on `059cb11`, before this file had three parts; the engine and dev server it ran are unchanged since."
+  ],
+  "commit": "059cb11",
+  "runtime": "Node v26.12.1",
+  "date": "2026-12-07",
   "minutes": 10,
   "runs": 2000,
-  "cached": 256,
+  "rate": 400,
   "touches": 240008,
   "statuses": {
     "200": 204127,
