@@ -83,6 +83,8 @@ export interface RunState {
   attempts: Map<StepId, number>;
   resetCounts: Map<StepId, number>;
   stepsDone: number;
+  /** Every job the journal says it asked to cancel (asked again after a restart: the ask is best effort). */
+  jobCancels: { step: StepId; job: string }[];
 }
 
 export type NodeTypes = (name: string) => NodeTypeInfo | undefined;
@@ -287,6 +289,7 @@ export function apply(st: RunState | undefined, e: JournalEntry, nodeTypes: Node
       attempts: new Map(),
       resetCounts: new Map(),
       stepsDone: 0,
+      jobCancels: [],
     };
   }
   if (!st) throw new EngineError("invalid", "a journal must begin with run_started");
@@ -404,6 +407,7 @@ export function apply(st: RunState | undefined, e: JournalEntry, nodeTypes: Node
       break;
     }
     case "job_cancel_requested":
+      st.jobCancels.push({ step: e.step, job: e.job });
       break;
     case "state_set":
       st.fields.set(e.field, e.value);

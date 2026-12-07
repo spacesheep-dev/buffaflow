@@ -53,6 +53,9 @@ interface Runtime {
   timerAt: number | undefined | null;
   limiterAt: number | undefined;
   watchers: Set<() => void>;
+  /** Just replayed from the store: the index row and the job cancels may not have landed before a crash. */
+  cold: boolean;
+  indexStale: boolean;
 }
 
 interface Ctx {
@@ -89,7 +92,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   function runtime(run: RunId): Runtime {
     let rt = runtimes.get(run);
     if (!rt) {
-      rt = { run, st: undefined, workflow: "", inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set() };
+      rt = { run, st: undefined, workflow: "", inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set(), cold: false, indexStale: false };
       runtimes.set(run, rt);
       if (runtimes.size > maxCached) {
         for (const [id, old] of runtimes) {
@@ -189,7 +192,10 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     for (const e of await readAll(rt.run, 0, last)) st = apply(st, e, nodeTypes);
     rt.st = st;
     rt.timerAt = null;
-    rt.workflow = (await store.getIndex(rt.run))?.workflow ?? rt.workflow;
+    const row = await store.getIndex(rt.run);
+    rt.workflow = row?.workflow ?? rt.workflow;
+    rt.cold = true;
+    rt.indexStale = !!st && (!row || row.status !== runStatus(st) || row.steps !== st.stepsDone || row.updatedAt !== st.updatedAt);
     return st;
   }
 
@@ -210,8 +216,9 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     if (ctx.out.length) await store.append(rt.run, ctx.out, ctx.out[0]!.seq - 1);
     let failure: unknown;
     try {
-      if (ctx.out.length) {
+      if (ctx.out.length || rt.indexStale) {
         await store.putIndex(indexRow(rt, st));
+        rt.indexStale = false;
         for (const [field, value] of ctx.shared) await store.setSharedState(st.scope, rt.workflow, field, value);
       }
       let at = nextWake(st);
@@ -262,6 +269,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           const ctx = newCtx(rt, st);
           try {
             const r = await fn(ctx);
+            if (rt.cold) {
+              rt.cold = false;
+              // An ended run's job cancels are asked again: the first ask may have died with the process.
+              if (st.ended) for (const c of st.jobCancels) ctx.cancels.push({ run, step: c.step, job: c.job, key: keyOf(st, c.step) });
+            }
             await advance(ctx);
             failure = await commit(ctx);
             done = ctx;
@@ -1017,6 +1029,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return v;
   }
 
+  function keyOf(st: RunState, id: StepId): string {
+    const step = st.steps.get(id);
+    return step ? stepKey(st.run, step) : `${st.run}/${id}`;
+  }
+
   function need(ctx: Ctx | undefined, run: RunId): Ctx {
     if (!ctx) throw new EngineError("not_found", `no run ${run}`);
     return ctx;
@@ -1031,7 +1048,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       if (req.startKey != null) {
         const holder = await store.claimStartKey(req.scope, req.startKey, run);
         if (holder !== run) {
-          if ((await store.lastSeq(holder)) > 0) return { run: holder, existing: true };
+          if ((await store.lastSeq(holder)) > 0) {
+            // The run exists. Wake it too: if its first start died right after writing, this is what carries it on.
+            await engine.wake(holder);
+            return { run: holder, existing: true };
+          }
           run = holder; // its first start died before writing anything: this one takes its place
         }
       }
@@ -1055,6 +1076,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           ctx.out.push(first);
           rt.st = st;
           rt.timerAt = null;
+          rt.cold = false;
           try {
             if (st.plan.error) endRun(ctx, "failed", st.plan.error);
             else {
@@ -1082,6 +1104,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         });
         if (done) launch(rt, done);
         if (failure !== undefined) throw failure;
+        if (existing) await engine.wake(run);
         return { run, existing };
       } finally {
         release(rt);
