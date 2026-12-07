@@ -35,5 +35,5 @@ new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject", "Ledger"]
 
 [vars]
 LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}, "test.limited": {"concurrent": 1}}'
-RESUME_AFTER_MS = "10000"
+RESUME_AFTER_MS = "1000"
 ALLOW_TEST_CLOCK = "1"

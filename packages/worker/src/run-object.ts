@@ -230,7 +230,8 @@ export class RunObject extends DurableObject<Env> {
    */
   private async working_<T>(fn: () => Promise<T>): Promise<T> {
     this.working++;
-    if (this.db.getNum("lease_at") === undefined) {
+    // On the test clock nothing dies between steps: no lease, so the journal is the golden runner's exactly.
+    if (!this.testClock && this.db.getNum("lease_at") === undefined) {
       this.db.set("lease_at", this.now() + this.resumeAfterMs);
       await this.schedule();
     }
@@ -252,7 +253,7 @@ export class RunObject extends DurableObject<Env> {
     if (this.working > 0) return;
     // Parked or ended: the engine's Timer holds any deadline. Otherwise (a retry or the limiter is due, or the
     // engine has no settled()) keep a wake ahead.
-    if (this.ended() || this.parked()) this.db.del("lease_at");
+    if (this.ended() || this.parked() || this.testClock) this.db.del("lease_at");
     else this.db.set("lease_at", this.now() + this.resumeAfterMs);
     await this.schedule();
   }

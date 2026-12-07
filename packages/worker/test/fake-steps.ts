@@ -76,6 +76,7 @@ const data = (name: string, type = "any") => ({ name, type });
 
 /** The fake host's registry. Actions take one execution input "run" and give "then" and "failed". */
 export const FAKE_TYPES: Record<string, NodeTypeInfo> = {
+  "test.start": { name: "test.start", kind: "event", version: "1", inputs: [], outputs: [exec("then")] },
   "test.echo": { name: "test.echo", kind: "action", version: "1", inputs: [exec("run"), data("value")], outputs: [exec("then"), exec("failed"), data("value")] },
   "test.add": { name: "test.add", kind: "action", version: "1", inputs: [exec("run"), data("a", "number"), data("b", "number")], outputs: [exec("then"), exec("failed"), data("sum", "number")] },
   "test.slow": { name: "test.slow", kind: "action", version: "1", inputs: [exec("run"), data("value")], outputs: [exec("then"), exec("failed"), data("value")] },
