@@ -149,7 +149,7 @@ export function redact(v: Json): Json {
 
 const BASE_KEYS = ["seq", "at", "type"];
 const KEYS: Record<string, string[]> = {
-  run_started: ["format", "run", "scope", "graph", "input", "startKey", "actor", "nodeTypes"],
+  run_started: ["format", "run", "scope", "workflow", "graph", "input", "startKey", "actor", "nodeTypes"],
   step_started: ["step", "node", "input", "key", "attempt"],
   step_done: ["step", "outputs", "port", "next"],
   step_waiting: ["step", "wait", "deadline"],

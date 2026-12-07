@@ -21,6 +21,8 @@ export interface Engine extends EngineApi {
   busy(run?: RunId): number;
 }
 
+const INTERRUPTED = "interrupted: the engine stopped before the host answered";
+const INTERRUPTED_EXTRA = 3;
 const ASK_TIMEOUT = "7d";
 const ASK_MS = 7 * 86_400_000;
 const EMPTY: StepId[] = [];
@@ -41,7 +43,6 @@ type Release = () => Promise<void>;
 interface Runtime {
   run: RunId;
   st: RunState | undefined;
-  workflow: string;
   /** Host calls in flight in this process, by step. */
   inflight: Map<StepId, Call>;
   results: { call: Call; res: StepResult }[];
@@ -87,12 +88,29 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   const runtimes = new Map<RunId, Runtime>();
   const blobs = new Map<string, Json>();
 
+  /**
+   * One transaction per run at a time in this engine, whatever the Lock does: the state in memory is shared by
+   * every call here. The Lock handed in then keeps other processes out.
+   */
+  const queues = new Map<RunId, Promise<unknown>>();
+  function exclusive<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
+    const go = (): Promise<T> => lock.withRun(run, fn);
+    const tail = queues.get(run);
+    const result = tail ? tail.then(go, go) : go();
+    const settled = result.then(nothing, nothing);
+    queues.set(run, settled);
+    void settled.then(() => {
+      if (queues.get(run) === settled) queues.delete(run);
+    });
+    return result;
+  }
+
   // ---------- runtimes ----------
 
   function runtime(run: RunId): Runtime {
     let rt = runtimes.get(run);
     if (!rt) {
-      rt = { run, st: undefined, workflow: "", inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set(), cold: false, indexStale: false };
+      rt = { run, st: undefined, inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set(), cold: false, indexStale: false };
       runtimes.set(run, rt);
       if (runtimes.size > maxCached) {
         for (const [id, old] of runtimes) {
@@ -193,9 +211,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     rt.st = st;
     rt.timerAt = null;
     const row = await store.getIndex(rt.run);
-    rt.workflow = row?.workflow ?? rt.workflow;
     rt.cold = true;
-    rt.indexStale = !!st && (!row || row.status !== runStatus(st) || row.steps !== st.stepsDone || row.updatedAt !== st.updatedAt);
+    rt.indexStale = !!st && (!row || row.status !== runStatus(st) || row.steps !== st.stepsDone || row.updatedAt !== st.updatedAt || row.workflow !== st.workflow);
     return st;
   }
 
@@ -217,9 +234,9 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     let failure: unknown;
     try {
       if (ctx.out.length || rt.indexStale) {
-        await store.putIndex(indexRow(rt, st));
+        await store.putIndex(indexRow(st));
         rt.indexStale = false;
-        for (const [field, value] of ctx.shared) await store.setSharedState(st.scope, rt.workflow, field, value);
+        for (const [field, value] of ctx.shared) await store.setSharedState(st.scope, st.workflow, field, value);
       }
       let at = nextWake(st);
       if (rt.limiterAt !== undefined && !st.ended && (at === undefined || rt.limiterAt < at)) at = rt.limiterAt;
@@ -262,7 +279,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     try {
       let done: Ctx | undefined;
       let failure: unknown;
-      const result = await lock.withRun(run, async () => {
+      const result = await exclusive(run, async () => {
         for (let attempt = 0; ; attempt++) {
           const st = await load(rt, fresh || attempt > 0);
           if (!st) return fn(undefined);
@@ -341,14 +358,17 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           await null; // answers that resolved in the same tick join this batch
           const batch = rt.results;
           rt.results = [];
-          for (const { call } of batch) {
-            if (rt.inflight.get(call.step) === call) rt.inflight.delete(call.step);
-            if (call.release) await call.release().catch(() => {});
+          for (const { call } of batch) if (call.release) await call.release().catch(() => {});
+          try {
+            await transact(rt.run, false, async (ctx) => {
+              if (!ctx) return;
+              for (const { call, res } of batch) await handleResult(ctx, call, res);
+            });
+          } finally {
+            // Only now are these calls no longer in flight: a wake that ran meanwhile must not call the host again
+            // for a step whose answer is already here. If the transaction failed, the next wake calls again.
+            for (const { call } of batch) if (rt.inflight.get(call.step) === call) rt.inflight.delete(call.step);
           }
-          await transact(rt.run, false, async (ctx) => {
-            if (!ctx) return;
-            for (const { call, res } of batch) await handleResult(ctx, call, res);
-          });
         }
       } catch (err) {
         rt.error ??= err;
@@ -402,11 +422,20 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       } else if (step.phase === "running") {
         if (step.startedAt + step.plan.timeoutMs <= now) {
           const late = ctx.rt.inflight.get(step.id);
-          if (late) {
+          if (late && late.runSeq === step.runSeq) {
             ctx.rt.inflight.delete(step.id);
             drop(ctx.rt, late);
+            await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
+          } else {
+            // Nobody here is waiting for this call: it was lost with its process (a crash, a deploy). That is not
+            // the step's failure. It runs again (same key), a few times more than its retries allow at most.
+            const used = step.attempt - step.budgetBase;
+            if (used < (step.plan.retry?.max ?? 1) + INTERRUPTED_EXTRA) {
+              ctx.progress = true;
+              ctx.dueNow = true;
+              emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message: INTERRUPTED, then: { retryAt: now } });
+            } else await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false);
           }
-          await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
         }
       } else if (step.deadline != null && step.deadline <= now) {
         ctx.progress = true;
@@ -973,12 +1002,12 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   // ---------- index and views ----------
 
-  function indexRow(rt: Runtime, st: RunState): RunIndexRow {
+  function indexRow(st: RunState): RunIndexRow {
     const status = runStatus(st);
     const row: RunIndexRow = {
       run: st.run,
       scope: st.scope,
-      workflow: rt.workflow,
+      workflow: st.workflow,
       graphVersion: st.graph.version ?? "",
       status,
       startedAt: st.startedAt,
@@ -1057,16 +1086,15 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         }
       }
       const rt = runtime(run);
-      rt.workflow = req.workflow ?? "";
       rt.busy++;
       try {
         let done: Ctx | undefined;
         let failure: unknown;
-        const existing = await lock.withRun(run, async () => {
+        const existing = await exclusive(run, async () => {
           if ((await store.lastSeq(run)) > 0) return true;
           const now = clock.now();
           const input: Json = req.input ?? null;
-          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
+          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, workflow: req.workflow ?? "", graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
           if (req.startKey != null) first.startKey = req.startKey;
           if (req.actor !== undefined) first.actor = req.actor;
           const st = apply(undefined, first, nodeTypes);
@@ -1083,7 +1111,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
               let shared: Record<string, Json> | undefined;
               for (const [name, f] of st.plan.fields) {
                 if (!f.shared) continue;
-                shared ??= await store.getSharedState(req.scope, rt.workflow);
+                shared ??= await store.getSharedState(req.scope, st.workflow);
                 if (!Object.prototype.hasOwnProperty.call(shared, name)) continue;
                 const value = shared[name]!;
                 emit(ctx, { seq: st.seq + 1, at: now, type: "state_set", field: name, value: needsBlob(value) ? await putJson(value) : value });
@@ -1172,7 +1200,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       const rt = runtime(run);
       rt.busy++;
       try {
-        return await lock.withRun(run, async (): Promise<RunView | undefined> => {
+        return await exclusive(run, async (): Promise<RunView | undefined> => {
           const st = await load(rt, true);
           if (!st) return undefined;
           const steps: StepView[] = [];
@@ -1190,7 +1218,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             if (!seen.has(p.id)) steps.push({ step: p.id, node: p.id, status: "not_run", attempts: 0 });
           }
           const view: RunView = {
-            index: (await store.getIndex(run)) ?? indexRow(rt, st),
+            index: (await store.getIndex(run)) ?? indexRow(st),
             graph: st.graph,
             input: isBlobRef(st.input) ? await getJson(st.input) : st.input,
             steps,
@@ -1301,6 +1329,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 }
 
 // ---------- pure pieces ----------
+
+function nothing(): void {}
 
 function template(text: string, input: Record<string, Json>, self: string): Json {
   const whole = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(text);

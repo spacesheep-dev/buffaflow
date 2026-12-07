@@ -54,6 +54,8 @@ export interface Step {
 export interface RunState {
   run: RunId;
   scope: string;
+  /** The start call's workflow ("" when none). */
+  workflow: string;
   graph: Graph;
   input: Json | BlobRef;
   startKey: string | undefined;
@@ -264,6 +266,7 @@ export function apply(st: RunState | undefined, e: JournalEntry, nodeTypes: Node
     return {
       run: e.run,
       scope: e.scope,
+      workflow: e.workflow ?? "",
       graph: e.graph,
       input: e.input,
       startKey: e.startKey,
