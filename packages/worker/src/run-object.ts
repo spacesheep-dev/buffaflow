@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { createEngine } from "@graph-engine/core";
+import { cannedHost, createEngine } from "@graph-engine/core";
 import type {
+  CannedHost,
   EngineApi,
   EngineOptions,
+  HostFile,
   Graph,
   JournalEntry,
   Json,
@@ -30,6 +32,12 @@ const INDEX_RETRY_MS = 1000;
 const INDEX_RETRY_MAX_MS = 60_000;
 
 const enc = new TextEncoder();
+
+/**
+ * Test only (ALLOW_TEST_CLOCK = "1"): golden runs answered by core's canned host inside this isolate, as core's
+ * runFixture does, so answers that come together are journaled together. Module scope: it outlives an abort.
+ */
+const testHosts = new Map<RunId, CannedHost>();
 
 /**
  * One run: its journal on this object's SQLite, its timer on this object's alarm, and this object as its lock.
@@ -153,24 +161,50 @@ export class RunObject extends DurableObject<Env> {
     this.testClock = true;
   }
 
-  /** Move the test clock by `ms`, firing the alarm each time it comes due (as the golden runner's advance does). */
-  async testAdvance(ms: number): Promise<void> {
-    if (!this.testClock) throw new Error("not on the test clock");
-    const target = this.now() + ms;
-    for (;;) {
-      await this.settled();
-      const at = this.db.getNum("alarm_at");
-      if (at === undefined || at > target) break;
-      this.db.set("test_now", Math.max(at, this.now()));
-      await this.alarm();
-    }
-    this.db.set("test_now", target);
-    await this.settled();
+  /** Answer this run's steps with core's canned host for `file` (a .host.json), in this isolate. */
+  testUseHost(run: RunId, file: string): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test host is off");
+    testHosts.set(run, cannedHost(JSON.parse(file) as HostFile));
   }
 
-  /** The test clock's next alarm, if any. */
-  testNextAlarm(): number | null {
-    return this.db.getNum("alarm_at") ?? null;
+  /** The canned host's calls that will never be answered (their deadlines), and every call it got. */
+  testHost(run: RunId): { hung: number[]; calls: { key: string; attempt: number; resume: boolean }[] } {
+    const h = testHosts.get(run);
+    return {
+      hung: (h?.hung ?? []).map((r) => r.deadline),
+      calls: (h?.calls ?? []).map((c) => ({ key: c.key, attempt: c.attempt, resume: c.resume !== undefined })),
+    };
+  }
+
+  testNow(): number {
+    return this.now();
+  }
+
+  testSetNow(at: number): void {
+    if (!this.testClock) throw new Error("not on the test clock");
+    this.db.set("test_now", at);
+  }
+
+  /** The engine's timer (a wait's or an attempt's deadline, a retry), not the index retry. */
+  testNextTimer(): number | null {
+    return this.db.getNum("timer_at") ?? null;
+  }
+
+  /** Fire the alarm now, at the test clock's time. */
+  async testAlarm(): Promise<void> {
+    if (!this.testClock) throw new Error("not on the test clock");
+    await this.alarm();
+  }
+
+  /** The engine's own count of what's in flight for this run (transactions, host calls it still waits for). */
+  testBusy(): number {
+    const e = this.engine as { busy?(run?: RunId): number };
+    return this.run && e.busy ? e.busy(this.run) : 0;
+  }
+
+  /** Die as a crash or a deploy would: memory gone, storage kept. */
+  testAbort(): void {
+    this.ctx.abort("test abort");
   }
 
   // ---------- the alarm ----------
@@ -299,6 +333,7 @@ export class RunObject extends DurableObject<Env> {
   }
 
   private async loadNodeTypes(graph: Graph, pinned: Record<string, string> | undefined): Promise<void> {
+    if (this.run && testHosts.has(this.run)) return;
     const now = Date.now();
     const cached = this.db.nodeTypes();
     const names = [...new Set(graph.nodes.map((n) => n.type).filter((t) => !t.startsWith("flow.")))];
@@ -396,7 +431,7 @@ export class RunObject extends DurableObject<Env> {
     const limiter: Limiter = {
       async acquire(scope, nodeType) {
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
-        const got = await stub.acquire(nodeType);
+        const got = await stub.acquire(nodeType, self.now());
         if (!got.ok) return { ok: false, retryAt: got.retryAt };
         const lease = got.lease;
         return { ok: true, release: async () => void (await stub.release(lease)) };
@@ -416,16 +451,18 @@ export class RunObject extends DurableObject<Env> {
         },
       },
       host: {
-        runStep: (req) => this.env.HOST.run(req),
+        runStep: (req) => (testHosts.get(req.run) ?? { runStep: (r: typeof req) => this.env.HOST.run(r) }).runStep(req),
         // Best effort: a host without cancelJob (an RPC stub rejects an unknown method) just isn't told.
         cancelJob: async (req) => {
+          const test = testHosts.get(req.run);
+          if (test) return test.cancelJob!(req);
           try {
             await this.env.HOST.cancelJob?.(req);
           } catch (err) {
             console.error(`cancelJob ${req.key} failed`, err);
           }
         },
-        nodeType: (name) => this.types.get(name),
+        nodeType: (name) => (this.run && testHosts.get(this.run) ? testHosts.get(this.run)!.nodeType(name) : this.types.get(name)),
       },
     };
   }

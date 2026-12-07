@@ -23,7 +23,13 @@ export class Engine extends WorkerEntrypoint<Env> {
   async start(req: StartRequest): Promise<{ run: RunId; existing: boolean }> {
     if (!req || typeof req.scope !== "string" || !req.scope) throw new HttpError(400, "bad_request", "scope is required");
     if (!req.graph || !Array.isArray(req.graph.nodes)) throw new HttpError(400, "bad_request", "graph is required");
-    const run = newRunId();
+    let run = newRunId();
+    if (req.startKey != null) {
+      // The engine looks for the key's holder in its store, but each run's journal is in its own object: claim the
+      // key here and start in the holder's object, where the engine finds the run (or takes the place of a start
+      // that died before writing). The engine's own claim there returns the same run.
+      run = await this.index(req.scope).claimStartKey(req.startKey, run);
+    }
     return this.runObject(run).start(run, req);
   }
 
@@ -44,7 +50,7 @@ export class Engine extends WorkerEntrypoint<Env> {
 
   async listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
     if (!q?.scope) throw new HttpError(400, "bad_request", "listRuns needs a scope: the index is kept per scope");
-    return (this.env.INDEX.getByName(q.scope) as unknown as Remote<IndexObject>).listRuns(q);
+    return this.index(q.scope).listRuns(q);
   }
 
   async getRun(run: RunId): Promise<RunView | undefined> {
@@ -76,6 +82,10 @@ export class Engine extends WorkerEntrypoint<Env> {
 
   async resetToNode(run: RunId, node: string, actor?: Json): Promise<void> {
     await this.runObject(run).resetToNode(run, node, actor);
+  }
+
+  private index(scope: string) {
+    return this.env.INDEX.getByName(scope) as unknown as Remote<IndexObject>;
   }
 
   private runObject(run: RunId) {

@@ -49,31 +49,52 @@ export class LimiterObject extends DurableObject<Env> {
     `);
   }
 
-  acquire(nodeType: string): Acquired {
-    const limit = this.limits.byType[nodeType] ?? this.limits.byType["*"];
-    const id = crypto.randomUUID();
+  /**
+   * `now` is the run's clock (the run object passes it). The same rules, in the same order, as core's MemoryLimiter:
+   * the per-minute window first, then the concurrent slots.
+   */
+  acquire(nodeType: string, now = Date.now()): Acquired {
+    const limits = this.testLimits() ?? this.limits;
+    const limit = limits.byType[nodeType] ?? limits.byType["*"];
     if (!limit) return { ok: true, lease: "" };
-    const now = Date.now();
     this.sql.exec("DELETE FROM leases WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM starts WHERE at <= ?", now - MINUTE);
+    if (limit.perMinute !== undefined) {
+      const n = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM starts WHERE type = ?", nodeType).one().n;
+      if (n >= limit.perMinute) {
+        // The start that has to leave the window before another fits.
+        const at = this.sql
+          .exec<{ at: number }>("SELECT at FROM starts WHERE type = ? ORDER BY at LIMIT 1 OFFSET ?", nodeType, n - limit.perMinute)
+          .toArray()[0]?.at;
+        return { ok: false, retryAt: (at ?? now) + MINUTE };
+      }
+    }
     if (limit.concurrent !== undefined) {
       const held = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM leases WHERE type = ?", nodeType).one().n;
       // Nobody can say when a slot frees up: look again in a second (a release doesn't wake anyone).
       if (held >= limit.concurrent) return { ok: false, retryAt: now + 1000 };
     }
-    if (limit.perMinute !== undefined) {
-      const recent = this.sql
-        .exec<{ n: number; first: number | null }>(
-          "SELECT count(*) AS n, min(at) AS first FROM starts WHERE type = ? AND at > ?",
-          nodeType,
-          now - MINUTE,
-        )
-        .one();
-      if (recent.n >= limit.perMinute) return { ok: false, retryAt: (recent.first ?? now) + MINUTE };
-    }
-    this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + this.limits.leaseMs);
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + limits.leaseMs);
     this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
     return { ok: true, lease: id };
+  }
+
+  /** Test only (ALLOW_TEST_CLOCK = "1"): this scope's limits in place of LIMITS, and a clean slate. */
+  testSetLimits(json: string | null): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test limits are off");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS test_limits (json TEXT)");
+    this.sql.exec("DELETE FROM test_limits");
+    this.sql.exec("DELETE FROM leases");
+    this.sql.exec("DELETE FROM starts");
+    if (json !== null) this.sql.exec("INSERT INTO test_limits (json) VALUES (?)", json);
+  }
+
+  private testLimits(): Limits | undefined {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") return undefined;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS test_limits (json TEXT)");
+    const row = this.sql.exec<{ json: string }>("SELECT json FROM test_limits").toArray()[0];
+    return row ? parseLimits(row.json) : undefined;
   }
 
   release(lease: string): void {
