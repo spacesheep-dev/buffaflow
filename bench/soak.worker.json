@@ -5,277 +5,278 @@
     "Heap is the Worker's isolate (every run object, the index and the limiter share it), read over the inspector. No GC is forced first (workerd doesn't answer the inspector's call for one), so a sample includes garbage V8 hasn't collected yet and the line is a sawtooth: read its floor and the slope. RSS is the whole workerd process, SQLite's memory included.",
     "There is no cache of runs to evict here: a run object leaves memory when workerd evicts it, after about 10 s without a request. At this pace a run is touched every 5 s on average, so most of the objects stay in memory throughout.",
     "Local workerd doesn't enforce the 128 MB limit, and a deployed Worker spreads objects over many isolates: this shows whether memory grows, not how much a deployed object uses.",
-    "Heap by two-minute window, least to most: 39 to 127, 36 to 103, 51 to 112, 46 to 114, 58 to 115 MB. With no forced GC that rules out a fast leak (the first try grew 1 GB a minute, below) but not a slow one: the floor moves by more than a slow leak would.",
-    "RSS rose from about 1,360 MB at minute 2 to about 1,430 MB at minute 6 and stayed between 1,420 and 1,450 MB after. Part of it is the 16,615 touches of a run that doesn't exist: each makes a run object, with an empty SQLite database, for an id nobody started.",
-    "The first try found a leak, fixed before this run: a reader that left a quiet run's live view kept its place, since workerd reports that only when a write fails. In 15 s the run objects held 3,225 dead views (1.2 GB RSS) and answered 429 to 2,783 more. A keep-alive every 15 s (`WATCH_PING_MS`) now frees them: this run has no 429."
+    "Run objects on disk at the end: 2,000 for 2,000 runs started, so 0 for ids nobody started (16,299 such touches).",
+    "Heap by two-minute window, least to most: 40 to 112, 40 to 105, 55 to 113, 49 to 102 MB. With no forced GC that rules out a fast leak but not a slow one: the floor moves by more than a slow leak would.",
+    "No answer of 429 and none of 500 or more. RSS was 1,325 to 1,382 MB after warm-up, against 1,362 to 1,449 MB on `83d9464`, when each touch of a run that doesn't exist made a run object with an empty SQLite database. A run object now makes its tables only on start, and an id nobody started answers 404 and stores nothing.",
+    "An earlier try found a leak, fixed since: a reader that left a quiet run's live view kept its place, since workerd reports that only when a write fails. In 15 s the run objects held 3,225 dead views (1.2 GB RSS) and answered 429 to 2,783 more. A keep-alive every 15 s (`WATCH_PING_MS`) now frees them."
   ],
-  "commit": "83d9464",
+  "commit": "875c662",
   "runtime": "wrangler 4.171.1 (workerd), driven from Node v26.12.1",
   "date": "2026-12-07",
   "minutes": 10,
   "runs": 2000,
   "rate": 400,
-  "touches": 239063,
+  "touches": 234553,
   "statuses": {
-    "200": 203315,
-    "400": 19133,
-    "404": 16615
+    "200": 199481,
+    "400": 18773,
+    "404": 16299
   },
   "counts": {
-    "open a live view and leave": 23990,
-    "read the run": 95753,
-    "resend a signal": 35807,
-    "a malformed body": 19133,
-    "a run that doesn't exist": 16615,
-    "read events": 47765
+    "read the run": 93979,
+    "open a live view and leave": 23548,
+    "resend a signal": 35095,
+    "a malformed body": 18773,
+    "a run that doesn't exist": 16299,
+    "read events": 46859
   },
-  "slopeMBPerMinute": 0.5392780748663097,
+  "slopeMBPerMinute": -0.5425401069518716,
   "samples": [
     {
       "minute": 0,
-      "heapMB": 39.22,
-      "rssMB": 863.42,
+      "heapMB": 75.27,
+      "rssMB": 844.48,
       "touches": 0
     },
     {
       "minute": 0.25,
-      "heapMB": 39.96,
-      "rssMB": 1036.64,
-      "touches": 4348
+      "heapMB": 79.34,
+      "rssMB": 1086.47,
+      "touches": 6007
     },
     {
       "minute": 0.5,
-      "heapMB": 90.4,
-      "rssMB": 1268.13,
-      "touches": 11537
+      "heapMB": 92.16,
+      "rssMB": 1183,
+      "touches": 11445
     },
     {
       "minute": 0.75,
-      "heapMB": 95.87,
-      "rssMB": 1308.52,
-      "touches": 18007
+      "heapMB": 62.27,
+      "rssMB": 1283.83,
+      "touches": 17662
     },
     {
       "minute": 1,
-      "heapMB": 73.02,
-      "rssMB": 1331.14,
-      "touches": 23136
+      "heapMB": 63.47,
+      "rssMB": 1318.7,
+      "touches": 23577
     },
     {
       "minute": 1.25,
-      "heapMB": 126.93,
-      "rssMB": 1329.64,
-      "touches": 29648
+      "heapMB": 104.62,
+      "rssMB": 1274.45,
+      "touches": 29310
     },
     {
       "minute": 1.5,
-      "heapMB": 94.97,
-      "rssMB": 1344.95,
-      "touches": 35661
+      "heapMB": 70.51,
+      "rssMB": 1263.33,
+      "touches": 32847
     },
     {
       "minute": 1.75,
-      "heapMB": 79,
-      "rssMB": 1352.84,
-      "touches": 40288
+      "heapMB": 74.55,
+      "rssMB": 1282.64,
+      "touches": 39367
     },
     {
       "minute": 2,
-      "heapMB": 69.11,
-      "rssMB": 1366.17,
-      "touches": 45429
+      "heapMB": 65.9,
+      "rssMB": 1346.64,
+      "touches": 46347
     },
     {
       "minute": 2.25,
-      "heapMB": 103.19,
-      "rssMB": 1361.53,
-      "touches": 50068
+      "heapMB": 111.86,
+      "rssMB": 1325.03,
+      "touches": 52573
     },
     {
       "minute": 2.5,
-      "heapMB": 80.12,
-      "rssMB": 1371.91,
-      "touches": 55456
+      "heapMB": 97.21,
+      "rssMB": 1328.81,
+      "touches": 58627
     },
     {
       "minute": 2.75,
-      "heapMB": 48.88,
-      "rssMB": 1378.63,
-      "touches": 60540
+      "heapMB": 76.15,
+      "rssMB": 1342.44,
+      "touches": 65739
     },
     {
       "minute": 3,
-      "heapMB": 35.6,
-      "rssMB": 1385.67,
-      "touches": 66287
+      "heapMB": 66.49,
+      "rssMB": 1347.59,
+      "touches": 72002
     },
     {
       "minute": 3.25,
-      "heapMB": 95.16,
-      "rssMB": 1381.44,
-      "touches": 72026
+      "heapMB": 112.06,
+      "rssMB": 1329.7,
+      "touches": 78007
     },
     {
       "minute": 3.5,
-      "heapMB": 75.26,
-      "rssMB": 1368.81,
-      "touches": 78815
+      "heapMB": 81.26,
+      "rssMB": 1347.61,
+      "touches": 84005
     },
     {
       "minute": 3.75,
-      "heapMB": 67.32,
-      "rssMB": 1376.83,
-      "touches": 84482
+      "heapMB": 50.79,
+      "rssMB": 1361.45,
+      "touches": 90006
     },
     {
       "minute": 4,
-      "heapMB": 111.95,
-      "rssMB": 1397.95,
-      "touches": 92093
+      "heapMB": 39.83,
+      "rssMB": 1367.16,
+      "touches": 95981
     },
     {
       "minute": 4.25,
-      "heapMB": 96.95,
-      "rssMB": 1413.38,
-      "touches": 99652
+      "heapMB": 103.34,
+      "rssMB": 1352.25,
+      "touches": 102006
     },
     {
       "minute": 4.5,
-      "heapMB": 70.68,
-      "rssMB": 1430.64,
-      "touches": 107227
+      "heapMB": 63.01,
+      "rssMB": 1353.48,
+      "touches": 108000
     },
     {
       "minute": 4.75,
-      "heapMB": 63.18,
-      "rssMB": 1436.28,
-      "touches": 114001
+      "heapMB": 57.39,
+      "rssMB": 1358.66,
+      "touches": 114005
     },
     {
       "minute": 5,
-      "heapMB": 51.18,
-      "rssMB": 1438.09,
-      "touches": 120003
+      "heapMB": 105.02,
+      "rssMB": 1358.63,
+      "touches": 120007
     },
     {
       "minute": 5.25,
-      "heapMB": 100.91,
-      "rssMB": 1427.92,
-      "touches": 126006
+      "heapMB": 67.89,
+      "rssMB": 1376.58,
+      "touches": 125999
     },
     {
       "minute": 5.5,
-      "heapMB": 77.61,
-      "rssMB": 1426.27,
-      "touches": 132005
+      "heapMB": 57.19,
+      "rssMB": 1352.42,
+      "touches": 132001
     },
     {
       "minute": 5.75,
-      "heapMB": 66.43,
-      "rssMB": 1426.34,
-      "touches": 138007
+      "heapMB": 96.46,
+      "rssMB": 1358.66,
+      "touches": 137088
     },
     {
       "minute": 6,
-      "heapMB": 113.8,
-      "rssMB": 1438.42,
-      "touches": 144006
+      "heapMB": 84.35,
+      "rssMB": 1360.42,
+      "touches": 143522
     },
     {
       "minute": 6.25,
-      "heapMB": 91.85,
-      "rssMB": 1439.19,
-      "touches": 150007
+      "heapMB": 78.17,
+      "rssMB": 1360.28,
+      "touches": 150004
     },
     {
       "minute": 6.5,
-      "heapMB": 73.38,
-      "rssMB": 1420.05,
-      "touches": 155741
+      "heapMB": 66.6,
+      "rssMB": 1347.36,
+      "touches": 156004
     },
     {
       "minute": 6.75,
-      "heapMB": 46.13,
-      "rssMB": 1430.45,
-      "touches": 161344
+      "heapMB": 112.78,
+      "rssMB": 1356.09,
+      "touches": 162008
     },
     {
       "minute": 7,
-      "heapMB": 88.43,
-      "rssMB": 1442.55,
-      "touches": 167132
+      "heapMB": 80.98,
+      "rssMB": 1375.73,
+      "touches": 168006
     },
     {
       "minute": 7.25,
-      "heapMB": 99.22,
-      "rssMB": 1424.47,
-      "touches": 174007
+      "heapMB": 55.46,
+      "rssMB": 1370.8,
+      "touches": 174004
     },
     {
       "minute": 7.5,
-      "heapMB": 58.42,
-      "rssMB": 1429.38,
+      "heapMB": 99.89,
+      "rssMB": 1359.11,
       "touches": 180006
     },
     {
       "minute": 7.75,
-      "heapMB": 59.74,
-      "rssMB": 1424.7,
-      "touches": 186007
+      "heapMB": 87.51,
+      "rssMB": 1353.34,
+      "touches": 186003
     },
     {
       "minute": 8,
-      "heapMB": 102.78,
-      "rssMB": 1432.73,
-      "touches": 192005
+      "heapMB": 64.14,
+      "rssMB": 1377.92,
+      "touches": 192004
     },
     {
       "minute": 8.25,
-      "heapMB": 87.59,
-      "rssMB": 1430.09,
-      "touches": 198007
+      "heapMB": 99.65,
+      "rssMB": 1379.83,
+      "touches": 197000
     },
     {
       "minute": 8.5,
-      "heapMB": 69.63,
-      "rssMB": 1427.47,
-      "touches": 204007
+      "heapMB": 101.78,
+      "rssMB": 1349,
+      "touches": 204004
     },
     {
       "minute": 8.75,
-      "heapMB": 57.54,
-      "rssMB": 1433.56,
-      "touches": 209970
+      "heapMB": 70.17,
+      "rssMB": 1353.63,
+      "touches": 208800
     },
     {
       "minute": 9,
-      "heapMB": 94.1,
-      "rssMB": 1432.95,
-      "touches": 214851
+      "heapMB": 70.16,
+      "rssMB": 1374.59,
+      "touches": 216007
     },
     {
       "minute": 9.25,
-      "heapMB": 67.4,
-      "rssMB": 1449.19,
-      "touches": 221998
+      "heapMB": 51.47,
+      "rssMB": 1381.95,
+      "touches": 221999
     },
     {
       "minute": 9.5,
-      "heapMB": 71.18,
-      "rssMB": 1432.48,
-      "touches": 228006
+      "heapMB": 96.98,
+      "rssMB": 1356.2,
+      "touches": 227993
     },
     {
       "minute": 9.75,
-      "heapMB": 115.35,
-      "rssMB": 1437.2,
-      "touches": 234007
+      "heapMB": 49.43,
+      "rssMB": 1356.92,
+      "touches": 231390
     },
     {
       "minute": 10,
-      "heapMB": 63.9,
-      "rssMB": 1449.09,
-      "touches": 239063
+      "heapMB": 84.16,
+      "rssMB": 1367.13,
+      "touches": 234553
     }
   ]
 }

@@ -6,7 +6,7 @@
 // Heap is the Worker's isolate, read over workerd's inspector (Runtime.getHeapUsage) with no GC forced first:
 // HeapProfiler.collectGarbage gets no answer from workerd and holds up the calls after it. RSS is the workerd process. Nothing is deployed and no Cloudflare login is needed.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -175,6 +175,18 @@ const result = await soak({
   measure,
 });
 ws.close();
+// A run object that stored anything has a SQLite file in workerd's state: more files than runs started means objects
+// made for ids nobody started (metadata.sqlite is workerd's own, one a class). Counted before the state is removed.
+const doDir = join(state, "v3/do");
+const runObjects = existsSync(doDir)
+  ? readdirSync(doDir).filter((d) => d.endsWith("-RunObject")).flatMap((d) => readdirSync(join(doDir, d))).filter((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite").length
+  : -1;
+result.notes.push(
+  runObjects < 0
+    ? "Run objects on disk: not counted (workerd's state folder wasn't where expected)."
+    : `Run objects on disk at the end: ${runObjects.toLocaleString("en")} for ${runs.length.toLocaleString("en")} runs started, so ${(runObjects - runs.length).toLocaleString("en")} for ids nobody started (${(result.counts["a run that doesn't exist"] ?? 0).toLocaleString("en")} such touches).`,
+);
+console.log(result.notes[result.notes.length - 1]);
 stop();
 if (WRITE) writeReport(result);
 console.log(`slope ${result.slopeMBPerMinute.toFixed(3)} MB a minute, ${failed(result)} answers of 500 or more; by status ${JSON.stringify(result.statuses)}`);
