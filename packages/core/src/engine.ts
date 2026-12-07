@@ -351,7 +351,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
               if (st.ended) for (const c of st.jobCancels) ctx.cancels.push({ run, step: c.step, job: c.job, key: keyOf(st, c.step) });
             }
             await advance(ctx);
-            await capJournal(ctx);
+            if (st.seq >= maxEntries) await capJournal(ctx);
             failure = await commit(ctx);
             done = ctx;
             return r;

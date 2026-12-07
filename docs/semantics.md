@@ -104,6 +104,13 @@ run ends. A field with no value reads its `default`, else null.
 is stored with `putBlob` (UTF-8 JSON) and the entry keeps the `BlobRef`. A small value that itself looks like a
 BlobRef (exactly `blob` starting `sha256:` and `bytes`) is stored as a blob too, so a reader can't mistake it.
 
+**The journal's cap.** A run's journal holds at most `MAX_JOURNAL_ENTRIES` (200,000; `EngineOptions.maxJournalEntries`
+changes it). The transaction that brings the journal to the cap ends the run: `run_ended` with status `failed` and
+reason `journal_full: the run's journal has N entries; the most is M. Split the work over more runs.` Waiting steps'
+jobs get their cancel, and the host calls that transaction had decided on are not made. So a journal ends at most one
+transaction and the run's ending past the cap. A `retryStep` or `resetToNode` on such a run reopens it and it ends
+the same way at once.
+
 ## 4. Flow nodes
 
 The engine runs these itself: `step_started` (with their resolved input) and their closing entry, in one append.
@@ -215,6 +222,12 @@ waiting or closed, their outputs, untaken signals, state fields, For each progre
 read. The engine keeps that state in memory per run and only reads the entries it hasn't seen (`read(run, lastSeq)`).
 A journal whose `format` is newer than `JOURNAL_FORMAT` is refused.
 
+**What the state keeps of a payload.** A step's `input` or `outputs` of more than about 256 characters of JSON is
+not kept in the state: the state keeps the entry's seq (`InJournal`) and the engine reads that one entry when the
+value is needed (a data wire to a later step, a retry, a resumed wait, a For each's items or collected values). The
+last 256 such values written or read stay at hand, so a step reading what the step before it wrote reads nothing
+from the store. So a run's memory grows with its number of entries (about 230 bytes each), not with its payloads.
+
 **`wake(run)`**, after a timer or a restart, in one transaction: passes every deadline that is due (waits, attempts),
 starts retries that are due, starts ready steps, and calls the host again for each step that is running in the
 journal but not in flight in this process (same key, same attempt, no new entry). It **never calls the host for a
@@ -252,8 +265,12 @@ change; the host can refuse a step.
   `signal_received` → payload, `run_ended` → outputs, anything else null. Blobs are read back, and the value under any
   key whose name has the word `secret`, `token`, `password`, `passwd`, `key`, `apikey`, `authorization` or
   `credential` (words split at `_`, `-`, `.` and camelCase; plurals too) is replaced by `"[removed]"`, at any depth.
+- `listRunEvents(run, afterSeq, limit)`: one page, at most `EVENTS_PAGE_MAX` (5,000) entries whatever `limit` says.
+  A store may give fewer than asked (the Worker stops a page at about 4 MB): page on from the last seq until a page
+  comes back empty.
 - `exportJournal`: JSONL. Line 1 is `{"format":1,"run":"…"}`, then one entry per line, keys in the contract's order.
-  Goldens are compared as parsed JSON, not bytes.
+  Goldens are compared as parsed JSON, not bytes. `exportJournalPages` gives the same text a page of lines at a time
+  (the header line first); the `/journal` routes stream it.
 
 ## 9. Test graphs and goldens
 
