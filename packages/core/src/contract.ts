@@ -438,7 +438,8 @@ export interface EngineApi {
 
 /**
  * HTTP for the runs UI, served the same by the Worker and by the local dev server (`graph-engine dev`).
- * JSON bodies; errors are {error: {code, message}} with 400/404/409/500.
+ * JSON bodies; errors are {error: {code, message}}: 400 invalid, 403 forbidden (dev: not a local origin), 404 not_found,
+ * 409 conflict, 413 too_large, 429 too_many_watchers, 500 internal. Limits: docs/semantics.md section 10.
  *
  *   GET  /v1/runs?scope&workflow&status=failed,waiting&before&limit&cursor&failedFirst=1 -> {runs, cursor?}
  *   POST /v1/runs                         {scope, workflow?, graph, input?, startKey?}  -> {run, existing}

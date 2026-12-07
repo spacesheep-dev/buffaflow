@@ -225,5 +225,6 @@ describe("settings and checks", () => {
     const types = (name: string) => ({ name, kind: name === "demo.start" ? ("event" as const) : ("action" as const), inputs: [], outputs: [] });
     expect(checkGraph(graph, types)).toEqual([{ node: "send", message: expect.stringContaining("bad timeout"), severity: "error" }]);
     expect(checkGraph({ nodes: "x" } as unknown as Graph, types)).toEqual([{ message: "graph needs nodes and wires", severity: "error" }]);
+    expect(checkGraph({ nodes: [null], wires: [] } as unknown as Graph, types)).toEqual([{ message: "graph.nodes[0]: must be an object", severity: "error" }]);
   });
 });
