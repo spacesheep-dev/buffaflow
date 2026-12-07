@@ -38,6 +38,8 @@ interface Call {
   /** Counted in the run's `busy`: false before it is launched, and once nobody waits for its answer any more. */
   counted: boolean;
   dropped: boolean;
+  /** Telemetry only: ends the call's step span as timed out (its late answer, if any, is dropped). */
+  timedOut?: (message: string) => void;
 }
 type Release = () => Promise<void>;
 
@@ -332,7 +334,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             let r: T;
             if (tel) {
               // The same steps as below, inside the activation's span (unset, no extra async frame at all).
-              r = await tel.span(SPAN_ACTIVATION, activationAttrs(st, kind), st.trace, async (t) => {
+              // A later activation may come days after the start: its own root, linked to the start's span.
+              r = await tel.span(SPAN_ACTIVATION, activationAttrs(st, kind), st.trace ? { link: st.trace } : undefined, async (t) => {
                 ctx.trace = t;
                 const got = await fn(ctx);
                 repairCold(ctx);
@@ -412,8 +415,9 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   }
 
   /**
-   * The host call in a `graph.step` span, whose context the host gets in `req.trace`. A `failed` answer is thrown
-   * through the span (the hook's only way to mark it an error) and caught again here: the engine sees the answer.
+   * The host call in a `graph.step` span, whose context the host gets in `req.trace`. The span says how the call came
+   * out (graph.step.outcome) and is marked an error for a `failed` answer, an answer of no known shape, or a timeout.
+   * A timed-out call's span ends at its deadline; the engine still takes (and drops) the late answer.
    */
   function runTraced(tel: Telemetry, ctx: Ctx, call: Call): Promise<StepResult> {
     const { req } = call;
@@ -421,29 +425,46 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     const attrs: TelemetryAttrs = runAttrs(ctx.st, { [ATTR.step]: req.step, [ATTR.nodeType]: type, [ATTR.attempt]: req.attempt });
     if (req.resume) attrs[ATTR.resume] = "signal" in req.resume ? "signal" : "timeout";
     const t0 = hrNow();
-    const took = (outcome: string): void => tel.record("graph.step.duration", hrNow() - t0, { [ATTR.nodeType]: type, [ATTR.outcome]: outcome });
-    return tel
-      .span(SPAN_STEP, attrs, ctx.trace, async (t) => {
-        if (t) req.trace = t;
-        const res = await host.runStep(req);
-        const failed = (res as { failed?: { message?: unknown } } | null | undefined)?.failed;
-        if (failed) throw new HostFailed(res, typeof failed.message === "string" ? failed.message : "failed");
-        return res;
-      })
-      .then(
-        (res) => {
-          took(res && typeof res === "object" ? ("wait" in res ? "wait" : "done" in res ? "done" : "invalid") : "invalid");
-          return res;
-        },
-        (err: unknown) => {
-          if (err instanceof HostFailed) {
-            took("failed");
-            return err.res;
-          }
-          took("error");
-          throw err;
-        },
-      );
+    let answer!: Promise<StepResult>;
+    const p = tel.span(SPAN_STEP, attrs, ctx.trace, async (t, span): Promise<StepResult | typeof TIMED_OUT> => {
+      if (t) req.trace = t;
+      let open = true;
+      const close = (outcome: string, failure?: string): void => {
+        open = false;
+        call.timedOut = undefined;
+        span.set({ [ATTR.outcome]: outcome });
+        if (failure !== undefined) span.fail(failure);
+        tel.record("graph.step.duration", hrNow() - t0, { [ATTR.nodeType]: type, [ATTR.outcome]: outcome });
+      };
+      try {
+        answer = Promise.resolve(host.runStep(req));
+      } catch (err) {
+        answer = Promise.reject(err);
+      }
+      const late = new Promise<typeof TIMED_OUT>((resolve) => {
+        call.timedOut = (message) => {
+          if (!open) return;
+          close("timeout", message);
+          resolve(TIMED_OUT);
+        };
+      });
+      let res: StepResult | typeof TIMED_OUT;
+      try {
+        res = await Promise.race([answer, late]);
+      } catch (err) {
+        close("error"); // the host threw: the span records the exception
+        throw err;
+      }
+      if (res === TIMED_OUT) return res;
+      const r = res as { done?: unknown; wait?: unknown; failed?: { message?: unknown } } | null | undefined;
+      if (r && typeof r === "object" && r.failed) close("failed", typeof r.failed.message === "string" ? r.failed.message : "failed");
+      else if (r && typeof r === "object" && "done" in r) close("done");
+      else if (r && typeof r === "object" && "wait" in r) close("wait");
+      else close("invalid", "an answer of no known shape");
+      return res;
+    });
+    // A timed-out call's span has ended, but the call is still in flight: the engine takes (and drops) its answer.
+    return p.then((res) => (res === TIMED_OUT ? answer : res));
   }
 
   /** Journal the host's answers: all that have arrived go in one transaction, in the order they arrived. */
@@ -524,6 +545,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           if (late && late.runSeq === step.runSeq) {
             ctx.rt.inflight.delete(step.id);
             drop(ctx.rt, late);
+            late.timedOut?.(`timed out after ${step.plan.timeoutText}`);
             if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
             await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
           } else {
@@ -1468,15 +1490,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
 function nothing(): void {}
 
-/** A host's `failed` answer, thrown through the step's span so the span shows it as an error. */
-class HostFailed extends Error {
-  res: StepResult;
-  constructor(res: StepResult, message: string) {
-    super(message);
-    this.name = "StepFailed";
-    this.res = res;
-  }
-}
+/** A step span that ended at its call's deadline, before the host answered. */
+const TIMED_OUT: unique symbol = Symbol("timed out");
 
 function template(text: string, input: Record<string, Json>, self: string): Json {
   const whole = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(text);

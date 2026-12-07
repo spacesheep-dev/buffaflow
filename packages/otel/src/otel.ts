@@ -2,9 +2,11 @@
 // the API's no-op tracer still carries a caller's trace context through to the host.
 import {
   ROOT_CONTEXT, SpanKind, SpanStatusCode, context, createTraceState, isSpanContextValid, metrics, trace,
-  type Attributes, type Context, type Counter, type Histogram, type Meter, type SpanContext, type Tracer,
+  type Attributes, type Context, type Counter, type Histogram, type Meter, type Span, type SpanContext, type SpanOptions, type Tracer,
 } from "@opentelemetry/api";
-import { METRICS, SPAN_APPEND, SPAN_STEP, type MetricName, type Telemetry, type TelemetryAttrs, type TraceContext } from "@graph-engine/core";
+import {
+  METRICS, SPAN_APPEND, SPAN_STEP, type MetricName, type SpanHandle, type SpanParent, type Telemetry, type TelemetryAttrs, type TraceContext,
+} from "@graph-engine/core";
 
 export const SCOPE_NAME = "@graph-engine/core";
 
@@ -55,21 +57,47 @@ export function otelTelemetry(opts: OtelOptions = {}): Telemetry {
   }
 
   return {
-    span<T>(name: string, attrs: TelemetryAttrs, parent: TraceContext | undefined, fn: (ctx: TraceContext | undefined) => Promise<T>): Promise<T> {
-      let span;
+    span<T>(name: string, attrs: TelemetryAttrs, parent: SpanParent, fn: (ctx: TraceContext | undefined, span: SpanHandle) => Promise<T>): Promise<T> {
+      const under = parent && "traceparent" in parent ? parent : undefined;
+      let span: Span;
       let active: Context;
       try {
-        const base = parent ? contextFrom(parent) : context.active();
-        span = tracer.startSpan(name, { kind: KIND[name] ?? SpanKind.INTERNAL, attributes: attrs as Attributes }, base);
+        const options: SpanOptions = { kind: KIND[name] ?? SpanKind.INTERNAL, attributes: attrs as Attributes };
+        let base: Context;
+        if (under) base = contextFrom(under);
+        else if (parent && "link" in parent) {
+          // A new root, linked to the span it follows from (a run's start, for a later activation).
+          base = ROOT_CONTEXT;
+          options.root = true;
+          const sc = parseTraceContext(parent.link);
+          if (sc) options.links = [{ context: sc }];
+        } else base = context.active();
+        span = tracer.startSpan(name, options, base);
         active = trace.setSpan(base, span);
       } catch {
-        return fn(parent);
+        return fn(under, NO_SPAN);
       }
       const s = span;
-      const ctx = toTraceContext(s.spanContext()) ?? parent;
+      const ctx = toTraceContext(s.spanContext()) ?? under;
+      const handle: SpanHandle = {
+        set(a) {
+          try {
+            s.setAttributes(a as Attributes);
+          } catch {
+            // never let telemetry change the outcome
+          }
+        },
+        fail(message) {
+          try {
+            s.setStatus({ code: SpanStatusCode.ERROR, message });
+          } catch {
+            // ignored
+          }
+        },
+      };
       let p: Promise<T>;
       try {
-        p = context.with(active, () => fn(ctx));
+        p = context.with(active, () => fn(ctx, handle));
       } catch (err) {
         p = Promise.reject(err);
       }
@@ -109,6 +137,9 @@ export function otelTelemetry(opts: OtelOptions = {}): Telemetry {
     },
   };
 }
+
+/** The handle fn gets when no span could be started. */
+const NO_SPAN: SpanHandle = { set() {}, fail() {} };
 
 function end(span: { end(): void }): void {
   try {
