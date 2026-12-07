@@ -120,6 +120,8 @@ export interface StepRequest {
    * A wait on: "time" never comes back here: the engine finishes it itself on port "then".
    */
   resume?: { signal: Signal } | { timedOut: true };
+  /** W3C trace context of this step's span, so the host's own spans join the run's trace. */
+  trace?: TraceContext;
 }
 
 export type StepResult =
@@ -182,6 +184,7 @@ export type JournalEntry = EntryBase &
         run: RunId;
         scope: string;
         workflow?: string; // the start call's workflow, so the index row is rebuilt from the journal alone
+        trace?: TraceContext; // the run's trace, kept so every later wake and step joins it
         graph: Graph; // pinned: the whole graph, not a reference
         input: Json | BlobRef;
         startKey?: string;
@@ -324,6 +327,32 @@ export interface EngineOptions {
   limiter?: Limiter;
   /** Called after every append, for live views (WatchRun) and the index. */
   onAppend?: (run: RunId, entries: JournalEntry[]) => void;
+  /** Spans and metrics (OpenTelemetry through @graph-engine/otel). Off when unset: a no-op, no cost. */
+  telemetry?: Telemetry;
+}
+
+// ---------- telemetry ----------
+
+/** W3C trace context (https://www.w3.org/TR/trace-context/). */
+export interface TraceContext {
+  traceparent: string;
+  tracestate?: string;
+}
+
+export type TelemetryAttrs = Record<string, string | number | boolean>;
+
+/**
+ * What the engine reports. Core knows only this; @graph-engine/otel maps it to @opentelemetry/api,
+ * and the host app picks the SDK and exporter. Telemetry must never fail or slow a run: an
+ * implementation catches its own errors, and the engine never awaits anything but `span`'s fn.
+ */
+export interface Telemetry {
+  /** Runs fn inside a span that is a child of parent (or a new root), and gives fn the span's context. */
+  span<T>(name: string, attrs: TelemetryAttrs, parent: TraceContext | undefined, fn: (ctx: TraceContext | undefined) => Promise<T>): Promise<T>;
+  /** A counter (monotonic sum). */
+  count(name: string, value: number, attrs?: TelemetryAttrs): void;
+  /** A histogram value (durations in ms, sizes in bytes). */
+  record(name: string, value: number, attrs?: TelemetryAttrs): void;
 }
 
 // ---------- the engine's calls (runs.proto) ----------
@@ -335,6 +364,8 @@ export interface StartRequest {
   input?: Json;
   startKey?: string;
   actor?: Json;
+  /** The caller's trace context: the run's trace becomes a child of it. */
+  trace?: TraceContext;
 }
 
 export interface StepView {
