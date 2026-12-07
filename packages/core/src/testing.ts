@@ -3,7 +3,7 @@
 import type { Graph, Host, JournalEntry, Json, NodeTypeInfo, RunId, RunStore, Signal, StepRequest, StepResult } from "./contract.ts";
 import { createEngine, type Engine } from "./engine.ts";
 import { createMemoryBackend, type Limits, type MemoryBackend } from "./memory.ts";
-import { EngineError, isObject, parseDuration } from "./util.ts";
+import { EngineError, isObject, parseDuration, platform } from "./util.ts";
 
 export type Answer = StepResult | { echo: true } | { throw: string } | { hang: true };
 
@@ -196,7 +196,7 @@ export async function runFixture(
   const settled = async (): Promise<void> => {
     if (!host.hung.length) return engine.settled();
     for (;;) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => platform.setTimeout(resolve, 0));
       const now = clock.now();
       if (engine.busy() - host.hung.filter((h) => h.deadline > now).length <= 0) {
         if (isDead()) throw new Error(CRASH);

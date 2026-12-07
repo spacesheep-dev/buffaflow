@@ -59,8 +59,20 @@ export function isBlobRef(v: unknown): v is BlobRef {
   return n === 2;
 }
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+/**
+ * The few globals the core uses, present in Node, Workers and browsers alike. Reached through globalThis with our own
+ * types, so the core compiles with no platform's type package, and inside a package that has one.
+ */
+export const platform = globalThis as unknown as {
+  crypto: { getRandomValues(array: Uint8Array): Uint8Array; subtle: { digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer> } };
+  setTimeout(fn: () => void, ms?: number): unknown;
+  clearTimeout(handle: unknown): void;
+  TextEncoder: new () => { encode(text: string): Uint8Array };
+  TextDecoder: new () => { decode(bytes: Uint8Array): string };
+};
+
+const encoder = new platform.TextEncoder();
+const decoder = new platform.TextDecoder();
 export const utf8 = (s: string): Uint8Array => encoder.encode(s);
 export const fromUtf8 = (b: Uint8Array): string => decoder.decode(b);
 
