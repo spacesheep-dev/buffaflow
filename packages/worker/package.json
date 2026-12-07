@@ -7,7 +7,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit",
-    "dev": "wrangler dev"
+    "dev": "wrangler dev",
+    "dev:local": "wrangler dev -c dev/wrangler.toml -c wrangler.toml --local"
   },
   "dependencies": {
     "@graph-engine/core": "workspace:*"
