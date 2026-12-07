@@ -32,6 +32,10 @@ importers:
       vitest:
         specifier: '*'
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11))
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.2
+        version: 0.6.2
 
   packages/core: {}
 

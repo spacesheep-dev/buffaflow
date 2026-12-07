@@ -233,22 +233,21 @@ export class PgRunStore implements RunStore {
       return expectSeq;
     }
     const s = this.s;
-    return this.db.transaction(async (tx) => {
-      // Moving the head is the compare-and-set: the row lock it takes makes a racing writer wait, then miss.
-      const moved =
-        expectSeq === 0
-          ? await tx.query(`INSERT INTO ${s}.heads (run, last_seq) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING run`, [run, last])
-          : await tx.query(`UPDATE ${s}.heads SET last_seq = $2 WHERE run = $1 AND last_seq = $3 RETURNING run`, [run, last, expectSeq]);
-      if (moved.rows.length === 0) {
-        const r = await tx.query<{ last_seq: number }>(`SELECT last_seq FROM ${s}.heads WHERE run = $1`, [run]);
-        throw new ConflictError(run, expectSeq, r.rows[0]?.last_seq ?? 0);
-      }
-      await tx.query(
-        `INSERT INTO ${s}.journal (run, seq, entry) SELECT $1, $2 + t.o, t.e FROM unnest($3::text[]) WITH ORDINALITY AS t(e, o)`,
-        [run, expectSeq, rows],
-      );
-      return last;
-    });
+    // One statement, so one round trip and atomic without BEGIN/COMMIT. Moving the head is the compare-and-set: the
+    // row lock it takes makes a racing writer wait, then match no row; a first append inserts the head instead.
+    const head =
+      expectSeq === 0
+        ? `INSERT INTO ${s}.heads (run, last_seq) VALUES ($1, $2::int) ON CONFLICT DO NOTHING RETURNING run`
+        : `UPDATE ${s}.heads SET last_seq = $2::int WHERE run = $1 AND last_seq = $3::int RETURNING run`;
+    const r = await this.db.query<{ n: number }>(
+      `WITH h AS (${head}), ins AS (
+         INSERT INTO ${s}.journal (run, seq, entry)
+         SELECT h.run, $3::int + t.o::int, t.e FROM h, unnest($4::text[]) WITH ORDINALITY AS t(e, o) RETURNING 1)
+       SELECT count(*)::int AS n FROM ins`,
+      [run, last, expectSeq, rows],
+    );
+    if (r.rows[0]!.n !== rows.length) throw new ConflictError(run, expectSeq, await this.lastSeq(run));
+    return last;
   }
 
   async read(run: RunId, afterSeq = 0, limit?: number): Promise<JournalEntry[]> {
