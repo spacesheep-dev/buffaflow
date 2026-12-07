@@ -11,7 +11,8 @@
     "dev:local": "wrangler dev -c dev/wrangler.toml -c wrangler.toml --local"
   },
   "dependencies": {
-    "@graph-engine/core": "workspace:*"
+    "@graph-engine/core": "workspace:*",
+    "@graph-engine/otel": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.4",

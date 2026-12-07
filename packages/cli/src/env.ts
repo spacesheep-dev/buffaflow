@@ -1,6 +1,6 @@
 // The engine, wired for a laptop: a SQLite file (or memory), the CLI's hosts, a real clock.
 import { existsSync } from "node:fs";
-import type { Clock, EngineOptions, Ids, JournalEntry, RunId, Timer } from "@graph-engine/core";
+import type { Clock, EngineOptions, Ids, JournalEntry, RunId, Telemetry, Timer } from "@graph-engine/core";
 import { createEngine, type Engine } from "@graph-engine/core";
 import { openSqlite } from "@graph-engine/store-sqlite";
 import { RoutingHost, sqliteRunHosts, type RunHosts } from "./hosts.ts";
@@ -19,6 +19,10 @@ export interface EnvOptions {
   limits?: Record<string, { concurrent?: number; perMinute?: number }>;
   /** Ids for new runs; default "run_" + ULID. */
   nextRunId?: () => RunId;
+  /** Spans and metrics to OpenTelemetry, OTLP over HTTP (`--otel`; otel.ts). */
+  otel?: boolean;
+  /** Or a Telemetry of the caller's own (tests). */
+  telemetry?: Telemetry;
 }
 
 export interface Env {
@@ -87,6 +91,9 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
     },
   };
   engineOpts.limiter = limiter;
+  const otel = opts.otel ? (await import("./otel.ts")).startOtel() : undefined;
+  const telemetry = opts.telemetry ?? otel?.telemetry;
+  if (telemetry) engineOpts.telemetry = telemetry;
   const core = createEngine(engineOpts);
 
   // A run's host must know its graph's node types before the engine first loads the run: the engine checks them
@@ -137,6 +144,7 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
     async close() {
       localTimer.stop();
       await parts.close();
+      await otel?.shutdown();
     },
   };
   return env;

@@ -2,7 +2,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import { ConflictError, HTTP_PREFIX, type EngineApi, type Graph, type Json, type ListRunsQuery, type RunStatus, type Signal } from "@graph-engine/core";
+import { ConflictError, HTTP_PREFIX, type EngineApi, type Graph, type Json, type ListRunsQuery, type RunStatus, type Signal, type TraceContext } from "@graph-engine/core";
 import { newSignalId } from "./util.ts";
 
 export interface ServeOptions {
@@ -96,10 +96,10 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       return sendJson(res, 200, await engine.listRuns(query));
     }
     case "POST /runs": {
-      const body = (await readJson(req)) as { scope?: string; workflow?: string; graph?: Graph; input?: Json; startKey?: string; actor?: Json };
+      const body = (await readJson(req)) as { scope?: string; workflow?: string; graph?: Graph; input?: Json; startKey?: string; actor?: Json; trace?: TraceContext };
       if (!body.graph || !Array.isArray(body.graph.nodes)) throw new HttpError(400, "invalid", "body needs a graph");
       opts.beforeStart?.(body.graph);
-      const started = await engine.start({ ...body, scope: body.scope ?? opts.scope ?? "local", graph: body.graph });
+      const started = await engine.start({ ...body, scope: body.scope ?? opts.scope ?? "local", graph: body.graph, ...traceOf(req, body) });
       return sendJson(res, 200, started);
     }
     case "GET /runs/:run": {
@@ -290,4 +290,13 @@ function sendError(res: ServerResponse, e: unknown): void {
     return;
   }
   sendJson(res, err.status, { error: { code: err.code, message: err.message } });
+}
+
+/** The caller's W3C trace context, from the body or the traceparent header: the run's trace becomes a child of it. */
+function traceOf(req: IncomingMessage, body: { trace?: TraceContext }): { trace?: TraceContext } {
+  if (body.trace) return { trace: body.trace };
+  const traceparent = req.headers.traceparent;
+  if (typeof traceparent !== "string") return {};
+  const tracestate = req.headers.tracestate;
+  return { trace: typeof tracestate === "string" ? { traceparent, tracestate } : { traceparent } };
 }
