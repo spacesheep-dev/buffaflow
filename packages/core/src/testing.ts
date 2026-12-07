@@ -263,3 +263,55 @@ export async function runFixture(
   const journal = await engine.exportJournal(run);
   return { run, journal, entries: await backend.store.read(run), engine, backend, host, crashed, appends };
 }
+
+// ---------- random bodies, for the HTTP fuzz tests ----------
+
+/** A small seeded generator (mulberry32): the same seed gives the same requests. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const ODD: unknown[] = [null, true, false, 0, -1, 1.5, 1e308, -0, "", " ", "a", "__proto__", "constructor", "toString", "run_00000000000000000000000000", "\u0000", "💥", "1", "[]", "{}", [], {}, [null], { blob: "sha256:00", bytes: 1 }];
+
+/** Any JSON value: odd scalars, and lists and objects of them, `depth` deep at most. */
+export function randomJson(rand: () => number, depth = 3): unknown {
+  const r = rand();
+  if (depth <= 0 || r < 0.55) return JSON.parse(JSON.stringify(ODD[Math.floor(rand() * ODD.length)])) as unknown; // a new copy each time
+  if (r < 0.65) return "x".repeat(Math.floor(rand() * 600));
+  if (r < 0.8) return Array.from({ length: Math.floor(rand() * 4) }, () => randomJson(rand, depth - 1));
+  const o: Record<string, unknown> = {};
+  const keys = ["id", "type", "name", "node", "port", "from", "to", "nodes", "wires", "state", "values", "retry", "graph", "scope", "step", "payload", "trace", "__proto__", "x"];
+  for (let i = Math.floor(rand() * 4); i > 0; i--) o[keys[Math.floor(rand() * keys.length)]!] = randomJson(rand, depth - 1);
+  return o;
+}
+
+/** A copy of `v` with one to three places changed: a value swapped for an odd one, a key dropped, or a key added. */
+export function mutated(rand: () => number, v: unknown): unknown {
+  let out = JSON.parse(JSON.stringify(v)) as unknown;
+  for (let n = 1 + Math.floor(rand() * 3); n > 0; n--) {
+    // Every place in the value: [holder, key].
+    const places: [Record<string, unknown> | unknown[], string | number][] = [];
+    const walk = (x: unknown): void => {
+      if (Array.isArray(x)) x.forEach((y, i) => (places.push([x, i]), walk(y)));
+      else if (typeof x === "object" && x !== null) for (const k of Object.keys(x)) (places.push([x as Record<string, unknown>, k]), walk((x as Record<string, unknown>)[k]));
+    };
+    walk(out);
+    if (!places.length || rand() < 0.05) {
+      out = randomJson(rand);
+      continue;
+    }
+    const [holder, key] = places[Math.floor(rand() * places.length)]!;
+    const r = rand();
+    if (r < 0.2 && !Array.isArray(holder)) delete holder[key as string];
+    else if (r < 0.3 && !Array.isArray(holder)) holder[["id", "type", "x", "__proto__"][Math.floor(rand() * 4)]!] = randomJson(rand, 2);
+    else (holder as Record<string | number, unknown>)[key] = randomJson(rand, 2);
+  }
+  return out;
+}

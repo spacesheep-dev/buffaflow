@@ -1,11 +1,14 @@
-import { HTTP_PREFIX } from "@graph-engine/core";
-import type { EngineApi, Json, ListRunsQuery, RunStatus, Signal, TraceContext } from "@graph-engine/core";
+import {
+  BODY_MAX, HTTP_PREFIX, TooLargeError, cancelBody, errorAnswer, parseBody, pathParts, resetBody, retryBody, signalRequest, startRequest, traceContext, wholeNumber,
+} from "@graph-engine/core";
+import type { EngineApi, ListRunsQuery, RunStatus } from "@graph-engine/core";
 
 /** What the routes call: the Engine entrypoint's methods, with watchRun as a byte stream of JSON lines. */
 export type HttpApi = Omit<EngineApi, "watchRun" | "wake"> & {
   watchRun(run: string, afterSeq?: number): Promise<ReadableStream<Uint8Array>>;
 };
 
+/** An error with its HTTP status. `code` crosses RPC with it. */
 export class HttpError extends Error {
   status: number;
   code: string;
@@ -26,16 +29,17 @@ export async function serveHttp(req: Request, api: HttpApi): Promise<Response> {
   try {
     return await route(req, api);
   } catch (err) {
-    const e = toHttpError(err);
+    const e = errorAnswer(err);
+    // A 500 is ours, not the caller's: they get no internals (the log has them).
     if (e.status >= 500) console.error(err);
-    return json({ error: { code: e.code, message: e.message } }, e.status);
+    return json({ error: { code: e.code, message: e.status >= 500 ? "internal error" : e.message } }, e.status);
   }
 }
 
 async function route(req: Request, api: HttpApi): Promise<Response> {
   const url = new URL(req.url);
   if (!url.pathname.startsWith(HTTP_PREFIX + "/")) throw new HttpError(404, "not_found", `no route ${url.pathname}`);
-  const parts = url.pathname.slice(HTTP_PREFIX.length + 1).split("/").map(decodeURIComponent);
+  const parts = pathParts(url.pathname.slice(HTTP_PREFIX.length + 1));
   const q = url.searchParams;
   const m = req.method;
 
@@ -44,13 +48,13 @@ async function route(req: Request, api: HttpApi): Promise<Response> {
   if (parts.length === 1) {
     if (m === "GET") return json(await api.listRuns(listQuery(q)));
     if (m === "POST") {
-      const body = await readJson<{ scope?: string; workflow?: string; graph?: unknown; input?: Json; startKey?: string; actor?: Json; trace?: TraceContext }>(req);
-      if (typeof body.scope !== "string" || !body.scope) throw bad("scope is required");
-      if (!body.graph || typeof body.graph !== "object") throw bad("graph is required");
-      // The caller's W3C trace context: the run's trace becomes a child of it.
-      const traceparent = req.headers.get("traceparent");
-      if (!body.trace && traceparent) body.trace = { traceparent, ...(req.headers.get("tracestate") ? { tracestate: req.headers.get("tracestate")! } : {}) };
-      return json(await api.start(body as Parameters<EngineApi["start"]>[0]));
+      const start = startRequest(await readBody(req, BODY_MAX.start));
+      // The caller's W3C trace context: the run's trace becomes a child of it. A malformed header is ignored.
+      if (!start.trace) {
+        const trace = traceContext(req.headers.get("traceparent"), req.headers.get("tracestate") ?? undefined);
+        if (trace) start.trace = trace;
+      }
+      return json(await api.start(start));
     }
     throw methodNotAllowed(m);
   }
@@ -66,16 +70,15 @@ async function route(req: Request, api: HttpApi): Promise<Response> {
   }
 
   if (m === "GET" && parts.length === 3 && what === "events") {
-    return json({ events: await api.listRunEvents(run, num(q, "after"), num(q, "limit")) });
+    return json({ events: await api.listRunEvents(run, wholeNumber(q.get("after"), "after"), wholeNumber(q.get("limit"), "limit", 1)) });
   }
   if (m === "GET" && parts.length === 4 && what === "payload") {
-    const seq = Number(parts[3]);
-    if (!Number.isInteger(seq) || seq < 1) throw bad("seq must be a positive integer");
-    return json(await api.getPayload(run, seq));
+    return json(await api.getPayload(run, wholeNumber(parts[3], "seq", 1)!));
   }
   if (m === "GET" && parts.length === 3 && what === "watch") {
     const lastId = req.headers.get("Last-Event-ID");
-    const after = lastId !== null && lastId !== "" ? Number(lastId) : num(q, "after");
+    // A reconnecting EventSource sends the last id it saw; one that isn't a number is ignored.
+    const after = lastId !== null && /^\d{1,15}$/.test(lastId) ? Number(lastId) : wholeNumber(q.get("after"), "after");
     return sse(await api.watchRun(run, after));
   }
   if (m === "GET" && parts.length === 3 && what === "journal") {
@@ -104,24 +107,25 @@ async function route(req: Request, api: HttpApi): Promise<Response> {
     return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
   }
   if (m === "POST" && parts.length === 3) {
-    const body = await readJson<Record<string, unknown>>(req);
     switch (what) {
-      case "signal": {
-        if (typeof body.id !== "string" || typeof body.name !== "string") throw bad("a signal needs id and name");
-        await api.signal(run, body as unknown as Signal);
+      case "signal":
+        await api.signal(run, signalRequest(await readBody(req, BODY_MAX.signal)));
+        return json({});
+      case "cancel": {
+        const body = cancelBody(await readBody(req, BODY_MAX.change));
+        await api.cancel(run, body.reason ?? "", body.actor);
         return json({});
       }
-      case "cancel":
-        await api.cancel(run, typeof body.reason === "string" ? body.reason : "", body.actor as Json | undefined);
+      case "retry": {
+        const body = retryBody(await readBody(req, BODY_MAX.change));
+        await api.retryStep(run, body.step, body.actor);
         return json({});
-      case "retry":
-        if (typeof body.step !== "string") throw bad("step is required");
-        await api.retryStep(run, body.step, body.actor as Json | undefined);
+      }
+      case "reset": {
+        const body = resetBody(await readBody(req, BODY_MAX.change));
+        await api.resetToNode(run, body.node, body.actor);
         return json({});
-      case "reset":
-        if (typeof body.node !== "string") throw bad("node is required");
-        await api.resetToNode(run, body.node, body.actor as Json | undefined);
-        return json({});
+      }
     }
   }
   throw new HttpError(404, "not_found", `no route ${m} ${url.pathname}`);
@@ -130,19 +134,19 @@ async function route(req: Request, api: HttpApi): Promise<Response> {
 function listQuery(q: URLSearchParams): ListRunsQuery {
   const out: ListRunsQuery = {};
   const scope = q.get("scope");
-  if (!scope) throw bad("scope is required");
+  if (!scope) throw bad("scope: is required");
   out.scope = scope;
   const workflow = q.get("workflow");
   if (workflow !== null) out.workflow = workflow;
   const status = q.get("status");
   if (status) {
     const list = status.split(",").filter(Boolean);
-    for (const s of list) if (!STATUSES.includes(s as RunStatus)) throw bad(`unknown status ${s}`);
+    for (const s of list) if (!STATUSES.includes(s as RunStatus)) throw bad(`status: ${JSON.stringify(s.slice(0, 40))} isn't one of ${STATUSES.join(", ")}`);
     out.status = list as RunStatus[];
   }
-  const before = num(q, "before");
+  const before = wholeNumber(q.get("before"), "before");
   if (before !== undefined) out.before = before;
-  const limit = num(q, "limit");
+  const limit = wholeNumber(q.get("limit"), "limit", 1);
   if (limit !== undefined) out.limit = limit;
   const cursor = q.get("cursor");
   if (cursor) out.cursor = cursor;
@@ -179,22 +183,34 @@ function sse(lines: ReadableStream<Uint8Array>): Response {
   });
 }
 
-function num(q: URLSearchParams, k: string): number | undefined {
-  const v = q.get(k);
-  if (v === null || v === "") return undefined;
-  const n = Number(v);
-  if (!Number.isFinite(n)) throw bad(`${k} must be a number`);
-  return n;
-}
-
-async function readJson<T>(req: Request): Promise<T> {
-  try {
-    const v = (await req.json()) as unknown;
-    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error();
-    return v as T;
-  } catch {
-    throw bad("the body must be a JSON object");
+/**
+ * The body's JSON object, read up to `limit` bytes: past it the answer is 413 and the rest is not read. A declared
+ * length over the limit is refused before a byte is read.
+ */
+async function readBody(req: Request, limit: number): Promise<Record<string, unknown>> {
+  const declared = Number(req.headers.get("content-length") ?? "");
+  if (declared > limit) throw new TooLargeError(limit);
+  if (!req.body) return {};
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      throw new TooLargeError(limit);
+    }
+    chunks.push(value);
   }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  return parseBody(bytes);
 }
 
 function json(v: unknown, status = 200): Response {
@@ -202,24 +218,9 @@ function json(v: unknown, status = 200): Response {
 }
 
 function bad(message: string): HttpError {
-  return new HttpError(400, "bad_request", message);
+  return new HttpError(400, "invalid", message);
 }
 
 function methodNotAllowed(m: string): HttpError {
   return new HttpError(404, "not_found", `no ${m} here`);
-}
-
-/**
- * Errors from the engine come back over RPC with their name and message only. Name first, then the message's words.
- */
-export function toHttpError(err: unknown): HttpError {
-  if (err instanceof HttpError) return err;
-  const e = err instanceof Error ? err : new Error(String(err));
-  const text = `${e.name}: ${e.message}`;
-  if (/ConflictError|\bconflict/i.test(text)) return new HttpError(409, "conflict", e.message);
-  if (/NotFound|not found|no such run|unknown run/i.test(text)) return new HttpError(404, "not_found", e.message);
-  if (/BadRequest|ValidationError|invalid|required|unknown (node|step|type)|bad cursor|TypeError: .*JSON/i.test(text)) {
-    return new HttpError(400, "bad_request", e.message);
-  }
-  return new HttpError(500, "internal", e.message);
 }
