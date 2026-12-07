@@ -3,12 +3,12 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { EngineApi, Graph } from "@graph-engine/core";
+import { checkGraph, type EngineApi, type Graph } from "@graph-engine/core";
 import { startDev, type DevServer } from "../src/dev.ts";
 import { scaffold } from "../src/scaffold.ts";
 import { createApiServer } from "../src/server.ts";
 import { parseArgs } from "../src/util.ts";
-import { checkGraph, settingsView, withoutSecrets, WORKFLOW_ID } from "../src/workflows.ts";
+import { settingsView, withoutSecrets, WORKFLOW_ID } from "../src/workflows.ts";
 import { tmp } from "./helpers.ts";
 
 const io = { out: () => {}, err: () => {}, color: false };
@@ -137,7 +137,6 @@ describe("workflow routes on graph-engine dev", () => {
     expect((await call("POST", "/v1/graphs/check", { graph: scaffold("x").graph })).json).toEqual({ problems: [] });
     const r = await call("POST", "/v1/graphs/check", { graph: broken() });
     expect(r.status).toBe(200);
-    // compile stops at its first error; core's checkGraph, once in, reports both.
     expect(r.json.problems.length).toBeGreaterThanOrEqual(1);
     expect(r.json.problems.every((p: { severity: string }) => p.severity === "error")).toBe(true);
     expect((await call("POST", "/v1/graphs/check", { graph: "no" })).status).toBe(400);
@@ -156,7 +155,8 @@ describe("workflow routes on graph-engine dev", () => {
     );
     expect(types.find((t: { name: string }) => t.name === "flow.wait")).toMatchObject({
       kind: "flow",
-      outputs: [{ name: "then", execution: true }, { name: "timeout", execution: true }],
+      // core's list has the data ports too, for the editor
+      outputs: [{ name: "then", execution: true }, { name: "timeout", execution: true }, { name: "payload" }, { name: "signal", type: "object" }],
     });
     // The fixtures' own type wins over what the graph shows.
     expect(types.find((t: { name: string }) => t.name === "demo.notify").outputs).toEqual([{ name: "then", execution: true }]);

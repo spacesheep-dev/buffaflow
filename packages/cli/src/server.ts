@@ -6,8 +6,9 @@ import {
   ConflictError, HTTP_PREFIX, type EngineApi, type Graph, type Json, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView,
   type Signal, type WorkflowSummary,
 } from "@graph-engine/core";
+import { checkGraph } from "@graph-engine/core";
 import { newSignalId } from "./util.ts";
-import { checkGraph, WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
+import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
 export interface ServeOptions {
   engine: EngineApi;

@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { compile, type Graph, type GraphProblem, type LimitConfig, type NodeTypeInfo, type SettingsView } from "@graph-engine/core";
+import { FLOW_NODE_TYPES, type Graph, type LimitConfig, type NodeTypeInfo, type SettingsView } from "@graph-engine/core";
 
 /** A workflow's id, and so its file's name (`<id>.json`). */
 export const WORKFLOW_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -72,40 +72,10 @@ export class WorkflowFolder {
   }
 }
 
-/**
- * Every problem with a graph, for the editor.
- * For now the first error `compile` finds; core's `checkGraph` (every problem) replaces this when it lands.
- */
-export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInfo | undefined): GraphProblem[] {
-  let error: string | undefined;
-  try {
-    error = compile(graph, nodeType).error;
-  } catch (e) {
-    error = `graph can't be read: ${(e as Error).message}`;
-  }
-  if (!error) return [];
-  const problem: GraphProblem = { message: error, severity: "error" };
-  // compile names a node first in messages about one ("send: bad timeout").
-  const node = /^([a-z][a-z0-9_]{0,31}): /.exec(error)?.[1];
-  if (node && Array.isArray(graph.nodes) && graph.nodes.some((n) => n?.id === node)) problem.node = node;
-  return [problem];
-}
-
-/** The flow types built into the core. */
-export const FLOW_TYPES = ["flow.collect", "flow.for_each", "flow.join", "flow.parallel", "flow.router", "flow.wait"];
-
-/** A flow type's info, as the core compiles it. */
-export function flowType(name: string): NodeTypeInfo | undefined {
-  return compile({ version: "", nodes: [{ id: "n", type: name }], wires: [] }, () => undefined).nodes.get("n")?.type;
-}
-
 /** Node types for the palette: the core's flow types, then each named type the host knows, sorted by name. */
 export function listNodeTypes(names: Iterable<string>, nodeType: (name: string) => NodeTypeInfo | undefined): NodeTypeInfo[] {
   const out = new Map<string, NodeTypeInfo>();
-  for (const name of FLOW_TYPES) {
-    const info = flowType(name);
-    if (info) out.set(name, info);
-  }
+  for (const info of FLOW_NODE_TYPES) out.set(info.name, info);
   for (const name of names) {
     if (out.has(name) || name.startsWith("flow.")) continue;
     const info = nodeType(name);
