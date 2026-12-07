@@ -1,0 +1,14 @@
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { defineConfig } from "vitest/config";
+
+// Tests run inside workerd (Miniflare): the Worker under test is test/test-worker.ts, which is the real Worker plus a
+// fake host (FakeSteps) bound to itself as HOST, and a Ledger object that records every step the host was asked to run.
+export default defineConfig({
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./test/wrangler.toml" },
+      additionalExports: { Engine: "WorkerEntrypoint", FakeSteps: "WorkerEntrypoint" },
+    }),
+  ],
+  test: { name: "worker", include: ["test/**/*.test.ts"], testTimeout: 30_000 },
+});

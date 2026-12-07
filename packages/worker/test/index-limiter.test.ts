@@ -1,0 +1,82 @@
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import type { RunIndexRow, RunStatus } from "@graph-engine/core";
+import type { Remote } from "../src/env.ts";
+import type { IndexObject } from "../src/index-object.ts";
+import type { LimiterObject } from "../src/limiter-object.ts";
+
+const index = (scope: string) => env.INDEX.getByName(scope) as unknown as Remote<IndexObject>;
+const limiter = (scope: string) => env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
+
+function row(run: string, startedAt: number, status: RunStatus, workflow = "wf"): RunIndexRow {
+  return { run, scope: "s", workflow, graphVersion: "v1", status, startedAt, updatedAt: startedAt, steps: 0 };
+}
+
+describe("IndexObject", () => {
+  it("keeps the newest rev of each row and drops late ones", async () => {
+    const ix = index("rev");
+    expect(await ix.putRow(row("run_a", 1, "running"), 2)).toBe(true);
+    expect(await ix.putRow(row("run_a", 1, "waiting"), 1)).toBe(false);
+    expect((await ix.getRow("run_a"))?.status).toBe("running");
+    expect(await ix.putRow(row("run_a", 1, "done"), 3)).toBe(true);
+    expect((await ix.getRow("run_a"))?.status).toBe("done");
+  });
+
+  it("lists newest first, failed first when asked, and pages with a cursor", async () => {
+    const ix = index("list");
+    const statuses: RunStatus[] = ["done", "failed", "running", "waiting", "failed", "cancelled", "done"];
+    for (let i = 0; i < statuses.length; i++) await ix.putRow(row(`run_${i}`, 100 + i, statuses[i]!, i % 2 ? "a" : "b"), 1);
+
+    const all = await ix.listRuns({});
+    expect(all.runs.map((r) => r.run)).toEqual(["run_6", "run_5", "run_4", "run_3", "run_2", "run_1", "run_0"]);
+
+    const ff = await ix.listRuns({ failedFirst: true });
+    expect(ff.runs.map((r) => r.run)).toEqual(["run_4", "run_1", "run_6", "run_5", "run_3", "run_2", "run_0"]);
+
+    const pages: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const p = await ix.listRuns({ failedFirst: true, limit: 3, ...(cursor ? { cursor } : {}) });
+      pages.push(...p.runs.map((r) => r.run));
+      cursor = p.cursor;
+    } while (cursor);
+    expect(pages).toEqual(ff.runs.map((r) => r.run));
+
+    expect((await ix.listRuns({ status: ["failed", "waiting"] })).runs.map((r) => r.run)).toEqual(["run_4", "run_3", "run_1"]);
+    expect((await ix.listRuns({ workflow: "a" })).runs.map((r) => r.run)).toEqual(["run_5", "run_3", "run_1"]);
+    expect((await ix.listRuns({ before: 103 })).runs.map((r) => r.run)).toEqual(["run_2", "run_1", "run_0"]);
+  });
+
+  it("gives a start key to the first run that claims it", async () => {
+    const ix = index("keys");
+    expect(await ix.claimStartKey("pr-1", "run_x")).toBe("run_x");
+    expect(await ix.claimStartKey("pr-1", "run_y")).toBe("run_x");
+    expect(await ix.claimStartKey("pr-2", "run_y")).toBe("run_y");
+  });
+
+  it("keeps shared state per workflow", async () => {
+    const ix = index("state");
+    await ix.setSharedState("wf", "count", 1);
+    await ix.setSharedState("wf", "count", 2);
+    await ix.setSharedState("other", "count", 9);
+    expect(await ix.getSharedState("wf")).toEqual({ count: 2 });
+  });
+});
+
+describe("LimiterObject", () => {
+  it("holds a type to its concurrent limit until a slot is released", async () => {
+    const l = limiter("lim");
+    const a = await l.acquire("test.limited");
+    expect(a.ok).toBe(true);
+    const b = await l.acquire("test.limited");
+    expect(b.ok).toBe(false);
+    if (!b.ok) expect(b.retryAt).toBeGreaterThan(Date.now() - 1);
+    if (a.ok) await l.release(a.lease);
+    expect((await l.acquire("test.limited")).ok).toBe(true);
+  });
+
+  it("keeps scopes apart", async () => {
+    expect((await limiter("one").acquire("test.limited")).ok).toBe(true);
+    expect((await limiter("two").acquire("test.limited")).ok).toBe(true);
+  });
+});
