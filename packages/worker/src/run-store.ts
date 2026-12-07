@@ -16,9 +16,25 @@ export class RunSql {
   private sql: SqlStorage;
   private storage: DurableObjectStorage;
 
+  /**
+   * Whether this object has its tables. They are made by `create` (a start, or a test's setup), never by a read: a
+   * call for an id nobody started finds nothing, writes nothing, and leaves the object's storage empty.
+   */
+  made: boolean;
+
   constructor(storage: DurableObjectStorage) {
     this.storage = storage;
     this.sql = storage.sql;
+    this.made = this.tables() > 0;
+  }
+
+  /** How many tables this object's database has (0: nothing was ever stored here). */
+  tables(): number {
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").one().n;
+  }
+
+  create(): void {
+    if (this.made) return;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, type TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS blobs (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (id, part));
@@ -26,11 +42,18 @@ export class RunSql {
       CREATE TABLE IF NOT EXISTS index_row (run TEXT PRIMARY KEY, row TEXT NOT NULL, rev INTEGER NOT NULL, pushed INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS node_types (name TEXT PRIMARY KEY, info TEXT NOT NULL, fetched_at INTEGER NOT NULL);
     `);
+    this.made = true;
+  }
+
+  /** A write with no tables is a bug in the caller: every path that writes comes after `create`. */
+  private need(): void {
+    if (!this.made) throw new Error("nothing is stored in a run object before its run starts");
   }
 
   // ---------- meta ----------
 
   get(k: string): string | undefined {
+    if (!this.made) return undefined;
     return this.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v;
   }
 
@@ -40,16 +63,19 @@ export class RunSql {
   }
 
   set(k: string, v: string | number): void {
+    this.need();
     this.sql.exec("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, String(v));
   }
 
   del(k: string): void {
+    if (!this.made) return;
     this.sql.exec("DELETE FROM meta WHERE k = ?", k);
   }
 
   // ---------- journal ----------
 
   lastSeq(): number {
+    if (!this.made) return 0;
     return this.sql.exec<{ n: number | null }>("SELECT max(seq) AS n FROM journal").one().n ?? 0;
   }
 
@@ -59,6 +85,7 @@ export class RunSql {
    * (`index_retry_at` = `retryAt`): should this object die before the row is written, its alarm rebuilds the row.
    */
   append(run: RunId, entries: NewEntry[], expectSeq: number, retryAt?: number): JournalEntry[] {
+    this.need();
     return this.storage.transactionSync(() => {
       const actual = this.lastSeq();
       if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
@@ -84,6 +111,7 @@ export class RunSql {
    * Workers. Every reader pages on from the last seq it got until a page comes back empty.
    */
   read(afterSeq = 0, limit?: number): JournalEntry[] {
+    if (!this.made) return [];
     if (limit === undefined) {
       return this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq", afterSeq).toArray().map((r) => JSON.parse(r.body) as JournalEntry);
     }
@@ -104,6 +132,7 @@ export class RunSql {
   // ---------- blobs ----------
 
   async putBlob(data: Uint8Array): Promise<BlobRef> {
+    this.need();
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
     const id = "sha256:" + [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
     const have = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM blobs WHERE id = ?", id).one().n;
@@ -118,6 +147,7 @@ export class RunSql {
   }
 
   getBlob(ref: BlobRef): Uint8Array {
+    if (!this.made) throw new Error(`blob ${ref.blob} not found`);
     const parts = this.sql
       .exec<{ bytes: ArrayBuffer }>("SELECT bytes FROM blobs WHERE id = ? ORDER BY part", ref.blob)
       .toArray()
@@ -144,6 +174,7 @@ export class RunSql {
    * writes it under the run's lock, right after its append), so it is no longer behind.
    */
   putIndex(row: RunIndexRow): number {
+    this.need();
     this.del("index_behind");
     const rev = (this.sql.exec<{ rev: number }>("SELECT rev FROM index_row WHERE run = ?", row.run).toArray()[0]?.rev ?? 0) + 1;
     this.sql.exec(
@@ -157,16 +188,19 @@ export class RunSql {
   }
 
   getIndex(run: RunId): RunIndexRow | undefined {
+    if (!this.made) return undefined;
     const r = this.sql.exec<{ row: string }>("SELECT row FROM index_row WHERE run = ?", run).toArray()[0];
     return r ? (JSON.parse(r.row) as RunIndexRow) : undefined;
   }
 
   unpushed(): { row: RunIndexRow; rev: number } | undefined {
+    if (!this.made) return undefined;
     const r = this.sql.exec<{ row: string; rev: number }>("SELECT row, rev FROM index_row WHERE pushed = 0 LIMIT 1").toArray()[0];
     return r ? { row: JSON.parse(r.row) as RunIndexRow, rev: r.rev } : undefined;
   }
 
   markPushed(run: RunId, rev: number): void {
+    if (!this.made) return;
     this.sql.exec("UPDATE index_row SET pushed = 1 WHERE run = ? AND rev = ?", run, rev);
   }
 
@@ -174,6 +208,7 @@ export class RunSql {
 
   nodeTypes(): Map<string, { info: Json; fetchedAt: number }> {
     const out = new Map<string, { info: Json; fetchedAt: number }>();
+    if (!this.made) return out;
     for (const r of this.sql.exec<{ name: string; info: string; fetched_at: number }>("SELECT * FROM node_types")) {
       out.set(r.name, { info: JSON.parse(r.info) as Json, fetchedAt: r.fetched_at });
     }
@@ -181,6 +216,7 @@ export class RunSql {
   }
 
   putNodeType(name: string, info: Json, at: number): void {
+    this.need();
     this.sql.exec(
       `INSERT INTO node_types (name, info, fetched_at) VALUES (?, ?, ?)
        ON CONFLICT (name) DO UPDATE SET info = excluded.info, fetched_at = excluded.fetched_at`,

@@ -209,6 +209,44 @@ describe("live views", () => {
   }, 90_000);
 });
 
+describe("a run nobody started", () => {
+  it("answers 404 to every call and leaves its object's storage empty", async () => {
+    const run = "run_0000000000000000000000NOPE";
+    const empty = async (): Promise<void> => {
+      const st = await runObject(run).status();
+      expect({ tables: st.tables, lastSeq: st.lastSeq, alarmAt: st.alarmAt, leaseAt: st.leaseAt, run: st.run, watching: st.watching }).toEqual({ tables: 0, lastSeq: 0, alarmAt: null, leaseAt: undefined, run: undefined, watching: 0 });
+      expect(await runObject(run).testStoredAlarm()).toBe(null);
+    };
+    await empty();
+    const bytes = (await runObject(run).status()).bytes;
+    // A watch, a signal and a read, and every other call that names a run.
+    await expectError(http(`/v1/runs/${run}/watch`), 404, "not_found", `no run ${run}`);
+    await expectError(post(`/v1/runs/${run}/signal`, { id: "s1", name: "go", payload: { a: 1 } }), 404, "not_found", `no run ${run}`);
+    await expectError(http(`/v1/runs/${run}`), 404, "not_found");
+    await empty();
+    await expectError(http(`/v1/runs/${run}/events`), 404, "not_found");
+    await expectError(http(`/v1/runs/${run}/payload/1`), 404, "not_found");
+    await expectError(http(`/v1/runs/${run}/journal`), 404, "not_found");
+    await expectError(post(`/v1/runs/${run}/cancel`, { reason: "stop" }), 404, "not_found", `no run ${run}`);
+    await expectError(post(`/v1/runs/${run}/retry`, { step: "a" }), 404, "not_found", `no run ${run}`);
+    await expectError(post(`/v1/runs/${run}/reset`, { node: "a" }), 404, "not_found", `no run ${run}`);
+    await engine.wake(run); // nothing to wake: no error, as in core
+    expect(await engine.getRun(run)).toBeUndefined();
+    await empty();
+    expect((await runObject(run).status()).bytes).toBe(bytes);
+    // The object waking again (as after an eviction) still finds nothing.
+    await runObject(run).testAbort().catch(() => {});
+    await empty();
+  });
+
+  it("a started run's object has its tables, and still answers", async () => {
+    const run = await started(asking);
+    await untilStatus(run, ["waiting"]);
+    expect((await runObject(run).status()).tables).toBe(5);
+    expect((await answer(http(`/v1/runs/${run}`))).status).toBe(200);
+  });
+});
+
 describe("keep-alives", () => {
   // WATCH_PING_MS is 400 in test/wrangler.toml (15 s by default).
   it("a quiet run's live view gets a ping, as an SSE comment over HTTP and a blank line over RPC", async () => {
