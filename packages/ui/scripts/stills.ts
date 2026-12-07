@@ -57,9 +57,13 @@ const failedRunId = async (): Promise<string> => {
   const r = (await (await fetch(`${base}/v1/runs?failedFirst=1&limit=1`)).json()) as { runs: Array<{ run: string }> };
   return r.runs[0]!.run;
 };
-const runOf = async (workflow: string): Promise<string> => {
-  const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}&limit=1`)).json()) as { runs: Array<{ run: string }> };
-  return r.runs[0]!.run;
+const runOf = async (workflow: string, status = ""): Promise<string> => {
+  for (let i = 0; i < 40; i++) {
+    const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}&status=${status}&limit=1`)).json()) as { runs: Array<{ run: string }> };
+    if (r.runs[0]) return r.runs[0].run;
+    await new Promise((ok) => setTimeout(ok, 500)); // the live run restarts every few seconds
+  }
+  throw new Error(`no ${status} run of ${workflow}`);
 };
 
 for (const w of widths) {
@@ -87,16 +91,22 @@ for (const w of widths) {
     }
     // a live run
     if (want("live")) {
-      await open(page, base, theme, `#/runs/${await runOf("Triage new issue")}`);
+      await open(page, base, theme, `#/runs/${await runOf("Triage new issue", "running")}`);
       await page.waitForTimeout(1500);
       await shot(page, `run-live-${tag}`);
     }
     // loading: last data shown at once, refreshing underneath (cache filled by the visits above; the engine is slow)
     if (want("loading")) {
       await open(page, base, theme, `#/runs/${failed}`);
-      await open(page, `${base}/x/slow-8000`, theme, `#/runs/${failed}`, false);
+      // the same engine, answering slowly: what was loaded before shows at once, refreshing underneath
+      await page.route("**/v1/**", async (route) => {
+        await new Promise((r) => setTimeout(r, 8000));
+        await route.continue().catch(() => {});
+      });
+      await open(page, base, theme, `#/runs/${failed}`, false);
       await page.waitForTimeout(700);
       await shot(page, `state-loading-${tag}`);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       // and with nothing cached: skeletons
       const fresh = await browser.newContext({ viewport: { width: w, height: w > 600 ? 900 : 844 }, deviceScaleFactor: 2, colorScheme: theme });
       const p2 = await fresh.newPage();

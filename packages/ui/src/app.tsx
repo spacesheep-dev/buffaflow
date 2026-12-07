@@ -391,7 +391,7 @@ export function App({ client, theme, phone, run: initialRun, onRoute }: AppProps
         )}
       </div>
 
-      <Foot mode={mode} live={live && !ended} ended={!!ended} offline={!!offline} at={detail.at ?? list.at} now={now} />
+      <Foot mode={mode} live={live && !ended} ended={!!ended} offline={!!offline} refreshing={refreshing} at={detail.at ?? list.at} now={now} />
 
       {dialog && view && (
         <DialogView
@@ -498,10 +498,10 @@ function Rail({ list, shown, counts, workflows, filter, setFilter, runId, now, o
     <aside class="rail">
       <div class="chips">
         <button class={`chip${filter.chip === "look" ? " on" : ""}`} onClick={() => setFilter((f) => ({ ...f, chip: "look" }))}>
-          Needs a look <b>{counts.look}</b>
+          Needs a look {list.data && <b>{counts.look}</b>}
         </button>
         <button class={`chip${filter.chip === "all" ? " on" : ""}`} onClick={() => setFilter((f) => ({ ...f, chip: "all" }))}>
-          All <b>{counts.all}</b>
+          All {list.data && <b>{counts.all}</b>}
         </button>
         <select
           class={`chip${statuses.includes(filter.chip as never) ? " on" : ""}`}
@@ -587,18 +587,27 @@ function RunScreen(p: RunScreenProps) {
     );
   }
   if (!d) {
+    const back = p.phone && (
+      <button class="btn ghost" style={{ margin: "10px 0 0 8px" }} onClick={p.onBack}>
+        ‹ Runs
+      </button>
+    );
     if (detail.error && !p.offline) {
       return (
         <div style={{ gridRow: "1 / -1" }}>
+          {back}
           <ErrorState title="Couldn't load this run" error={detail.error} onRetry={p.onRetry} />
         </div>
       );
     }
     if (p.offline) {
       return (
-        <div class="state center" style={{ gridRow: "1 / -1" }}>
-          <h3>Offline</h3>
-          <p>This run isn't saved on this device. It loads as soon as the engine answers.</p>
+        <div style={{ gridRow: "1 / -1", display: "flex", flexDirection: "column" }}>
+          {back}
+          <div class="state center">
+            <h3>Offline</h3>
+            <p>This run isn't saved on this device. It loads as soon as the engine answers.</p>
+          </div>
         </div>
       );
     }
@@ -744,10 +753,14 @@ function InlineError({ error, onRetry }: { error: Error; onRetry: () => void }) 
   );
 }
 
-function Foot({ mode, live, ended, offline, at, now }: { mode: Mode; live: boolean; ended: boolean; offline: boolean; at?: number; now: number }) {
+function Foot({ mode, live, ended, offline, refreshing, at, now }: { mode: Mode; live: boolean; ended: boolean; offline: boolean; refreshing: boolean; at?: number; now: number }) {
   const ago = !at ? "" : now - at < 5000 ? "just now" : `${fmtDur(now - at)} ago`;
   const status = offline
     ? `Offline · last data ${at ? fmtClock(at) : "none"}`
+    : refreshing
+      ? at
+        ? `Refreshing · showing ${fmtClockS(at)}`
+        : "Loading…"
     : live
       ? `Live · updated ${ago}`
       : ended
@@ -792,7 +805,7 @@ function Foot({ mode, live, ended, offline, at, now }: { mode: Mode; live: boole
         </>
       )}
       <span class="live">
-        <span class="dot" style={{ background: offline ? "var(--warn)" : live ? "var(--ok)" : "var(--idle)" }} />
+        <span class="dot" style={{ background: offline ? "var(--warn)" : refreshing ? "var(--brand)" : live ? "var(--ok)" : "var(--idle)" }} />
         {status}
       </span>
     </div>

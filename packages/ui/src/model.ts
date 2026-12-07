@@ -291,7 +291,8 @@ export function buildScale(segs: Seg[], t0: number, t1: number, zoom = 1, ticksP
     let t = t0 + l;
     for (const [a, b] of squashed) if (t > a) t += b - a;
     const tx = x(Math.min(t, t1));
-    if (breaks.some((br) => tx > br.x0 - 0.03 && tx < br.x1 + 0.03)) continue;
+    const room = 0.5 / ticksPerScreen; // a label's half-width, about: keep ticks clear of a break's label
+    if (breaks.some((br) => tx > br.x0 - room && tx < br.x1 + room)) continue;
     ticks.push({ x: tx, label: fmtOffset(t - t0) });
   }
   return { t0, t1, x, ticks, breaks };
