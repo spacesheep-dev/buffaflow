@@ -4,7 +4,7 @@ import type { Graph } from "@graph-engine/core";
 import { STATE, type Point, type VNode } from "./model.ts";
 
 export const COL_GAP = 84;
-export const ROW_GAP = 26;
+export const ROW_GAP = 32;
 export const BAND_GAP = 72;
 
 /** The room there is to draw in, in the graph's own pixels (the canvas at 100%). */
@@ -94,11 +94,8 @@ export function autoLayout(graph: Graph, nodes: VNode[], room?: Room): Map<strin
     for (let c = 1; c < cols.length; c++) sweep(cols[c]!, back);
     for (let c = cols.length - 2; c >= 0; c--) sweep(cols[c]!, out);
   }
-  if (stateAt !== undefined) {
-    const l = cols[0]!;
-    l.splice(l.indexOf(stateAt), 1);
-    l.push(stateAt); // under the start
-  }
+  // state is wired to from anywhere, so it has no column: it goes under everything
+  if (stateAt !== undefined) cols[0]!.splice(cols[0]!.indexOf(stateAt), 1);
 
   // places: columns as wide as their widest node, each centred on its row's line
   const used = cols.filter((l) => l.length);
@@ -116,7 +113,8 @@ export function autoLayout(graph: Graph, nodes: VNode[], room?: Room): Map<strin
   // how many columns to a row: the fewest rows that need the least panning (screens across times screens down,
   // and one way is better than both)
   let per = used.length;
-  if (room && used.length > 1) {
+  if (room && used.length > 1 && widths[0]! + COL_GAP + widths[1]! > room.w) per = 1; // a phone: one column, scrolled one way
+  else if (room && used.length > 1) {
     let best = Infinity;
     for (let rows = 1; rows <= used.length; rows++) {
       const k = Math.ceil(used.length / rows);
@@ -143,6 +141,7 @@ export function autoLayout(graph: Graph, nodes: VNode[], room?: Room): Map<strin
     }
     top += band + BAND_GAP;
   }
+  if (stateAt !== undefined) at.set(STATE, { x: 0, y: top - BAND_GAP + ROW_GAP * 2 });
   return at;
 }
 

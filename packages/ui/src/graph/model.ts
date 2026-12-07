@@ -1,5 +1,6 @@
 // What the canvas draws: each node as a box with its ports at known places, each wire between two of them. Sizes are
 // fixed numbers, so wires and hit tests come from this model alone and nothing is measured in the DOM.
+import { routeWires } from "./route.ts";
 import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortSpec } from "@graph-engine/core";
 
 export const NODE_W = 188;
@@ -55,6 +56,8 @@ export interface VWire {
   exec: boolean;
   side: boolean;
   type: string | undefined;
+  /** Its path on the canvas (route.ts). */
+  d: string;
 }
 
 export interface View {
@@ -227,8 +230,9 @@ export function buildView(graph: Graph, lookup: TypeLookup, at: Map<string, Poin
     const toPort = to.ins.find((p) => p.name === w.to.port && !p.add);
     if (!fromPort || !toPort) return;
     fromPort.wired = toPort.wired = true;
-    wires.push({ index, name: wireName(w), from, fromPort, to, toPort, exec: fromPort.exec, side: w.side === true, type: fromPort.type ?? toPort.type });
+    wires.push({ index, name: wireName(w), from, fromPort, to, toPort, exec: fromPort.exec, side: w.side === true, type: fromPort.type ?? toPort.type, d: "" });
   });
+  routeWires(nodes, wires);
   const bounds = nodes.length ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
   return { nodes, byId, wires, bounds };
 }
@@ -244,15 +248,10 @@ export function moveView(view: View, to: Map<string, Point>): View {
     return m;
   });
   const wires = view.wires.map((w) => (to.has(w.from.id) || to.has(w.to.id) ? { ...w, from: byId.get(w.from.id)!, to: byId.get(w.to.id)! } : w));
+  // only the moved nodes' wires find a new way while they move; the rest wait for the drop
+  routeWires(nodes, wires, (w) => to.has(w.from.id) || to.has(w.to.id));
   return { nodes, byId, wires, bounds: view.bounds };
 }
-
-/** A wire's curve between two pins, as an SVG path: leaves to the right, arrives from the left. */
-export function wirePath(x1: number, y1: number, x2: number, y2: number): string {
-  const d = Math.max(36, Math.min(160, Math.abs(x2 - x1) / 2)) + (x2 < x1 ? Math.min(120, (x1 - x2) / 4) : 0);
-  return `M${r(x1)},${r(y1)}C${r(x1 + d)},${r(y1)} ${r(x2 - d)},${r(y2)} ${r(x2)},${r(y2)}`;
-}
-const r = (n: number) => Math.round(n * 10) / 10;
 
 /** One colour per kind of value, the same everywhere: the class that sets a data wire's and pin's colour. */
 export function typeClass(type: string | undefined): string {
@@ -287,3 +286,5 @@ export function typeClass(type: string | undefined): string {
     }
   }
 }
+
+export { wirePath } from "./route.ts";

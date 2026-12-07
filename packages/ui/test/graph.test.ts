@@ -171,6 +171,109 @@ describe("auto-layout", () => {
   });
 });
 
+describe("where wires run", () => {
+  const DESK = { w: 1300, h: 800 };
+  const PHONE = { w: 356, h: 780 };
+  const laid = (g: Graph, room: { w: number; h: number }): View => buildView(g, lookup, autoLayout(g, boxes(g, lookup, false), room), false);
+  /** The corners of a wire that goes round (not a curve): its straight runs, end to end. */
+  const corners = (d: string): [number, number][] | undefined => {
+    if (d.includes("C")) return undefined;
+    const pts: [number, number][] = [];
+    for (const m of d.matchAll(/([MLQ])([-\d.]+),([-\d.]+)(?: ([-\d.]+),([-\d.]+))?/g)) {
+      if (m[1] === "Q") pts[pts.length - 1] = [Number(m[2]), Number(m[3])]; // the corner itself, not where its curve starts
+      else if (m[1] === "M" || pts.length === 0 || d[m.index! - 1] !== undefined) pts.push([Number(m[2]), Number(m[3])]);
+    }
+    // after a corner, the next L starts where the curve ended: drop those joins, keep the corners and the two ends
+    const out: [number, number][] = [];
+    for (const q of pts) {
+      const a = out[out.length - 1];
+      if (a && a[0] !== q[0] && a[1] !== q[1]) continue; // a curve's end, off the line: the next corner follows
+      out.push(q);
+    }
+    return out;
+  };
+  /** The boxes a wire's runs pass through: its own two only count past their stubs. */
+  const through = (v: View): string[] => {
+    const bad: string[] = [];
+    for (const w of v.wires) {
+      const pts = corners(w.d);
+      if (!pts) continue;
+      for (let i = 1; i < pts.length; i++) {
+        let [ax, ay] = pts[i - 1]!;
+        let [bx, by] = pts[i]!;
+        if (i === 1) ax += 3;
+        if (i === pts.length - 1) bx -= 3;
+        for (const n of v.nodes) {
+          if (Math.max(ax, bx) > n.x + 1 && Math.min(ax, bx) < n.x + n.w - 1 && Math.max(ay, by) > n.y + 1 && Math.min(ay, by) < n.y + n.h - 1) bad.push(`${w.name} through ${n.id}`);
+        }
+      }
+    }
+    return bad;
+  };
+  it("a wire to a neighbour is one curve; one that would slant across the canvas goes round, square, with round corners", () => {
+    const v = laid(demoGraph(), DESK);
+    const d = (name: string) => v.wires.find((w) => w.name === name)!.d;
+    expect(d("merged.then->summary.run")).toMatch(/^M[-\d.,]+C/);
+    expect(d("review.then->risky.run")).toMatch(/^M[-\d.,]+L.*Q/); // from the end of one row to the start of the next
+    for (const w of v.wires) {
+      const pts = corners(w.d);
+      if (!pts) continue;
+      for (let i = 1; i < pts.length; i++) expect(pts[i]![0] === pts[i - 1]![0] || pts[i]![1] === pts[i - 1]![1], `${w.name}: ${w.d}`).toBe(true);
+    }
+  });
+  it("no wire passes through a box: the demo wide and on a phone, every golden graph, 500 nodes", () => {
+    expect(through(laid(demoGraph(), DESK))).toEqual([]);
+    expect(through(laid(demoGraph(), PHONE))).toEqual([]);
+    for (const name of names) {
+      const g = JSON.parse(readFileSync(`${root}${name}.json`, "utf8")) as Graph;
+      if (!Array.isArray(g.nodes) || !Array.isArray(g.wires)) continue;
+      expect(through(laid(g, DESK)), name).toEqual([]);
+      expect(through(laid(g, PHONE)), name).toEqual([]);
+    }
+    expect(through(laid(gridGraph(500), DESK))).toEqual([]);
+  });
+  it("on a phone the graph is one column, and each wire out of it has a lane of its own down the right", () => {
+    const v = laid(demoGraph(), PHONE);
+    const real = v.nodes.filter((n) => n.id !== "state");
+    expect(new Set(real.map((n) => n.x)).size).toBe(1);
+    const right = real[0]!.x + real[0]!.w;
+    // the long way down, by the pin it leaves: two pins never share a line where they overlap
+    const runs: { x: number; a: number; b: number; from: string }[] = [];
+    for (const w of v.wires) {
+      const pts = corners(w.d);
+      if (!pts) continue;
+      for (let i = 1; i < pts.length; i++) {
+        const [a, b] = [pts[i - 1]!, pts[i]!];
+        if (a[0] === b[0] && a[0] > right) runs.push({ x: a[0], a: Math.min(a[1], b[1]), b: Math.max(a[1], b[1]), from: `${w.from.id}.${w.fromPort.name}` });
+      }
+    }
+    expect(runs.length).toBeGreaterThan(5);
+    for (const p of runs) for (const q of runs) if (p !== q && p.from !== q.from && p.x === q.x) expect(p.b <= q.a + 1 || q.b <= p.a + 1, `${p.from} and ${q.from} share x=${p.x}`).toBe(true);
+  });
+  it("the check itself reads a path's corners and sees a wire through a box", () => {
+    expect(corners("M0,0L5,0Q14,0 14,9L14,31Q14,40 23,40L60,40")).toEqual([[0, 0], [14, 0], [14, 40], [60, 40]]);
+    const v = laid(demoGraph(), DESK);
+    const w = v.wires.find((x) => x.name === "review.then->risky.run")!;
+    const fake = { ...v, wires: [{ ...w, d: `M${w.from.x + w.from.w},${w.from.y + 40}L${w.to.x},${w.from.y + 40}L${w.to.x},${w.to.y + 40}` }] };
+    expect(through(fake).length).toBeGreaterThan(0);
+  });
+  it("while a node is dragged only its wires find a new way", () => {
+    const v = laid(demoGraph(), DESK);
+    const m = moveView(v, new Map([["flag", { x: v.byId.get("flag")!.x + 40, y: v.byId.get("flag")!.y - 30 }]]));
+    for (const [i, w] of m.wires.entries()) {
+      if (w.from.id === "flag" || w.to.id === "flag") expect(w.d).not.toBe(v.wires[i]!.d);
+      else expect(w).toBe(v.wires[i]);
+    }
+  });
+  it("routes 500 nodes' wires in a few frames", () => {
+    const g = gridGraph(500);
+    const at = autoLayout(g, boxes(g, lookup, false), DESK);
+    const t = performance.now();
+    buildView(g, lookup, at, false);
+    expect(performance.now() - t).toBeLessThan(400);
+  });
+});
+
 describe("wires may land only where they make sense", () => {
   const g = demoGraph();
   const v = viewOf(g, true);

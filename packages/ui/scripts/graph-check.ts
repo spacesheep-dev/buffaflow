@@ -48,6 +48,17 @@ const allInView = (page: Page) =>
     });
   });
 /** How a graph opens: the size of its port labels, whether the start node is in view, and the zoom. */
+/** The nodes under the zoom bar, the legend or the map, when those show. */
+async function covered(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const over = [...document.querySelectorAll(".gc-zoom,.gc-legend,.gc-mini")].filter((e) => getComputedStyle(e).visibility === "visible" && getComputedStyle(e).display !== "none").map((e) => e.getBoundingClientRect());
+    return [...document.querySelectorAll(".gn")].filter((n) => {
+      const b = n.getBoundingClientRect();
+      return over.some((o) => b.right > o.left && b.left < o.right && b.bottom > o.top && b.top < o.bottom);
+    }).map((n) => (n as HTMLElement).dataset.node ?? "?");
+  });
+}
+
 const opened = (page: Page) =>
   page.evaluate(() => {
     const r = document.querySelector(".gc")!.getBoundingClientRect();
@@ -115,11 +126,17 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("zoom: the + button zooms in", parseInt(under) > parseInt(z1), `${z1} -> ${under}`);
   await page.locator(".gc-zoom .btn", { hasText: "Fit" }).click();
   check("fit: the whole graph is in view again", await allInView(page));
+  check("fit: the zoom bar and legend cover no node", (await covered(page)).length === 0, (await covered(page)).join(", "));
+  const mapShown = () => page.evaluate(() => getComputedStyle(document.querySelector(".gc-mini")!).visibility === "visible");
+  check("minimap: hidden while the whole graph is in view", !(await mapShown()));
+  await page.locator('.gc-zoom [aria-label="Zoom in"]').click({ clickCount: 3, delay: 40 });
+  await page.waitForTimeout(250);
+  const t2 = await tf(page);
   const mv = await page.locator(".gc-mini-v").boundingBox();
   const mm = await page.locator(".gc-mini").boundingBox();
-  check("minimap: shows where the view is", !!mv && !!mm && mv.width > 10 && mv.height > 10);
+  check("minimap: shows where the view is, once there is more than fits", (await mapShown()) && !!mv && !!mm && mv.width > 10 && mv.height > 10);
   await page.mouse.click(mm!.x + 20, mm!.y + mm!.height / 2);
-  check("minimap: a click moves the view there", (await tf(page)) !== t0);
+  check("minimap: a click moves the view there", (await tf(page)) !== t2);
   await page.keyboard.press("f");
   check("keys: F fits", await allInView(page));
   await page.locator('.gn[data-node="merged"]').click();
@@ -328,6 +345,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("phone: opens readable, one column, at its start", o.font >= 11 && o.start && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn:not(.k-state)")].map((n) => (n as HTMLElement).style.left)).size)) === 1, JSON.stringify(o));
   await page.locator(".gc-zoom .btn", { hasText: "Fit" }).tap();
   check("phone: Fit shows the whole graph", await allInView(page));
+  check("phone: after Fit the zoom bar covers no node", (await covered(page)).length === 0, (await covered(page)).join(", "));
   await open(page, "graph=demo&mode=edit&theme=light");
   const t0 = await tf(page);
   const cdp = await ctx.newCDPSession(page);
@@ -349,6 +367,14 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("phone: two fingers zoom", z1 > z0 * 1.5, `${z0}% -> ${z1}%`);
   await page.locator('.gn[data-node="post"]').tap();
   check("phone: a tap selects a node", (await count(page, '.gn[data-node="post"].sel')) === 1);
+  const z2 = parseInt(await page.locator(".gc-zoom .pct").innerText());
+  check("phone: opens at 100%, so node text is 11 px or more and two nodes show", o.font >= 11 && parseInt(o.zoom) === 100, JSON.stringify(o));
+  const mapOn = () => page.evaluate(() => getComputedStyle(document.querySelector(".gc-mini")!).visibility === "visible");
+  const wasOff = !(await mapOn());
+  await page.locator(".gc-zoom .map").tap();
+  const nowOn = await mapOn();
+  await page.locator(".gc-zoom .map").tap();
+  check("phone: the map starts closed behind its button", wasOff && nowOn && !(await mapOn()), `${wasOff} ${nowOn} at ${z2}%`);
   const tap = await page.evaluate(() => [...document.querySelectorAll(".gc-zoom .btn")].every((b) => b.getBoundingClientRect().height >= 44 && b.getBoundingClientRect().width >= 44));
   check("phone: the zoom buttons are 44 px", tap);
   await ctx.close();
