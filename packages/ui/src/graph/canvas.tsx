@@ -435,6 +435,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
       paint();
     } else if (g.kind === "node") {
       if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 3) return;
+      // every wire is redrawn while a node moves: past a few hundred, smooth dashes cost more than a frame, so they are drawn plain until it lands
+      if (!g.moved && view.wires.length > 200) root.current!.classList.add("dragging");
       g.moved = true;
       g.at = { x: Math.round(g.ox + (e.clientX - g.sx) / tf.current.k), y: Math.round(g.oy + (e.clientY - g.sy) / tf.current.k) };
       frame(() => setDragAt(new Map([[g.id, g.at]])));
@@ -471,7 +473,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     }
     gesture.current = null;
     cancelAnimationFrame(raf.current);
-    root.current!.classList.remove("panning");
+    root.current!.classList.remove("panning", "dragging");
     if (!g) return;
     if (g.kind === "pan" && !g.moved && e.type === "pointerup") select({});
     else if (g.kind === "node") {
