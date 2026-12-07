@@ -8,5 +8,5 @@ export default defineConfig({
       wrangler: { configPath: "./test/wrangler.toml" },
       additionalExports: { Engine: "WorkerEntrypoint", FakeSteps: "WorkerEntrypoint" },
     })],
-  test: { include: ["test/**/*.test.ts"], testTimeout: 30_000 },
+  test: { name: "worker", include: ["test/**/*.test.ts"], testTimeout: 30_000 },
 });
