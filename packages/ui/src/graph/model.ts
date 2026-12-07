@@ -126,7 +126,8 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
   for (const i of (flow ?? (known ? info : undefined))?.inputs ?? []) port(ins, "in", i.name, !!i.execution, i);
   if (flow?.kind === "router") for (const r of routePorts(node)) port(outs, "out", r, true);
   for (const o of (flow ?? (known ? info : undefined))?.outputs ?? []) port(outs, "out", o.name, !!o.execution, o);
-  if (!flow && kind !== "value" && !outs.some((o) => o.name === "then")) port(outs, "out", "then", true);
+  // every action goes on at "then"; shown unless the type lists its own ways out (an approval's yes and no)
+  if (!flow && kind !== "value" && !outs.some((o) => o.exec)) port(outs, "out", "then", true);
   for (const name of Object.keys(node.values ?? {})) {
     if (flow && (name === "routes" || name === "mode" || name === "concurrency")) continue; // settings, not inputs
     port(ins, "in", name, false);

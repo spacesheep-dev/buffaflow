@@ -73,7 +73,7 @@ export const demoStates: Record<string, StepView["status"]> = {
 export function gridGraph(count: number): Graph {
   const nodes: GraphNode[] = [n("start", "github.pr.merged"), n("fan", "flow.parallel")];
   const wires: GraphWire[] = [w("start.then", "fan.run")];
-  const rows = Math.max(1, Math.round(Math.sqrt(count / 2.5)));
+  const rows = Math.max(1, Math.round(Math.sqrt(count * 1.3)));
   let made = 2;
   for (let r = 0; made < count; r++) {
     let prev = "fan";
@@ -82,8 +82,7 @@ export function gridGraph(count: number): Graph {
       const id = `n${r}_${c}`;
       nodes.push(n(id, c % 5 === 4 ? "slack.post" : "ai.summarise", c % 5 === 4 ? { values: { channel: "#x" } } : {}));
       wires.push(w(`${prev}.${prevPort}`, `${id}.run`));
-      if (prev !== "fan") wires.push(w(`${prev}.${prev.endsWith("4") || nodes.at(-2)!.type === "slack.post" ? "sent" : "summary"}`, `${id}.text`));
-      else wires.push(w("start.title", `${id}.text`));
+      wires.push(w(nodes.at(-2)!.type === "ai.summarise" ? `${prev}.summary` : "start.title", `${id}.text`));
       prev = id;
       prevPort = "then";
     }

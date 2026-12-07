@@ -120,6 +120,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const viewRef = useRef(view);
   viewRef.current = view;
 
+  /** Edit mode's side panel is open: something that is still in the graph is selected. */
+  const side = edit && (sel.node !== undefined || sel.wire !== undefined) && (sel.wire !== undefined ? still.wires.some((w) => w.index === sel.wire) : still.byId.has(sel.node!));
+
   const problems = useMemo(() => (edit ? checkGraph(graph, lookup) : []), [graph, lookup, edit]);
   const { byNode, byWire } = useMemo(() => {
     const byNode = new Map<string, NodeProblems>();
@@ -188,8 +191,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const el = root.current;
     if (!el || !el.clientWidth) return;
     const b = viewRef.current.bounds;
-    const side = el.querySelector(".gc-side") ? 320 : 0;
-    const w = Math.max(el.clientWidth - side, 120);
+    const w = Math.max(el.clientWidth - (el.classList.contains("has-side") ? 320 : 0), 120);
     const pad = el.clientWidth < 600 ? 28 : 72;
     const k = clamp(Math.min((w - pad * 2) / Math.max(b.w, 1), (el.clientHeight - pad * 2) / Math.max(b.h, 1)), MIN_K, 1.15);
     tf.current = { k, x: (w - b.w * k) / 2 - b.x * k, y: (el.clientHeight - b.h * k) / 2 - b.y * k };
@@ -218,7 +220,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
   }, []);
   useLayoutEffect(() => {
     if (!moved.current) fit();
-  }, [p.graph]);
+  }, [p.graph, side]);
 
   // the minimap: every node as a dot of its colour
   const miniSig = useRef<unknown[]>([]);
@@ -468,20 +470,23 @@ export function GraphCanvas(p: GraphCanvasProps) {
 
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
-    if (t.closest("input,textarea,select")) return;
     const cmd = e.metaKey || e.ctrlKey;
     const key = e.key;
     const done = () => {
       e.preventDefault();
       e.stopPropagation();
     };
+    if (key === "Escape" && pop) return done(), setPop(null), root.current!.focus({ preventScroll: true });
+    if (t.closest("input,textarea,select")) {
+      if (cmd && key.toLowerCase() === "s" && edit) done(), (t as HTMLInputElement).blur(), void Promise.resolve().then(save);
+      return;
+    }
     if (cmd && key.toLowerCase() === "z" && edit) return done(), setGraph(e.shiftKey ? redo(histRef.current) : undo(histRef.current), {});
     if (cmd && key.toLowerCase() === "y" && edit) return done(), setGraph(redo(histRef.current), {});
     if (cmd && key.toLowerCase() === "s" && edit) return done(), void save();
     if (cmd) return;
     if ((key === "Delete" || key === "Backspace") && edit) return done(), remove();
     if (key === "Escape") {
-      if (pop) return done(), setPop(null);
       if (selRef.current.node !== undefined || selRef.current.wire !== undefined) return done(), select({});
       return;
     }
@@ -562,7 +567,6 @@ export function GraphCanvas(p: GraphCanvasProps) {
     return [...out];
   }, [still]);
 
-  const side = edit && (sel.node !== undefined || sel.wire !== undefined) && (sel.wire !== undefined ? still.wires.some((w) => w.index === sel.wire) : still.byId.has(sel.node!));
   const cls = `gc ${mode}${p.phone ? " phone" : ""}${link ? " linking" : ""}${side ? " has-side" : ""}`;
 
   return (

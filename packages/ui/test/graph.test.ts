@@ -1,0 +1,240 @@
+// The canvas's model, layout and edit rules, without a browser. scripts/graph-check.ts drives the real thing.
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { checkGraph, compile, testNodeTypes, type Graph } from "@graph-engine/core";
+import { addNode, canConnect, commit, connect, freePort, moveNodes, newId, parseValue, patchWire, redo, removeNode, renameNode, setValue, showValue, startHistory, undo, type End } from "../src/graph/edit.ts";
+import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
+import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
+import { boxes, buildView, moveView, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
+
+const root = fileURLToPath(new URL("../../../testdata/graphs/", import.meta.url));
+const names = readdirSync(root).filter((f) => f.endsWith(".json") && !f.endsWith(".host.json")).map((f) => f.slice(0, -5));
+const lookup = typeLookup(demoTypes);
+const viewOf = (g: Graph, edit = false): View => buildView(g, lookup, missingPlaces(g, boxes(g, lookup, edit)), edit);
+const end = (v: View, node: string, side: "in" | "out", port: string): End => {
+  const n = v.byId.get(node)!;
+  const p = (side === "in" ? n.ins : n.outs).find((q) => (port === "+" ? q.add : q.name === port && !q.add));
+  if (!p) throw new Error(`no ${side} port ${port} on ${node}`);
+  return { node: n, port: p };
+};
+
+describe("the picture", () => {
+  const v = viewOf(demoGraph());
+  it("has every node, the state node, and every wire", () => {
+    expect(v.nodes.map((n) => n.id)).toEqual([...demoGraph().nodes.map((n) => n.id), "state"]);
+    expect(v.wires.length).toBe(demoGraph().wires.length);
+  });
+  it("tells execution wires from value wires as compile does", () => {
+    const kind = (name: string) => v.wires.find((w) => w.name === name)!;
+    expect(kind("merged.then->summary.run")).toMatchObject({ exec: true, side: false });
+    expect(kind("risky.high->flag.run")).toMatchObject({ exec: true, side: true });
+    expect(kind("merged.title->summary.text")).toMatchObject({ exec: false, type: "string" });
+    expect(kind("files.item->review.file")).toMatchObject({ exec: false, type: "object" });
+    expect(kind("draft.text->state.set last_notes")).toMatchObject({ exec: false });
+    // the same split as the plan the engine runs
+    const plan = compile(demoGraph(), lookup);
+    expect(plan.error).toBeUndefined();
+    for (const w of v.wires) {
+      if (w.to.id === "state") continue;
+      const exec = [...plan.nodes.get(w.from.id)!.allExec].some((t) => t.node.id === w.to.id && t.port === w.toPort.name);
+      expect(exec, w.name).toBe(w.exec);
+    }
+  });
+  it("gives a router its routes and else, and a node its ports in order: execution, then values", () => {
+    expect(v.byId.get("risky")!.outs.map((p) => `${p.name}${p.exec ? "!" : ""}`)).toEqual(["high!", "else!", "value", "route"]);
+    expect(v.byId.get("summary")!.ins.map((p) => p.name)).toEqual(["run", "text", "words"]);
+    expect(v.byId.get("ok")!.outs.filter((p) => p.exec).map((p) => p.name)).toEqual(["yes", "no", "timeout", "failed"]);
+  });
+  it("puts each pin on its node's edge, one row apart", () => {
+    const n = v.byId.get("summary")!;
+    expect(n.ins.map((p) => [p.dx, p.dy])).toEqual([[0, 45], [0, 67], [0, 89]]);
+    expect(n.outs.every((p) => p.dx === n.w)).toBe(true);
+    expect(n.h).toBe(34 + 3 * 22 + 8);
+  });
+  it("offers a + only in edit mode: a Join's inputs, a Parallel's outputs, free values on types that list none", () => {
+    const g: Graph = { version: "1", nodes: [{ id: "ev", type: "test.event" }, { id: "j", type: "flow.join" }, { id: "p", type: "flow.parallel" }, { id: "a", type: "test.action" }], wires: [] };
+    const t = typeLookup(["test.event", "test.action"].map((x) => testNodeTypes()(x)!));
+    const adds = (edit: boolean) => buildView(g, t, new Map(), edit).nodes.map((n) => [n.id, n.ins.filter((p) => p.add).length, n.outs.filter((p) => p.add).length]);
+    expect(adds(false)).toEqual([["ev", 0, 0], ["j", 0, 0], ["p", 0, 0], ["a", 0, 0]]);
+    expect(adds(true)).toEqual([["ev", 0, 1], ["j", 1, 0], ["p", 0, 1], ["a", 1, 1]]);
+  });
+  it("draws every golden graph: all nodes, all wires between real ports", () => {
+    for (const name of names) {
+      const g = JSON.parse(readFileSync(`${root}${name}.json`, "utf8")) as Graph;
+      const host = JSON.parse(readFileSync(`${root}${name}.host.json`, "utf8")) as { nodeTypes?: Parameters<typeof testNodeTypes>[0] };
+      const t = testNodeTypes(host.nodeTypes);
+      const view = buildView(g, t, autoLayout(g, boxes(g, t, false)), false);
+      expect(view.nodes.filter((n) => n.id !== "state").length, name).toBe(g.nodes.length);
+      expect(view.wires.length, name).toBe(g.wires.length);
+      const plan = compile(g, t);
+      if (plan.error) continue; // unknown_type: compile stops before it reads the wires
+      for (const w of view.wires) {
+        if (w.to.id === "state" || w.from.id === "state") continue;
+        const exec = plan.nodes.get(w.from.id)!.allExec.some((x) => x.node.id === w.to.id && x.port === w.toPort.name);
+        expect(exec, `${name} ${w.name}`).toBe(w.exec);
+      }
+    }
+  });
+  it("moves a node and only its wires", () => {
+    const m = moveView(v, new Map([["summary", { x: 5, y: 6 }]]));
+    expect(m.byId.get("summary")).toMatchObject({ x: 5, y: 6 });
+    expect(m.byId.get("files")).toBe(v.byId.get("files"));
+    const touched = m.wires.filter((w, i) => w !== v.wires[i]).map((w) => w.name);
+    expect(touched.sort()).toEqual(v.wires.filter((w) => w.from.id === "summary" || w.to.id === "summary").map((w) => w.name).sort());
+  });
+  it("names types and colours them the same every time", () => {
+    expect(typeTitle("flow.for_each")).toBe("For each");
+    expect(typeTitle("spacesheep.record.set")).toBe("Record set");
+    expect([undefined, "any", "string", "number", "boolean", "list<number>", "object"].map(typeClass)).toEqual(["t-any", "t-any", "t-text", "t-num", "t-bool", "t-list", "t-obj"]);
+    expect(typeClass("money")).toBe(typeClass("money"));
+    expect(wirePath(0, 0, 200, 40)).toBe("M0,0C100,0 100,40 200,40");
+  });
+});
+
+describe("auto-layout", () => {
+  it("goes left to right: every wire's source is in an earlier column", () => {
+    const g = demoGraph();
+    const v = viewOf(g);
+    for (const w of v.wires) if (w.from.id !== "state" && w.to.id !== "state") expect(w.from.x, w.name).toBeLessThan(w.to.x);
+  });
+  it("overlaps nothing, on the demo and on 500 nodes", () => {
+    for (const g of [demoGraph(), gridGraph(500)]) {
+      const v = viewOf(g);
+      const byCol = new Map<number, typeof v.nodes>();
+      for (const n of v.nodes) byCol.set(n.x, [...(byCol.get(n.x) ?? []), n]);
+      for (const col of byCol.values()) {
+        col.sort((a, b) => a.y - b.y);
+        for (let i = 1; i < col.length; i++) expect(col[i]!.y).toBeGreaterThanOrEqual(col[i - 1]!.y + col[i - 1]!.h + 20);
+      }
+      const xs = [...byCol.keys()].sort((a, b) => a - b);
+      for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(188 + 60);
+    }
+  });
+  it("is the same every time, and puts a value beside what reads it", () => {
+    const a = autoLayout(demoGraph(), boxes(demoGraph(), lookup, false));
+    const b = autoLayout(demoGraph(), boxes(demoGraph(), lookup, false));
+    expect([...a]).toEqual([...b]);
+    expect(a.get("owner")!.x).toBe(a.get("merged")!.x); // nothing reads it: with the start
+    expect(a.get("draft")!.x).toBeGreaterThan(a.get("notes")!.x);
+  });
+  it("lays out a graph with a loop instead of hanging", () => {
+    const g: Graph = { version: "1", nodes: [{ id: "a", type: "test.action" }, { id: "b", type: "test.action" }], wires: [{ from: { node: "a", port: "then" }, to: { node: "b", port: "run" } }, { from: { node: "b", port: "then" }, to: { node: "a", port: "run" } }] };
+    expect(autoLayout(g, boxes(g, lookup, false)).size).toBe(2);
+  });
+  it("keeps the places a graph has, and finds room for the nodes without one", () => {
+    const g = demoGraph(true);
+    expect(missingPlaces(g, boxes(g, lookup, false)).size).toBe(1); // only the state node
+    g.nodes.push({ id: "late", type: "slack.post" });
+    const at = missingPlaces(g, boxes(g, lookup, false));
+    expect([...at.keys()].sort()).toEqual(["late", "state"]);
+    expect(at.get("late")!.y).toBeGreaterThan(Math.max(...g.nodes.filter((n) => n.at).map((n) => n.at!.y)));
+  });
+  it("lays out 500 nodes in well under a frame's worth of frames", () => {
+    const g = gridGraph(500);
+    expect(g.nodes.length).toBe(500);
+    const t0 = performance.now();
+    viewOf(g);
+    expect(performance.now() - t0).toBeLessThan(250);
+  });
+});
+
+describe("wires may land only where they make sense", () => {
+  const g = demoGraph();
+  const v = viewOf(g, true);
+  const why = (a: End, b: End) => canConnect(v, g, a, b);
+  it("execution to execution, a value to a value", () => {
+    expect(why(end(v, "post", "out", "then"), end(v, "flag", "in", "run"))).toBeUndefined();
+    expect(why(end(v, "post", "out", "then"), end(v, "flag", "in", "text"))).toMatch(/execution input/);
+    expect(why(end(v, "summary", "out", "summary"), end(v, "post", "in", "run"))).toMatch(/can't start/);
+    expect(why(end(v, "summary", "out", "summary"), end(v, "flag", "in", "text"))).toBeUndefined();
+  });
+  it("not a type that doesn't fit, not itself, not twice, not backwards", () => {
+    expect(why(end(v, "review", "out", "risk"), end(v, "flag", "in", "text"))).toBe("number doesn't fit string");
+    expect(why(end(v, "review", "out", "risk"), end(v, "risky", "in", "value"))).toBe("already wired");
+    expect(why(end(v, "flag", "out", "then"), end(v, "flag", "in", "run"))).toMatch(/itself/);
+    expect(why(end(v, "flag", "in", "run"), end(v, "post", "out", "then"))).toMatch(/output to an input/);
+  });
+  it("not into a loop, a value node, the event, or a state field that is set", () => {
+    expect(why(end(v, "post", "out", "then"), end(v, "summary", "in", "run"))).toBe("that would make a loop");
+    expect(why(end(v, "summary", "out", "summary"), end(v, "state", "in", "set last_notes"))).toBe("one wire sets a state field");
+    expect(why(end(v, "post", "out", "then"), end(v, "state", "in", "set last_notes"))).toMatch(/action or flow/);
+  });
+  it("every wire it allows on the demo keeps the graph free of errors", () => {
+    let tried = 0;
+    for (const a of v.nodes) for (const pa of a.outs) for (const b of v.nodes) for (const pb of b.ins) {
+      if (why({ node: a, port: pa }, { node: b, port: pb }) !== undefined) continue;
+      tried++;
+      const next = connect(g, { node: a, port: pa }, { node: b, port: pb });
+      const errors = checkGraph(next, lookup).filter((p) => p.severity === "error").map((p) => p.message);
+      // the one thing a single wire can break that it doesn't look for: For each bodies
+      expect(errors.filter((m) => !/For each|Collect/.test(m)), `${a.id}.${pa.name} -> ${b.id}.${pb.name}`).toEqual([]);
+    }
+    expect(tried).toBeGreaterThan(100);
+  });
+  it("a + makes a new port: a, b, c", () => {
+    const j: Graph = { version: "1", nodes: [{ id: "ev", type: "github.pr.merged" }, { id: "p", type: "flow.parallel" }, { id: "j", type: "flow.join" }], wires: [] };
+    let jv = viewOf(j, true);
+    let next = connect(j, end(jv, "p", "out", "+"), end(jv, "j", "in", "+"));
+    jv = viewOf(next, true);
+    next = connect(next, end(jv, "p", "out", "+"), end(jv, "j", "in", "+"));
+    expect(next.wires.map((w) => `${w.from.port}>${w.to.port}`)).toEqual(["a>a", "b>b"]);
+    expect(freePort(viewOf(next, true).byId.get("j")!, "in")).toBe("c");
+    expect(compile(next, lookup).nodes.get("j")!.upstream).toEqual(new Set(["p"]));
+  });
+});
+
+describe("edits and undo", () => {
+  it("adds a node with a fresh id at a place", () => {
+    const a = addNode(demoGraph(), "slack.post", { x: 10.4, y: 20.6 });
+    expect(a.id).toBe("post_2");
+    expect(a.graph.nodes.at(-1)).toEqual({ id: "post_2", type: "slack.post", at: { x: 10, y: 21 } });
+    expect(newId(a.graph, "slack.post")).toBe("post_3");
+    expect(newId(demoGraph(), "x.state")).toBe("node");
+    expect(newId(demoGraph(), "x.9Lives-A")).toBe("lives_a");
+  });
+  it("removes a node with its wires, and renames one with its wires", () => {
+    const g = removeNode(demoGraph(), "summary");
+    expect(g.wires.some((w) => w.from.node === "summary" || w.to.node === "summary")).toBe(false);
+    expect(g.wires.length).toBe(demoGraph().wires.length - 4);
+    const r = renameNode(demoGraph(), "summary", "tldr")!;
+    expect(r.wires.filter((w) => w.from.node === "tldr" || w.to.node === "tldr").length).toBe(4);
+    expect(checkGraph(r, lookup)).toEqual(checkGraph(demoGraph(), lookup).map((p) => ({ ...p })));
+    expect(renameNode(demoGraph(), "summary", "files")).toBeUndefined();
+    expect(renameNode(demoGraph(), "summary", "Bad Id")).toBeUndefined();
+    expect(renameNode(demoGraph(), "summary", "state")).toBeUndefined();
+  });
+  it("sets and clears typed values and wire settings without leaving empty fields", () => {
+    let g = setValue(demoGraph(), "owner", "query", undefined);
+    expect("values" in g.nodes.find((n) => n.id === "owner")!).toBe(false);
+    g = setValue(g, "owner", "query", "x");
+    expect(g.nodes.find((n) => n.id === "owner")!.values).toEqual({ query: "x" });
+    g = patchWire(g, 8, { side: false });
+    expect("side" in g.wires[8]!).toBe(false);
+    g = patchWire(patchWire(g, 1, { default: 5 }), 1, { default: undefined });
+    expect("default" in g.wires[1]!).toBe(false);
+  });
+  it("reads a typed value as JSON when it is, else as text, and shows it back the same", () => {
+    expect(["5", "true", "[1]", '{"a":1}', "hello", '"5"', ""].map((t) => parseValue(t))).toEqual([5, true, [1], { a: 1 }, "hello", "5", undefined]);
+    expect(parseValue("5", "string")).toBe("5");
+    for (const v of [5, true, [1], { a: 1 }, "hello", "5", "null"]) expect(parseValue(showValue(v))).toEqual(v);
+    expect(showValue("5", "string")).toBe("5");
+  });
+  it("undoes and redoes, and a move that goes nowhere isn't a step", () => {
+    const g0 = demoGraph(true);
+    let h = startHistory(g0);
+    h = commit(h, moveNodes(h.now, new Map([["post", { x: 1, y: 2 }]])));
+    h = commit(h, removeNode(h.now, "flag"));
+    expect(h.past.length).toBe(2);
+    h = commit(h, moveNodes(h.now, new Map([["post", { x: 1, y: 2 }], ["state", { x: 0, y: 0 }]])));
+    expect(h.past.length).toBe(2);
+    h = undo(h);
+    expect(h.now.nodes.some((n) => n.id === "flag")).toBe(true);
+    h = undo(undo(h));
+    expect(h.now).toBe(g0);
+    h = redo(redo(redo(h)));
+    expect(h.now.nodes.some((n) => n.id === "flag")).toBe(false);
+    h = commit(undo(h), addNode(undo(h).now, "flow.join", { x: 0, y: 0 }).graph);
+    expect(h.future).toEqual([]);
+  });
+});
