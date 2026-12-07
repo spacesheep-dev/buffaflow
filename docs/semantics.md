@@ -6,7 +6,9 @@ here; the golden journals in `testdata/golden` are these rules written out. Wher
 
 Words: a **step** is one node running in one place (its `StepId`). A step is **open** while it is ready, running,
 waiting, waiting to retry or asking a person; otherwise it is **closed** (done, failed, timed out). A **transaction**
-is: take the run's lock, bring the state up to the journal, decide, write ONE append, release.
+is: take the run's lock, bring the state up to the journal, decide, write ONE append, release. One engine also runs
+a run's transactions one at a time by itself, whatever the `Lock` does; between engines the `Lock` saves work and the
+store's `ConflictError` is what keeps the journal right (the loser reloads and decides again).
 
 ## 1. The shape of a run
 
@@ -183,7 +185,10 @@ that was already let through. The limiter is not in the journal, so it is the on
 ## 6. Failure: retries, timeout, the error port, unknown outcome
 
 An attempt fails when the host answers `failed`, `runStep` throws (retryable), or its `deadline` passes with no answer
-(`"timed out after <timeout>"`, retryable; a late answer is dropped). Then, in order:
+(`"timed out after <timeout>"`, retryable; a late answer is dropped). One case is not a failure of the step: the
+deadline passes and this engine has no call out for the attempt (the engine that made it died, or lost a race).
+That attempt is **interrupted**: `step_failed {message: "interrupted", then: {retryAt: now}}` and the host is called
+again at once, up to 3 times beyond the node's own tries; after that it is an ordinary timeout. Then, in order:
 
 1. `unknownOutcome`: never retried. `step_failed {then: {ask: true}}` and `step_waiting {wait: {on: "answer", match:
    {name: "answer", where: {step}}, timeout: "7d"}}`. The engine acts on the answer itself (no host call): its
@@ -220,9 +225,9 @@ and only the first answer is journaled.
 
 **After a restart** the first transaction on a run also repairs what a crash can leave behind: the index row is
 written again if it doesn't match the journal, the timer is set again, and for an ended run `host.cancelJob` is
-called again for every `job_cancel_requested`. Not repaired: a run's `workflow` name lives only in its index row
-(`run_started` has no field for it), so a crash between a run's first append and its first index write loses it; and
-an "every run" state write lost the same way is not redone (a later run may have written since).
+called again for every `job_cancel_requested`. The row's `workflow` comes from `run_started.workflow` (left out when
+the start had none), so the whole row is rebuilt from the journal alone. Not repaired: an "every run" state write
+lost between an append and the write is not redone (a later run may have written since).
 
 **`retryStep(run, step)`**: for a step that failed for good, timed out, or is asking. `step_reset {by: "retry"}`; the
 step is ready again, its input is resolved again, attempts keep counting, and it gets a fresh retry budget.
