@@ -1,0 +1,200 @@
+// The engine's HTTP API (packages/core/src/contract.ts, "HTTP for the runs UI"), with a cache of the last answers
+// so every screen can show what it had at once and refresh underneath, and keep showing it when offline.
+import type { JournalEntry, Json, RunIndexRow, RunView, Signal } from "@graph-engine/core";
+
+/** A request that got an answer, and the answer was an error. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly where: string; // "GET /v1/runs/run_…"
+  constructor(status: number, code: string, message: string, where: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.where = where;
+  }
+}
+
+/** A request that got no answer: offline, or the engine isn't there. */
+export class OfflineError extends Error {
+  readonly where: string;
+  constructor(where: string, cause: unknown) {
+    super(`No answer from ${where}`, { cause });
+    this.where = where;
+  }
+}
+
+export interface Cached<T> {
+  at: number; // when it was fetched
+  data: T;
+}
+
+const STORE_PREFIX = "graph-runs:v1:";
+
+/** The last answers, in memory and in localStorage (best effort: a full or missing store is fine). */
+class Cache {
+  private mem = new Map<string, Cached<unknown>>();
+  private readonly ns: string;
+  constructor(ns: string) {
+    this.ns = ns;
+  }
+  get<T>(key: string): Cached<T> | undefined {
+    const k = this.ns + key;
+    let v = this.mem.get(k);
+    if (!v) {
+      try {
+        const raw = globalThis.localStorage?.getItem(STORE_PREFIX + k);
+        if (raw) this.mem.set(k, (v = JSON.parse(raw) as Cached<unknown>));
+      } catch {
+        // no storage here
+      }
+    }
+    return v as Cached<T> | undefined;
+  }
+  set<T>(key: string, data: T, persist = true): void {
+    const k = this.ns + key;
+    const v = { at: Date.now(), data };
+    this.mem.set(k, v);
+    if (!persist) return;
+    try {
+      globalThis.localStorage?.setItem(STORE_PREFIX + k, JSON.stringify(v));
+    } catch {
+      // full: keep it in memory only
+    }
+  }
+}
+
+export interface RunDetail {
+  view: RunView;
+  events: JournalEntry[];
+}
+
+export class Client {
+  readonly base: string;
+  readonly cache: Cache;
+  constructor(baseUrl: string) {
+    this.base = baseUrl.replace(/\/+$/, "");
+    this.cache = new Cache(this.base + "|");
+  }
+
+  private url(path: string): string {
+    return `${this.base}/v1${path}`;
+  }
+
+  private async req<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const where = `${method} /v1${path.split("?")[0]}`;
+    let res: Response;
+    try {
+      res = await fetch(this.url(path), {
+        method,
+        headers: body === undefined ? {} : { "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (e) {
+      throw new OfflineError(where, e);
+    }
+    const text = await res.text();
+    let json: unknown;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      throw new ApiError(res.status, "bad_response", `not JSON: ${text.slice(0, 120)}`, where);
+    }
+    if (!res.ok) {
+      const err = (json as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(res.status, err?.code ?? String(res.status), err?.message ?? res.statusText, where);
+    }
+    return json as T;
+  }
+
+  // ---------- reads (cached) ----------
+
+  async listRuns(): Promise<RunIndexRow[]> {
+    // One page of up to 500, failed first: the list filters and searches it in place.
+    const r = await this.req<{ runs: RunIndexRow[]; cursor?: string }>("GET", "/runs?failedFirst=1&limit=500");
+    this.cache.set("runs", r.runs);
+    return r.runs;
+  }
+
+  async getRun(run: string): Promise<RunDetail> {
+    const [view, ev] = await Promise.all([
+      this.req<RunView>("GET", `/runs/${encodeURIComponent(run)}`),
+      this.req<{ events: JournalEntry[] }>("GET", `/runs/${encodeURIComponent(run)}/events?limit=5000`),
+    ]);
+    const d = { view, events: ev.events };
+    this.cache.set(`run:${run}`, d, ev.events.length < 3000);
+    return d;
+  }
+
+  async getView(run: string): Promise<RunView> {
+    return this.req<RunView>("GET", `/runs/${encodeURIComponent(run)}`);
+  }
+
+  async getPayload(run: string, seq: number): Promise<Json> {
+    const p = await this.req<Json>("GET", `/runs/${encodeURIComponent(run)}/payload/${seq}`);
+    this.cache.set(`payload:${run}:${seq}`, p, JSON.stringify(p).length < 50_000);
+    return p;
+  }
+
+  cached<T>(key: string): Cached<T> | undefined {
+    return this.cache.get<T>(key);
+  }
+
+  // ---------- changes ----------
+
+  retry(run: string, step: string) {
+    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/retry`, { step });
+  }
+  reset(run: string, node: string) {
+    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/reset`, { node });
+  }
+  cancel(run: string, reason: string) {
+    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/cancel`, { reason });
+  }
+  signal(run: string, signal: Signal) {
+    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/signal`, signal);
+  }
+
+  // ---------- live ----------
+
+  /**
+   * Follow a run's journal from `after`. Reconnects from the last seq seen when the stream drops.
+   * `onState` says whether it's connected. Returns a stop function.
+   */
+  watch(run: string, after: number, onEntry: (e: JournalEntry) => void, onState: (live: boolean) => void): () => void {
+    let last = after;
+    let es: EventSource | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let delay = 1000;
+    const connect = () => {
+      if (stopped) return;
+      es = new EventSource(this.url(`/runs/${encodeURIComponent(run)}/watch?after=${last}`));
+      es.onopen = () => {
+        delay = 1000;
+        onState(true);
+      };
+      es.onmessage = (m) => {
+        try {
+          const e = JSON.parse(m.data as string) as JournalEntry;
+          if (e.seq <= last) return;
+          last = e.seq;
+          onEntry(e);
+        } catch {
+          // a line that isn't an entry: skip it
+        }
+      };
+      es.onerror = () => {
+        es?.close();
+        onState(false);
+        if (!stopped) timer = setTimeout(connect, (delay = Math.min(delay * 2, 30_000)));
+      };
+    };
+    connect();
+    return () => {
+      stopped = true;
+      es?.close();
+      if (timer) clearTimeout(timer);
+    };
+  }
+}
