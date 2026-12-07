@@ -33,6 +33,9 @@ if (!base) {
 const CHROME = process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+// --trace <file.zip>: a Playwright trace of the whole pass, kept when a check fails (npx playwright show-trace <file>)
+const traceFile = flag("--trace");
+if (traceFile) await page.context().tracing.start({ screenshots: true, snapshots: true });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
 
@@ -48,6 +51,7 @@ async function check(name: string, fn: () => Promise<void>): Promise<void> {
   } catch (e) {
     failures.push(name);
     console.log(`✕ ${name}: ${(e as Error).message.split("\n")[0]}`);
+    if (traceFile) console.log(`  at ${page.url()}`);
   }
 }
 const q = (sel: string) => page.locator(`graph-engine-app ${sel}`);
@@ -311,7 +315,17 @@ await check("a run's status change is spoken (aria-live)", async () => {
     target = { run: r.run, name: s.waitingOn!.match!.name, payload: s.waitingOn!.on === "answer" ? { ...where, choice: "approve" } : { ...where } };
     if (s.waitingOn!.on === "event") break;
   }
-  if (!target) throw new Error("no run waits on an event or an answer");
+  if (!target) {
+    // an earlier pass woke the seed's: start another approval run, which asks again
+    const wfr = await fetch(`${base}/v1/workflows/approval`);
+    if (!wfr.ok) throw new Error("no run waits on an event or an answer");
+    const { graph } = (await wfr.json()) as { graph: unknown };
+    const { run } = (await (await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: "approval", graph, input: { tag: "v2.4.2" } }) })).json()) as { run: string };
+    await until("the approval run to ask", async () => (await api<V>(`/runs/${encodeURIComponent(run)}`)).steps.some((x) => x.status === "waiting" && x.waitingOn?.on === "answer"));
+    const v = await api<V>(`/runs/${encodeURIComponent(run)}`);
+    const w = v.steps.find((x) => x.status === "waiting")!.waitingOn!.match!;
+    target = { run, name: w.name, payload: { ...(w.where ?? {}), choice: "approve" } };
+  }
   await go(`#/runs/${encodeURIComponent(target.run)}`);
   await until("the run", async () => (await count(".head h1")) > 0);
   await page.waitForTimeout(500);
@@ -380,6 +394,7 @@ await check("1 to 5 move between sections", async () => {
   await until("Runs", async () => /#\/runs/.test(page.url()));
 });
 
+if (traceFile) await page.context().tracing.stop(failures.length ? { path: traceFile } : undefined);
 await browser.close();
 mock?.kill();
 console.log(`\n${passed} of ${passed + failures.length} passed${failures.length ? `; failed: ${failures.join(", ")}` : ""}`);
