@@ -42,7 +42,7 @@ export function Panel({ client, view, events, step, segs, items }: Props) {
 
   return (
     <div class="drawer">
-      <div>
+      <section tabIndex={0} aria-label="Selected step">
         <div class="section-label">Selected step</div>
         <h2>{stepTitle(view, step)}</h2>
         {(step.status === "failed" || step.status === "timed_out") && (
@@ -119,7 +119,7 @@ export function Panel({ client, view, events, step, segs, items }: Props) {
             ))}
           </div>
         )}
-      </div>
+      </section>
       <div>
         <div class="section-label">Input</div>
         {started ? <Payload client={client} run={view.index.run} seq={started.seq} /> : <pre class="code note">Not run yet: no input.</pre>}

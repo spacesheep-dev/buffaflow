@@ -129,7 +129,10 @@ export function Shell({ client, theme, phone, route, go }: ShellProps) {
         ))}
       </nav>
       <div class="shell-main">{page}</div>
-      {toast && <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>}
+      {/* always there, so what lands in it is spoken: "Answered “Yes” on …", "Started …" */}
+      <div role="status" aria-live="polite">
+        {toast && <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>}
+      </div>
     </div>
   );
 }

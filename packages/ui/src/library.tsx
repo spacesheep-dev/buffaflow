@@ -1,5 +1,6 @@
 // What the library's pages share: loading with the cache under it, the page frame (top bar, offline banner, foot),
 // and the four states (loading, empty, error, offline).
+import { deepActive } from "./focus.ts";
 import { Fragment, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { OfflineError, type Client } from "./api.ts";
@@ -86,11 +87,17 @@ export function Page(p: {
   const ago = !at ? "" : now - at < 5000 ? "just now" : `${fmtDur(now - at)} ago`;
   const status = offline ? `Offline · last data ${at ? fmtClock(at) : "none"}` : loading ? (at ? `Refreshing · showing ${fmtClockS(at)}` : "Loading…") : at ? `Updated ${ago}` : "";
   const retry = () => p.loads.forEach((l) => l.reload());
+  // The page's body takes focus on arrival, so the arrow keys scroll it and Tab starts from it.
+  // (Not when something in it already has focus: a dialog the page opened with, like Start on #/…/start.)
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => root.current?.focus({ preventScroll: true }), []);
+  const body = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const at = deepActive();
+    if (!at || !root.current?.contains(at)) body.current?.focus({ preventScroll: true });
+  }, []);
   return (
-    <div class={`ge page${p.phone ? " phone" : ""}`} data-theme={p.theme} tabIndex={-1} ref={root} onKeyDown={p.onKey}>
-      <div class="top">
+    <div class={`ge page${p.phone ? " phone" : ""}`} data-theme={p.theme} ref={root} onKeyDown={p.onKey}>
+      <header class="top">
         <nav class={`crumbs${p.crumbs.length > 1 ? " has-up" : ""}`} aria-label="Where you are">
           <span class="ws">aurelio</span>
           {p.crumbs.map((c, i) => (
@@ -108,7 +115,7 @@ export function Page(p: {
         </nav>
         {p.tools}
         {loading && <div class="progress" aria-label="Refreshing" />}
-      </div>
+      </header>
       {offline ? (
         <div class="banner" role="status">
           <span class="dot" style={{ background: "var(--warn)" }} />
@@ -123,8 +130,10 @@ export function Page(p: {
       ) : (
         <div />
       )}
-      <div class="pbody">{p.children}</div>
-      <div class="foot">
+      <main class="pbody" tabIndex={0} ref={body} aria-label={p.crumbs.at(-1)?.label}>
+        {p.children}
+      </main>
+      <footer class="foot">
         {(p.keys ?? []).map(([k, what]) => (
           <span key={what}>
             <kbd>{k}</kbd> {what}
@@ -134,7 +143,7 @@ export function Page(p: {
           <span class="dot" style={{ background: offline ? "var(--warn)" : loading ? "var(--brand)" : "var(--idle)" }} />
           {status}
         </span>
-      </div>
+      </footer>
     </div>
   );
 }

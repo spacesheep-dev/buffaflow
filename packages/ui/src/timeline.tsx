@@ -2,7 +2,7 @@
 import type { RunView } from "@graph-engine/core";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { StepView } from "@graph-engine/core";
-import { busyMs, buildScale, fmtClockS, fmtDur, itemRanges, stateClass, stepTitle, type Row, type Scale, type Seg } from "./model.ts";
+import { busyMs, buildScale, fmtClockS, fmtDur, itemRanges, stateClass, stepTitle, type Row, type Scale, type Seg, statusWord } from "./model.ts";
 
 export interface Selection {
   row: number;
@@ -186,6 +186,7 @@ function Lane({ row, selected, segs, scale, trackPx, name, onPick }: { row: Row;
     <div class={cls} onClick={() => onPick(0)} onMouseEnter={() => setTip(rowTip())} onMouseLeave={() => setTip(null)}>
       <div class="lbl">
         <span class={`dot ${stateClass(row.status)}`} />
+        <span class="sr">{statusWord(row.status)}: </span>
         {row.container ? <b class="t">{row.label}</b> : <span class="t">{row.label}</span>}
         {(row.meta || row.hint) && <span class="k">{row.meta ?? row.hint}</span>}
       </div>

@@ -1,6 +1,7 @@
 // Workflows: the list, one workflow's page with its graph (read-only), and the form that starts a run of it.
 import type { GraphNode, Json, NodeTypeInfo, PortSpec, RunIndexRow, WorkflowSummary } from "@graph-engine/core";
-import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { deepActive, focusables, useFocusTrap } from "./focus.ts";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
 import { GraphCanvas } from "./graph-view.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
@@ -364,7 +365,13 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
   const [bad, setBad] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  useLayoutEffect(() => first.current?.focus(), []);
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, first);
+  // Node types that come after the form opened swap its JSON box for fields: focus goes with them.
+  useEffect(() => {
+    const el = box.current;
+    if (el && !el.contains(deepActive())) (first.current ?? focusables(el)[0])?.focus();
+  }, [fields]);
 
   const input = (): Json => {
     if (!fields) {
@@ -422,7 +429,7 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
 
   return (
     <div class="scrim" onClick={onClose} onKeyDown={onKey}>
-      <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="start-title" onClick={(e) => e.stopPropagation()}>
+      <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="start-title" ref={box} onClick={(e) => e.stopPropagation()}>
         <h2 id="start-title">Start {name}</h2>
         <p>
           {event

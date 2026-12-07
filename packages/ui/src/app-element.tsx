@@ -54,7 +54,9 @@ export class GraphEngineApp extends HTMLElement {
     if (location.hash === hash) return;
     if (replace) {
       history.replaceState(null, "", hash);
-      this.update();
+      // Not now: this comes from a page's effect, mid-commit, and a top-level render() inside Preact's commit mounted
+      // a second copy of the runs screen.
+      queueMicrotask(() => this.update());
     } else location.hash = hash;
   };
 
