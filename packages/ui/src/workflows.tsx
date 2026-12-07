@@ -1,7 +1,7 @@
 // Workflows: the list, one workflow's page with its graph (read-only), and the form that starts a run of it.
 import type { GraphNode, Json, NodeTypeInfo, PortSpec, RunIndexRow, WorkflowSummary } from "@graph-engine/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { deepActive, focusables, useFocusTrap } from "./focus.ts";
+import { deepActive, focusables, trapTab, useFocusTrap } from "./focus.ts";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
 import { GraphCanvas } from "./graph-view.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
@@ -420,6 +420,7 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
   };
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation();
+    trapTab(e, box.current);
     if (e.key === "Escape") onClose();
     else if (e.key === "Enter" && ((e.target as HTMLElement).tagName !== "TEXTAREA" || e.metaKey || e.ctrlKey)) {
       e.preventDefault();

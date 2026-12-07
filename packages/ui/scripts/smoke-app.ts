@@ -5,6 +5,7 @@
 //   with the graphs of scripts/real copied into its workflows folder)
 //   node scripts/smoke-app.ts                                                   (the mock, on a free port)
 import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +19,13 @@ let base = flag("--base") ?? "";
 const wf = flag("--workflow") ?? "Release notes";
 let mock: ReturnType<typeof spawn> | undefined;
 if (!base) {
-  const port = 8900 + Math.floor(Math.random() * 90);
+  // a port the OS says is free: a random one can land on another server on this machine
+  const port = await new Promise<number>((ok) => {
+    const srv = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => ok(port));
+    });
+  });
   mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
   base = `http://localhost:${port}`;
@@ -202,9 +209,16 @@ await check("Start a run, keyboard only: focus stays in the form, Esc closes it,
   await page.keyboard.press("Enter");
   await until("the form", async () => (await count(".dialog")) === 1);
   if (!(await focusIs("*", ".dialog"))) throw new Error("focus didn't move into the form");
+  const seen: string[] = [];
   for (const k of [...Array(14).fill("Tab"), ...Array(5).fill("Shift+Tab")]) {
     await page.keyboard.press(k);
-    if (!(await focusIs("*", ".dialog"))) throw new Error(`${k} took focus out of the form`);
+    const at = await page.evaluate(() => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      return `${el?.tagName.toLowerCase()}${el?.className ? "." + String(el.className).split(" ").join(".") : ""}`;
+    });
+    seen.push(at);
+    if (!(await focusIs("*", ".dialog"))) throw new Error(`${k} took focus out of the form, to ${at} (after ${seen.slice(-4, -1).join(" → ")})`);
   }
   await page.keyboard.press("Escape");
   await until("the form to close", async () => (await count(".dialog")) === 0);
@@ -264,6 +278,25 @@ await check("Waiting on you shows each waiting step with its timer", async () =>
   if (!/(Wakes|Times out) in/.test(await text(".card .timer"))) throw new Error(`timer says "${await text(".card .timer")}"`);
   const nav = await text(".nav-i.on");
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
+});
+
+await check("Waiting on you's JSON form, keyboard only: it takes focus, Esc gives it back", async () => {
+  await go("#/waiting");
+  await until("cards", async () => (await count(".card")) > 0);
+  const opener = () =>
+    page.evaluate(() => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      return !!el?.matches(".choices .btn:not(.ghost)") && /…$/.test((el.textContent ?? "").trim()) ? el.textContent!.trim() : "";
+    });
+  let label = "";
+  for (let i = 0; i < 80 && !(label = await opener()); i++) await page.keyboard.press("Tab");
+  if (!label) throw new Error("Tab never reached a Send… button");
+  await page.keyboard.press("Enter");
+  await until("the form to take focus", async () => focusIs("textarea", ".sigform"), 5000);
+  await page.keyboard.press("Escape");
+  await until("the form to close", async () => (await count(".sigform")) === 0, 5000);
+  await until(`focus back on ${label}`, async () => (await opener()) === label, 5000);
 });
 
 await check("a run's status change is spoken (aria-live)", async () => {

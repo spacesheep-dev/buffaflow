@@ -5,6 +5,7 @@
 //
 // Against a real engine it needs the same runs the mock has (a failed release, a running triage: scripts/real/seed.sh).
 import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +21,13 @@ const W = REAL
   : { release: "Release notes", invoice: "Invoice totals", onboard: "Onboard new member", triage: "Triage new issue" };
 let mock: ReturnType<typeof spawn> | undefined;
 if (!base) {
-  const port = 8900 + Math.floor(Math.random() * 90);
+  // a port the OS says is free: a random one can land on another server on this machine
+  const port = await new Promise<number>((ok) => {
+    const srv = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => ok(port));
+    });
+  });
   mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
   base = `http://localhost:${port}`;
@@ -53,9 +60,14 @@ async function until(p: Page, sel: string, want: string | RegExp, ms = 15000): P
   }
   throw new Error(`${sel}: wanted ${want}, got "${got}"`);
 }
+/** The workflow's newest run (with that status): waits up to 15 s, as the mock's live run has gaps between runs. */
 const runOf = async (workflow: string, status?: string) => {
-  const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}${status ? `&status=${status}` : ""}&limit=1`)).json()) as { runs: Array<{ run: string }> };
-  return r.runs[0]!.run;
+  for (let i = 0; ; i++) {
+    const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}${status ? `&status=${status}` : ""}&limit=1`)).json()) as { runs: Array<{ run: string }> };
+    if (r.runs[0]) return r.runs[0].run;
+    if (i >= 30) throw new Error(`no ${status ?? ""} run of ${workflow}`);
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
 };
 
 await page.goto(`${base}/runs.html?theme=light`);
