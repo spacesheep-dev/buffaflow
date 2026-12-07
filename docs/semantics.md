@@ -16,17 +16,23 @@ is: take the run's lock, bring the state up to the journal, decide, write ONE ap
 2. Every later append is one transaction. A step's closing entry (`step_done`, a final `step_failed`,
    `step_timed_out`) carries in `next` **every step it makes ready**, so no step is ever lost between two appends.
    A step is ready if and only if a `next` lists it (or a `step_reset` names it) and it has not started since.
+   Three kinds of step are never ready and never in a `next`: they start in the transaction that calls for them,
+   with their `step_started` written directly. They are a For each's iterations, Joins, and value nodes (section 3).
 3. In the same transaction the engine keeps going: flow nodes that are ready run at once (their `step_started` and
    `step_done` go in the same append), and host steps that are ready get their `step_started` (if the limiter lets
    them). Then the lock is released and the host is called **outside the lock**, all ready steps at once.
-4. Each host answer is its own transaction: the result, its `next`, and everything from rule 3, in one append.
-   Answers are journaled in the order they arrive; answers that arrive together (the test host always does) are
-   journaled in the order their steps started.
+4. Host answers are journaled in the order they arrive: the result, its `next`, and everything from rule 3, in one
+   append. Answers that arrive while another transaction runs share the next append. Answers that arrive together
+   (the test host's always do) are journaled in the order their steps started.
 5. When no step is open, the same append ends with `run_ended {status: "done"}`. Its `outputs` are the run's state
    fields (omitted when the graph has none).
 6. `start`, `signal`, `cancel`, `wake`, `retryStep` and `resetToNode` return once their own append is durable. They do
-   **not** wait for host calls. `engine.settled(run)` (an extra on the object `createEngine` returns) resolves when
-   the run has nothing in flight in this process: it is parked or ended. It rejects if a store call failed.
+   **not** wait for host calls. Two extras on the object `createEngine` returns: `engine.settled(run?)` resolves when
+   the run (or every run) has nothing in flight in this process, so it is parked or ended, and rejects if a store
+   call failed in the background; `engine.busy(run?)` counts what is in flight. A host call whose attempt has timed
+   out, or whose run has ended, is no longer waited for.
+7. `start` with a start key that is taken returns that run with `existing: true`, and wakes it: if the first start
+   died right after its append, the second one carries the run on.
 
 The run's graph must have exactly one event node, no cycle of execution wires, known node types, a Collect only
 inside a For each, no node both inside and outside a For each body, no side wire into a Join, and no state set from
@@ -83,7 +89,7 @@ A step's `input` holds every port in the node's `values` and every port a data w
    (`step_failed {attempt: 0, message: "missing input <port>"}`), not retried.
 
 **Value nodes** are pulled: when a ready step reads one that has no step yet in its place, the value node's step
-starts first (`step_started`, the host runs it, `step_done` with port `""` and `next: []`), and the reader starts in
+starts first (`step_started` written directly, the host runs it, `step_done` with port `""` and `next: []`), and the reader starts in
 the transaction that finishes its last value. A value runs once per place: every reader there uses the saved result,
 also after a resume a year later. A value node that fails for good fails its readers
 (`step_failed {attempt: 0, message: "input <port>: <step> failed: …"}`).
@@ -119,22 +125,25 @@ Falsy: false, null, 0, `""`, missing. `step_done.port` is the route taken; a rou
 
 **Parallel.** `step_done {port: "*"}`; `next` is every target, in wire order. They run at the same time.
 
-**For each.** `items` must be a list of at most 10,000. `F`: `step_done {port: "each", outputs: {count}, next: the
-first `concurrency` iterations}` (an empty list: `port: "done"`, `next` = what the end starts, below). Each iteration
-`F[i]`: `step_done {port: "each", outputs: {item, index}, next: the body's first steps}`. An iteration is **finished**
-when no non-side step in it (nested ones too) is open. The entry that finishes an iteration lists in its `next` the
-next unstarted iteration; the entry that finishes the last one lists **the end**: the result step of each Collect in
-the body, then `F.done`'s targets. A step failing for good in a body fails the run, unless its `failed` port is wired.
+**For each.** `items` must be a list of at most 10,000. `F` gets its `step_started` and stays open (running) while
+its iterations run. Each iteration `F[i]` is written directly: `step_started {input: {index}}` and `step_done {port:
+"each", outputs: {item, index}, next: the body's first steps}`. The first `concurrency` iterations start with `F`. An
+iteration is **finished** when no non-side step in it (nested ones too) is open; the transaction that finishes one
+starts the next unstarted iteration. The transaction that finishes the last one closes `F`: `step_done {port:
+"done", outputs: {count}, next}`, where `next` is the result step of each Collect in the body, then `F.done`'s
+targets. An empty list closes `F` at once the same way. A step failing for good in a body fails the run, unless its
+`failed` port is wired.
 
-**Collect.** In iteration `i`, `F[i].gather` records `{value}` (`step_done`, `next: []`). After the For each,
-`gather` runs once in `F`'s place: outputs `list` (the values of the iterations that reached it, in index order) and
-`count`, then `then`.
+**Collect.** In iteration `i`, `F[i].gather` records `{value}` (`step_done {port: "", next: []}`). After the For
+each, `gather` runs once in `F`'s place: outputs `list` (the values of the iterations that reached it, in index
+order) and `count`, then `then`.
 
 **Join.** An arrival is a wire into the Join from a step that closed through that port. Mode `all`: the Join runs
 once, when it has at least one arrival and no non-side open step in its place (or nested in it) is upstream of it over
-execution wires. So a Router path that wasn't taken never blocks it. Mode `any`: it runs at its first arrival. Later
-arrivals are dropped. `arrived` lists the input ports that arrived, in order. The Join's id is in the `next` of the
-entry that made it ready.
+execution wires. So a Router path that wasn't taken never blocks it, and a For each upstream is waited for (it is open
+until its last iteration finishes). Mode `any`: it runs at its first arrival. Later arrivals are dropped. `arrived`
+lists the input ports that arrived, in order. A Join's `step_started` is written directly, in the transaction that
+made it ready.
 
 **Wait.** `until` (ms, or an RFC 3339 text) or `duration`: `step_waiting {wait: {on: "time", until}, deadline: until}`,
 and at the first wake at or after it, `step_done {port: "then"}`. With `event`: `step_waiting {wait: {on: "event",
@@ -162,12 +171,14 @@ match: {name: event, where}, timeout}}`; a matching signal or the deadline close
   event"}` (section 6, no retry).
 
 **Signals.** `signal` writes `signal_received` unless that `id` is already in the journal (then nothing is written).
-It goes to the first waiting step, in start order, that it matches. If none does it stays in the journal, and each
+It goes to the first waiting step that it matches, in the order they began to wait. If none does it stays in the journal, and each
 step that starts waiting later first looks through the untaken signals, oldest first. A signal is taken by one step
 only. A signal to an ended run is dropped; to an unknown run, `signal` throws.
 
-**Limiter.** A host step asks `limiter.acquire(scope, node.type)` before its `step_started`. Refused: nothing is
-written, the step stays ready, and the run wakes at `retryAt`. The slot is released when the host call returns.
+**Limiter.** A host step asks `limiter.acquire(scope, node.type)` before each attempt's `step_started`. Refused:
+nothing is written, the step stays ready (or waiting to retry), and the run wakes at `retryAt`. The slot is released
+when the host call returns. A resumed call and a call made again after a restart don't ask: they continue a start
+that was already let through. The limiter is not in the journal, so it is the one thing a replay can't reproduce.
 
 ## 6. Failure: retries, timeout, the error port, unknown outcome
 
@@ -207,11 +218,18 @@ timer to the earliest of: a wait's deadline, a running attempt's deadline, a `re
 clears it. Two processes waking the same run may both call the host for the same attempt: the key makes that safe,
 and only the first answer is journaled.
 
+**After a restart** the first transaction on a run also repairs what a crash can leave behind: the index row is
+written again if it doesn't match the journal, the timer is set again, and for an ended run `host.cancelJob` is
+called again for every `job_cancel_requested`. Not repaired: a run's `workflow` name lives only in its index row
+(`run_started` has no field for it), so a crash between a run's first append and its first index write loses it; and
+an "every run" state write lost the same way is not redone (a later run may have written since).
+
 **`retryStep(run, step)`**: for a step that failed for good, timed out, or is asking. `step_reset {by: "retry"}`; the
 step is ready again, its input is resolved again, attempts keep counting, and it gets a fresh retry budget.
 **`resetToNode(run, node)`** (a node outside any For each): `step_reset {by: "reset"}`; that step and every step of
-every node downstream of it (execution wires, bodies, Collect results, and value nodes that read any of them) is
-forgotten and its key gets a new `#n`; state fields and taken signals are not undone. Both calls reopen an ended run:
+every node downstream of it (bodies, Collect results and value nodes included) is
+forgotten and its key gets a new `#n`; state fields and taken signals are not undone. Downstream here means over
+any wire, execution or data (not through state), so a replay needs only the graph to know what a reset forgot. Both calls reopen an ended run:
 a journal can hold more than one `run_ended`, and the last one counts. Steps that were open when the run ended are
 open again as they were.
 
@@ -245,8 +263,10 @@ change; the host can refuse a step.
 }
 ```
 
-An answer is a `StepResult`, or `{"echo": true}` (done, outputs = input), or `{"throw": "message"}`. No answer: done
-with `{}`. The clock starts at 1767225600000 and moves only on `advance`, which also fires due wakes. `restart` drops
+An answer is a `StepResult`, or `{"echo": true}` (done, outputs = input), `{"throw": "message"}`, or `{"hang": true}`
+(never answers: the attempt has to time out). No answer: done with `{}`; for a resumed call past the end of its list,
+done with the signal's payload as outputs and its `port` (or port `timeout` for a deadline). The same key, attempt
+and resume always get the same answer, as a real host must. The clock starts at 1767225600000 and moves only on `advance`, which also fires due wakes. `restart` drops
 the engine's memory and wakes the run from its journal. After the script, timers are run until the run ends or nothing
 is scheduled. Run ids count up: `run_00000000000000000000000001`. `testdata/golden/<name>.jsonl` is `exportJournal`'s
 output.
