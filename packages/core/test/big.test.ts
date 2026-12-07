@@ -1,7 +1,7 @@
 // Big runs: the journal's cap, pages of events and of the export, and payloads the state leaves in the journal.
 import { describe, expect, it } from "vitest";
 import {
-  EVENTS_PAGE_MAX, MAX_JOURNAL_ENTRIES, FakeClock, InJournal, createEngine, createMemoryBackend, replay, testNodeTypes,
+  EVENTS_PAGE_MAX, MAX_ITEMS_BYTES, MAX_JOURNAL_ENTRIES, FakeClock, InJournal, createEngine, createMemoryBackend, replay, testNodeTypes,
   type Engine, type Graph, type StepRequest, type StepResult,
 } from "../src/index.ts";
 
@@ -12,7 +12,7 @@ const wire = (from: string, to: string) => {
 const graph = (nodes: { id: string; type?: string; values?: Record<string, unknown> }[], wires: string[]): Graph =>
   ({ version: "1", nodes: nodes.map((n) => ({ type: "test.action", ...n })), wires: wires.map((w) => wire(...(w.split(" -> ") as [string, string]))) }) as unknown as Graph;
 
-function setup(runStep: (req: StepRequest) => Promise<StepResult> | StepResult, more: { maxJournalEntries?: number } = {}) {
+function setup(runStep: (req: StepRequest) => Promise<StepResult> | StepResult, more: { maxJournalEntries?: number; maxItemsBytes?: number } = {}) {
   const b = createMemoryBackend({});
   const calls: StepRequest[] = [];
   const cancelled: string[] = [];
@@ -40,7 +40,7 @@ describe("the journal's cap", () => {
     await t.engine.settled();
     const journal = await t.b.store.read(run);
     const end = journal[journal.length - 1]!;
-    expect(end).toMatchObject({ type: "run_ended", status: "failed" });
+    expect(end).toMatchObject({ type: "run_ended", status: "failed", code: "journal_full" });
     expect((end as { reason: string }).reason).toMatch(/^journal_full: the run's journal has \d+ entries; the most is 60\b/);
     // At most one transaction past the cap: here 4 iterations at a time, a few entries each.
     expect(journal.length).toBeGreaterThanOrEqual(60);
@@ -71,6 +71,119 @@ describe("the journal's cap", () => {
     await t.engine.settled();
     expect((await t.b.store.getIndex(run))!.status).toBe("failed");
     expect(t.cancelled).toEqual(["job_1"]);
+  });
+});
+
+const ending = async (t: ReturnType<typeof setup>, run: string) => {
+  const journal = await t.b.store.read(run);
+  return journal[journal.length - 1] as { type: string; status: string; code?: string; reason?: string };
+};
+
+describe("a For each's items", () => {
+  const big = (n: number, chars: number) => ({ items: Array.from({ length: n }, (_, i) => ({ i, text: "x".repeat(chars) })) });
+
+  it("may take 8 MB unless the host says otherwise", () => {
+    expect(MAX_ITEMS_BYTES).toBe(8 * 1024 * 1024);
+  });
+
+  it("over the limit fail the run with items_too_big, before any item starts, and the list isn't held", async () => {
+    const t = setup(() => ({ done: {} }), { maxItemsBytes: 64 * 1024 });
+    const { run } = await t.engine.start({ scope: "s", graph: loop, input: big(100, 1024) });
+    await t.engine.settled();
+    const end = await ending(t, run);
+    expect(end).toMatchObject({ type: "run_ended", status: "failed", code: "items_too_big" });
+    expect(end.reason).toMatch(/^each: items_too_big: items is over 64 KB; .* Pass references/);
+    expect(t.calls.length).toBe(0);
+    const journal = await t.b.store.read(run);
+    expect(journal.some((e) => e.type === "step_started" && e.step.startsWith("each["))).toBe(false);
+    expect(journal.find((e) => e.type === "step_failed")).toMatchObject({ step: "each", then: { runFails: true } });
+    const st = replay(journal);
+    expect(st.ended).toMatchObject({ status: "failed" });
+    expect(st.steps.get("each")!.items).toBeUndefined();
+    // A new engine (a restart) leaves the ended run as it is.
+    const again = t.make();
+    await again.wake(run);
+    await again.settled();
+    expect((await t.b.store.read(run)).length).toBe(journal.length);
+  });
+
+  it("under the limit run as before", async () => {
+    const t = setup(() => ({ done: {} }), { maxItemsBytes: 64 * 1024 });
+    const { run } = await t.engine.start({ scope: "s", graph: loop, input: big(50, 1024) });
+    await t.engine.settled();
+    expect(await ending(t, run)).toMatchObject({ status: "done" });
+    expect(t.calls.length).toBe(101);
+  });
+
+  it("600 items of 16 KB (9.6 MB) are over the default; 400 (6.4 MB) are not", async () => {
+    const t = setup(() => ({ done: {} }));
+    const over = await t.engine.start({ scope: "s", graph: loop, input: big(600, 16 * 1024) });
+    const under = await t.engine.start({ scope: "s", graph: loop, input: big(400, 16 * 1024) });
+    await t.engine.settled();
+    expect(await ending(t, over.run)).toMatchObject({ status: "failed", code: "items_too_big" });
+    expect((await ending(t, over.run)).reason).toContain("items is over 8 MB");
+    expect(await ending(t, under.run)).toMatchObject({ status: "done" });
+  });
+
+  it("go to the For each's failed port when it is wired, and the run carries on", async () => {
+    const g = graph(
+      [{ id: "ev", type: "test.event" }, { id: "each", type: "flow.for_each" }, { id: "a" }, { id: "caught" }],
+      ["ev.then -> each.run", "ev.items -> each.items", "each.each -> a.run", "each.failed -> caught.run"],
+    );
+    const t = setup(() => ({ done: {} }), { maxItemsBytes: 64 * 1024 });
+    const { run } = await t.engine.start({ scope: "s", graph: g, input: big(100, 1024) });
+    await t.engine.settled();
+    expect(await ending(t, run)).toMatchObject({ status: "done" });
+    expect(t.calls.map((c) => c.step)).toEqual(["caught"]);
+  });
+});
+
+describe("run_ended.code", () => {
+  const one = (node: Record<string, unknown> = {}) => graph([{ id: "ev", type: "test.event" }, { id: "a", ...node }], ["ev.then -> a.run"]);
+
+  it("is step_failed when a step fails for good", async () => {
+    const t = setup(() => ({ failed: { message: "boom", retryable: false } }));
+    const { run } = await t.engine.start({ scope: "s", graph: one() });
+    await t.engine.settled();
+    expect(await ending(t, run)).toMatchObject({ status: "failed", code: "step_failed", reason: "a: boom" });
+  });
+
+  it("is timed_out when a step's last attempt times out", async () => {
+    const t = setup(() => new Promise<StepResult>(() => {}));
+    const { run } = await t.engine.start({ scope: "s", graph: one({ timeout: "10s" }) });
+    (t.b.clock as FakeClock).advance(11_000);
+    await t.engine.wake(run);
+    expect(await ending(t, run)).toMatchObject({ status: "failed", code: "timed_out", reason: "a: timed out after 10s" });
+  });
+
+  it("is timed_out when a wait with no timeout port runs out", async () => {
+    const t = setup(() => ({ done: {} }));
+    const g = graph([{ id: "ev", type: "test.event" }, { id: "w", type: "flow.wait", values: { event: "go", timeout: "1h" } }], ["ev.then -> w.run"]);
+    const { run } = await t.engine.start({ scope: "s", graph: g });
+    await t.engine.settled();
+    (t.b.clock as FakeClock).advance(3_600_001);
+    await t.engine.wake(run);
+    await t.engine.settled();
+    expect(await ending(t, run)).toMatchObject({ status: "failed", code: "timed_out", reason: "w: timed out waiting on event" });
+  });
+
+  it("is too_many_items for a list longer than a For each takes", async () => {
+    const t = setup(() => ({ done: {} }));
+    const { run } = await t.engine.start({ scope: "s", graph: loop, input: items(10_001) });
+    await t.engine.settled();
+    expect(await ending(t, run)).toMatchObject({ status: "failed", code: "too_many_items" });
+  });
+
+  it("is unset on a run that is done or cancelled", async () => {
+    const t = setup(() => ({ done: {} }));
+    const done = await t.engine.start({ scope: "s", graph: one() });
+    await t.engine.settled();
+    expect(await ending(t, done.run)).not.toHaveProperty("code");
+    const t2 = setup(() => new Promise<StepResult>(() => {}));
+    const stopped = await t2.engine.start({ scope: "s", graph: one() });
+    await t2.engine.cancel(stopped.run, "stop");
+    expect(await ending(t2, stopped.run)).toMatchObject({ status: "cancelled", reason: "stop" });
+    expect(await ending(t2, stopped.run)).not.toHaveProperty("code");
   });
 });
 

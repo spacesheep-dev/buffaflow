@@ -4,4 +4,4 @@
 {"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["strict"]}
 {"seq":4,"at":1767225600000,"type":"step_started","step":"strict","node":"strict","input":{},"key":"run_00000000000000000000000001/strict","attempt":1}
 {"seq":5,"at":1767225600000,"type":"step_failed","step":"strict","attempt":1,"message":"bad request","then":{"runFails":true}}
-{"seq":6,"at":1767225600000,"type":"run_ended","status":"failed","reason":"strict: bad request"}
+{"seq":6,"at":1767225600000,"type":"run_ended","status":"failed","reason":"strict: bad request","code":"step_failed"}

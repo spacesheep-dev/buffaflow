@@ -5,7 +5,7 @@ import type {
   StepId, StepRequest, StepResult, StepView, Telemetry, TelemetryAttrs, TraceContext, WaitSpec,
 } from "./contract.ts";
 import { ConflictError, EVENTS_PAGE_MAX, JOURNAL_FORMAT, MAX_JOURNAL_ENTRIES, STORE_INLINE_LIMIT } from "./contract.ts";
-import { MAX_ITEMS, targets, type DataWire, type NodePlan } from "./plan.ts";
+import { MAX_ITEMS, MAX_ITEMS_BYTES, targets, type DataWire, type NodePlan } from "./plan.ts";
 import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, staysInJournal, targetScope, InJournal, type RunState, type Step, type Stored } from "./state.ts";
 import { ATTR, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, countEntries, hrNow, runAttrs } from "./telemetry.ts";
 import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
@@ -13,6 +13,8 @@ import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isB
 export interface CoreOptions {
   /** Runs whose state is kept in memory between calls (the rest are replayed when next touched). Default 256. */
   maxCachedRuns?: number;
+  /** The most a For each's items may take as JSON, in bytes; over it the run fails with code "items_too_big". Default MAX_ITEMS_BYTES (8 MB). */
+  maxItemsBytes?: number;
 }
 
 export interface Engine extends EngineApi {
@@ -28,6 +30,7 @@ const ASK_TIMEOUT = "7d";
 const ASK_MS = 7 * 86_400_000;
 const EMPTY: StepId[] = [];
 const NO_INPUT: Record<string, Json> = {};
+const sizeText = (bytes: number): string => (bytes >= 1024 * 1024 ? `${+(bytes / (1024 * 1024)).toFixed(1)} MB` : `${+(bytes / 1024).toFixed(1)} KB`);
 const DECISIONS = new Set<Json | undefined>(["retry", "skip", "fail"]);
 
 interface Call {
@@ -93,6 +96,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   const tel: Telemetry | undefined = opts.telemetry;
   const maxCached = opts.maxCachedRuns ?? 256;
   const maxEntries = opts.maxJournalEntries ?? MAX_JOURNAL_ENTRIES;
+  const maxItemsBytes = opts.maxItemsBytes ?? MAX_ITEMS_BYTES;
   const nodeTypes = (name: string) => host.nodeType(name);
   const runtimes = new Map<RunId, Runtime>();
   const blobs = new Map<string, Json>();
@@ -308,7 +312,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   /**
    * The journal's cap: a run whose journal has reached it fails here, at the end of the transaction that reached
-   * it, with reason "journal_full: ...". So a journal ends at most one transaction (and the run's ending) past the
+   * it, with code "journal_full" (and a reason that starts with it). So a journal ends at most one transaction (and the run's ending) past the
    * cap. Host calls this transaction decided on aren't made: the run is over.
    */
   async function capJournal(ctx: Ctx): Promise<void> {
@@ -318,7 +322,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     for (const r of ctx.acquired) await r().catch(() => {});
     ctx.calls.length = 0;
     ctx.acquired.length = 0;
-    endRun(ctx, "failed", `journal_full: the run's journal has ${st.seq} entries; the most is ${maxEntries}. Split the work over more runs.`);
+    endRun(ctx, "failed", `journal_full: the run's journal has ${st.seq} entries; the most is ${maxEntries}. Split the work over more runs.`, "journal_full");
   }
 
   /** The append, in its span; once it is durable, the metrics the transaction decided. */
@@ -523,7 +527,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     const { st, rt } = ctx;
     if (st.ended) return;
     if (st.plan.error) {
-      endRun(ctx, "failed", `the graph can't run any more: ${st.plan.error}`);
+      endRun(ctx, "failed", `the graph can't run any more: ${st.plan.error}`, "graph_invalid");
       return;
     }
     rt.limiterAt = undefined;
@@ -563,7 +567,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             ctx.rt.inflight.delete(step.id);
             drop(ctx.rt, late);
             if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
-            await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
+            await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false, "timed_out");
           } else {
             // Nobody here is waiting for this call: it was lost with its process (a crash, a deploy). That is not
             // the step's failure. It runs again (same key), a few times more than its retries allow at most.
@@ -574,7 +578,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
               emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message: INTERRUPTED, then: { retryAt: now } });
             } else {
               if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
-              await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false);
+              await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false, "timed_out");
             }
           }
         }
@@ -591,7 +595,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             ctx.closers.push(step);
           } else {
             emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: null, next: EMPTY });
-            failFinal(ctx, step, `timed out waiting on ${step.wait?.on ?? "event"}`);
+            failFinal(ctx, step, `timed out waiting on ${step.wait?.on ?? "event"}`, step.attempt, "timed_out");
           }
         } else {
           // A host step: it runs again with resume {timedOut}, and its answer closes it.
@@ -866,7 +870,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
   }
 
-  async function failAttempt(ctx: Ctx, step: Step, message: string, retryable: boolean, unknownOutcome: boolean): Promise<void> {
+  async function failAttempt(ctx: Ctx, step: Step, message: string, retryable: boolean, unknownOutcome: boolean, code: string = "step_failed"): Promise<void> {
     const { st, now } = ctx;
     ctx.progress = true;
     if (unknownOutcome) {
@@ -884,11 +888,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       if (retryAt <= now) ctx.dueNow = true;
       return;
     }
-    failFinal(ctx, step, message);
+    failFinal(ctx, step, message, step.attempt, code);
   }
 
-  /** Failed for good: the `failed` port if it is wired, nothing more for a side step or a value, else the run fails. */
-  function failFinal(ctx: Ctx, step: Step, message: string, attempt: number = step.attempt): void {
+  /**
+   * Failed for good: the `failed` port if it is wired, nothing more for a side step or a value, else the run fails,
+   * with `code` as the run_ended's code.
+   */
+  function failFinal(ctx: Ctx, step: Step, message: string, attempt: number = step.attempt, code: string = "step_failed"): void {
     const { st, now } = ctx;
     ctx.progress = true;
     if (targets(step.plan, "failed").length) {
@@ -899,11 +906,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       ctx.closers.push(step);
     } else {
       emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt, message, then: { runFails: true } });
-      endRun(ctx, "failed", `${step.id}: ${message}`);
+      endRun(ctx, "failed", `${step.id}: ${message}`, code);
     }
   }
 
-  function endRun(ctx: Ctx, status: "done" | "failed" | "cancelled", reason: string | undefined): void {
+  function endRun(ctx: Ctx, status: "done" | "failed" | "cancelled", reason: string | undefined, code?: string): void {
     const { st, now } = ctx;
     for (const step of st.waiting) {
       const job = step.wait?.job;
@@ -912,6 +919,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       ctx.cancels.push({ run: st.run, step: step.id, job, key: stepKey(st.run, step) });
     }
     const e: JournalEntry = { seq: st.seq + 1, at: now, type: "run_ended", status };
+    if (code !== undefined) e.code = code;
     if (reason !== undefined) e.reason = reason;
     if (status === "done" && st.plan.fields.size) {
       const outputs: Record<string, Json> = {};
@@ -1038,7 +1046,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       case "for_each": {
         const items = input.items;
         if (!Array.isArray(items)) return failFinal(ctx, step, "items is not a list");
-        if (items.length > MAX_ITEMS) return failFinal(ctx, step, `items has ${items.length} entries; the most is ${MAX_ITEMS}`);
+        if (items.length > MAX_ITEMS) return failFinal(ctx, step, `items has ${items.length} entries; the most is ${MAX_ITEMS}`, step.attempt, "too_many_items");
+        // The list is held while the For each runs, so its size is capped: big items go as references.
+        if (jsonOver(items, maxItemsBytes)) {
+          return failFinal(ctx, step, `items_too_big: items is over ${sizeText(maxItemsBytes)}; a For each holds its whole list while it runs. Pass references (ids, keys or URLs) as the items and load each one in the step that uses it.`, step.attempt, "items_too_big");
+        }
         step.items = items;
         if (items.length === 0) return finishForEach(ctx, step, 0);
         const first = Math.min(plan.concurrency, items.length);
@@ -1277,7 +1289,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           rt.timerAt = null;
           rt.cold = false;
           try {
-            if (st.plan.error) endRun(ctx, "failed", st.plan.error);
+            if (st.plan.error) endRun(ctx, "failed", st.plan.error, "graph_invalid");
             else {
               let shared: Record<string, Json> | undefined;
               for (const [name, f] of st.plan.fields) {

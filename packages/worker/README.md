@@ -85,7 +85,8 @@ workerd doesn't enforce the 128 MB):
 | 10,000 items x 10 steps | stopped at 200,025, `journal_full` | 35 MB | ~44 MB | 365 ms | 193 ms, 14 MB | 697 ms, 41 pages | 433 ms, 28 MB |
 | 2,000 items x 4 steps, 15 KB out of and into each | 20,007 | 220 MB | ~4 MB | 135 ms | 17 ms, 1.4 MB | 358 ms, 51 pages | 1,196 ms, 203 MB |
 
-One For each takes at most 10,000 items, so a loop of 9 steps an item is the longest that fits one run; split longer
+One For each takes at most 10,000 items and 8 MB of items (over it the run fails with code `items_too_big`: pass
+references), so a loop of 9 steps an item is the longest that fits one run; split longer
 work over more runs. Not measured: a deployed Worker, where the 128 MB is enforced.
 
 ## Not done here
