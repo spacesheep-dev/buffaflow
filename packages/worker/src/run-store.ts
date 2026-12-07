@@ -1,0 +1,161 @@
+import { ConflictError } from "@graph-engine/core";
+import type { BlobRef, JournalEntry, Json, NewEntry, RunId, RunIndexRow } from "@graph-engine/core";
+
+/** SQLite in a Durable Object keeps a value up to 2 MB: blobs are kept in parts below that. */
+const BLOB_PART = 1024 * 1024;
+
+/**
+ * One run's journal, blobs and index row, on its Durable Object's own SQLite. Synchronous underneath: a Durable
+ * Object's SQLite calls don't yield, so an append is atomic and nothing else runs in the middle of one.
+ * Everything that spans runs (the index, start keys, shared state) is the RunObject's, through the scope's IndexObject.
+ */
+export class RunSql {
+  private sql: SqlStorage;
+  private storage: DurableObjectStorage;
+
+  constructor(storage: DurableObjectStorage) {
+    this.storage = storage;
+    this.sql = storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, type TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS blobs (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (id, part));
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS index_row (run TEXT PRIMARY KEY, row TEXT NOT NULL, rev INTEGER NOT NULL, pushed INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS node_types (name TEXT PRIMARY KEY, info TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+    `);
+  }
+
+  // ---------- meta ----------
+
+  get(k: string): string | undefined {
+    return this.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v;
+  }
+
+  getNum(k: string): number | undefined {
+    const v = this.get(k);
+    return v === undefined ? undefined : Number(v);
+  }
+
+  set(k: string, v: string | number): void {
+    this.sql.exec("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, String(v));
+  }
+
+  del(k: string): void {
+    this.sql.exec("DELETE FROM meta WHERE k = ?", k);
+  }
+
+  // ---------- journal ----------
+
+  lastSeq(): number {
+    return this.sql.exec<{ n: number | null }>("SELECT max(seq) AS n FROM journal").one().n ?? 0;
+  }
+
+  /** All or none; ConflictError when the journal isn't at expectSeq. */
+  append(run: RunId, entries: NewEntry[], expectSeq: number): JournalEntry[] {
+    return this.storage.transactionSync(() => {
+      const actual = this.lastSeq();
+      if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
+      const written: JournalEntry[] = [];
+      let seq = expectSeq;
+      for (const e of entries) {
+        seq++;
+        const entry = { ...e, seq } as JournalEntry;
+        this.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (?, ?, ?, ?)", seq, entry.type, entry.at, JSON.stringify(entry));
+        written.push(entry);
+      }
+      return written;
+    });
+  }
+
+  read(afterSeq = 0, limit?: number): JournalEntry[] {
+    const rows =
+      limit === undefined
+        ? this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq", afterSeq)
+        : this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq LIMIT ?", afterSeq, limit);
+    return rows.toArray().map((r) => JSON.parse(r.body) as JournalEntry);
+  }
+
+  first(): JournalEntry | undefined {
+    return this.read(0, 1)[0];
+  }
+
+  // ---------- blobs ----------
+
+  async putBlob(data: Uint8Array): Promise<BlobRef> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    const id = "sha256:" + [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const have = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM blobs WHERE id = ?", id).one().n;
+    if (have === 0) {
+      this.storage.transactionSync(() => {
+        for (let i = 0, part = 0; i < data.length || part === 0; i += BLOB_PART, part++) {
+          this.sql.exec("INSERT INTO blobs (id, part, bytes) VALUES (?, ?, ?)", id, part, data.slice(i, i + BLOB_PART));
+        }
+      });
+    }
+    return { blob: id, bytes: data.length };
+  }
+
+  getBlob(ref: BlobRef): Uint8Array {
+    const parts = this.sql
+      .exec<{ bytes: ArrayBuffer }>("SELECT bytes FROM blobs WHERE id = ? ORDER BY part", ref.blob)
+      .toArray()
+      .map((r) => new Uint8Array(r.bytes));
+    if (parts.length === 0) throw new Error(`blob ${ref.blob} not found`);
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  }
+
+  // ---------- the run's index row, and its outbox to the scope's IndexObject ----------
+
+  /** Keep the row and mark it unpushed. Returns its rev. */
+  putIndex(row: RunIndexRow): number {
+    const rev = (this.sql.exec<{ rev: number }>("SELECT rev FROM index_row WHERE run = ?", row.run).toArray()[0]?.rev ?? 0) + 1;
+    this.sql.exec(
+      `INSERT INTO index_row (run, row, rev, pushed) VALUES (?, ?, ?, 0)
+       ON CONFLICT (run) DO UPDATE SET row = excluded.row, rev = excluded.rev, pushed = 0`,
+      row.run,
+      JSON.stringify(row),
+      rev,
+    );
+    return rev;
+  }
+
+  getIndex(run: RunId): RunIndexRow | undefined {
+    const r = this.sql.exec<{ row: string }>("SELECT row FROM index_row WHERE run = ?", run).toArray()[0];
+    return r ? (JSON.parse(r.row) as RunIndexRow) : undefined;
+  }
+
+  unpushed(): { row: RunIndexRow; rev: number } | undefined {
+    const r = this.sql.exec<{ row: string; rev: number }>("SELECT row, rev FROM index_row WHERE pushed = 0 LIMIT 1").toArray()[0];
+    return r ? { row: JSON.parse(r.row) as RunIndexRow, rev: r.rev } : undefined;
+  }
+
+  markPushed(run: RunId, rev: number): void {
+    this.sql.exec("UPDATE index_row SET pushed = 1 WHERE run = ? AND rev = ?", run, rev);
+  }
+
+  // ---------- node types ----------
+
+  nodeTypes(): Map<string, { info: Json; fetchedAt: number }> {
+    const out = new Map<string, { info: Json; fetchedAt: number }>();
+    for (const r of this.sql.exec<{ name: string; info: string; fetched_at: number }>("SELECT * FROM node_types")) {
+      out.set(r.name, { info: JSON.parse(r.info) as Json, fetchedAt: r.fetched_at });
+    }
+    return out;
+  }
+
+  putNodeType(name: string, info: Json, at: number): void {
+    this.sql.exec(
+      `INSERT INTO node_types (name, info, fetched_at) VALUES (?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET info = excluded.info, fetched_at = excluded.fetched_at`,
+      name,
+      JSON.stringify(info),
+      at,
+    );
+  }
+}

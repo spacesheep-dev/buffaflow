@@ -1,0 +1,78 @@
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import type { JournalEntry, RunView } from "@graph-engine/core";
+import { engine, asking, chain, untilStatus } from "./helpers.ts";
+
+const http = (path: string, init?: RequestInit) => engine.fetch(new Request(`https://engine${path}`, init));
+const post = (path: string, body: unknown) =>
+  http(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+
+describe("the runs UI's HTTP routes, through the service binding", () => {
+  it("starts, lists, reads and exports a run", async () => {
+    const res = await post("/v1/runs", { scope: "space_http", workflow: "wf_http", graph: chain, input: { x: 1 } });
+    expect(res.status).toBe(200);
+    const { run } = (await res.json()) as { run: string };
+    await untilStatus(run, ["done"]);
+
+    const view = (await (await http(`/v1/runs/${run}`)).json()) as RunView;
+    expect(view.index.status).toBe("done");
+
+    const { events } = (await (await http(`/v1/runs/${run}/events?after=1&limit=2`)).json()) as { events: JournalEntry[] };
+    expect(events.map((e) => e.seq)).toEqual([2, 3]);
+
+    const started = view.steps.find((s) => s.step === "b")!;
+    expect(await (await http(`/v1/runs/${run}/payload/${started.firstSeq}`)).json()).toEqual({ a: 1, b: 2 });
+
+    const journal = await http(`/v1/runs/${run}/journal`);
+    expect(journal.headers.get("content-type")).toBe("application/x-ndjson");
+    const lines = (await journal.text()).trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines[0]).toEqual({ format: 1, run });
+    expect(lines.length - 1).toBe(view.lastSeq);
+
+    let list: { runs: { run: string }[] } = { runs: [] };
+    for (let i = 0; i < 100 && !list.runs.some((r) => r.run === run); i++) {
+      list = (await (await http(`/v1/runs?scope=space_http&workflow=wf_http&status=done,failed&failedFirst=1`)).json()) as typeof list;
+    }
+    expect(list.runs.map((r) => r.run)).toContain(run);
+  });
+
+  it("streams a run's entries as server-sent events, through a signal to the end", async () => {
+    const { run } = (await (await post("/v1/runs", { scope: "space_http", graph: asking })).json()) as { run: string };
+    await untilStatus(run, ["waiting"]);
+    const res = await http(`/v1/runs/${run}/watch?after=0`);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect((await post(`/v1/runs/${run}/signal`, { id: "s1", name: "answer", payload: { step: "ask", text: "ok" } })).status).toBe(200);
+
+    const text = await res.text(); // ends after run_ended
+    const entries = text.split("\n\n").filter((b) => b.includes("data: ")).map((b) => JSON.parse(b.split("data: ")[1]!) as JournalEntry);
+    expect(entries[0]!.seq).toBe(1);
+    expect(entries.map((e) => e.seq)).toEqual(entries.map((_, i) => i + 1));
+    expect(entries.at(-1)!.type).toBe("run_ended");
+    expect(text).toMatch(/^: watching\n\nid: 1\n/);
+  });
+
+  it("answers errors as {error: {code, message}}", async () => {
+    const cases: [Response, number][] = [
+      [await http("/v1/runs"), 400], // no scope
+      [await post("/v1/runs", { graph: chain }), 400], // no scope
+      [await post("/v1/runs", "nope"), 400],
+      [await http("/v1/runs/run_00000000000000000000000000"), 404],
+      [await http("/v1/runs/not-a-run"), 404],
+      [await http("/v1/nothing"), 404],
+      [await http("/v1/runs?scope=s&status=bogus"), 400],
+      [await post("/v1/runs/run_00000000000000000000000000/retry", {}), 400],
+    ];
+    for (const [res, status] of cases) {
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as { error: { code: string; message: string } };
+      expect(typeof body.error.code).toBe("string");
+      expect(typeof body.error.message).toBe("string");
+    }
+  });
+
+  it("has no public route", async () => {
+    const { exports } = await import("cloudflare:workers");
+    const res = await (exports as unknown as { default: Fetcher }).default.fetch("https://engine/v1/runs?scope=s");
+    expect(res.status).toBe(404);
+  });
+});

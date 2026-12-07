@@ -181,6 +181,7 @@ export type JournalEntry = EntryBase &
         format: number; // JOURNAL_FORMAT
         run: RunId;
         scope: string;
+        workflow?: string; // the start call's workflow, so the index row is rebuilt from the journal alone
         graph: Graph; // pinned: the whole graph, not a reference
         input: Json | BlobRef;
         startKey?: string;

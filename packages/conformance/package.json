@@ -15,5 +15,8 @@
   },
   "peerDependencies": {
     "vitest": "*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2"
   }
 }

@@ -2,6 +2,7 @@
 // ids that count up. For unit tests, the golden journals, and as the reference the other stores are checked against.
 import type { BlobRef, Clock, Ids, JournalEntry, Json, Limiter, ListRunsQuery, Lock, NewEntry, RunId, RunIndexRow, RunStore, Timer } from "./contract.ts";
 import { ConflictError } from "./contract.ts";
+import { platform } from "./util.ts";
 
 /** 2026-01-01T00:00:00Z: where a fake clock starts unless told otherwise. */
 export const T0 = 1767225600000;
@@ -39,7 +40,7 @@ export function ulidIds(clock: Clock): Ids {
         head = CROCKFORD[t % 32]! + head;
         t = Math.floor(t / 32);
       }
-      const rand = crypto.getRandomValues(new Uint8Array(16));
+      const rand = platform.crypto.getRandomValues(new Uint8Array(16));
       let tail = "";
       for (let i = 0; i < 16; i++) tail += CROCKFORD[rand[i]! % 32];
       return "run_" + head + tail;
@@ -48,7 +49,7 @@ export function ulidIds(clock: Clock): Ids {
 }
 
 async function sha256(data: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>));
+  const digest = new Uint8Array(await platform.crypto.subtle.digest("SHA-256", data));
   let hex = "";
   for (let i = 0; i < digest.length; i++) hex += digest[i]!.toString(16).padStart(2, "0");
   return "sha256:" + hex;
@@ -248,14 +249,14 @@ export class MemoryTimer implements Timer {
 
   /** Stop firing by itself. */
   close(): void {
-    if (this.handle !== undefined) clearTimeout(this.handle);
+    if (this.handle !== undefined) platform.clearTimeout(this.handle);
     this.handle = undefined;
     this.onWake = undefined;
   }
 
   private arm(): void {
     if (!this.onWake || !this.clock || this.handle !== undefined || this.wakes.size === 0) return;
-    this.handle = setTimeout(() => {
+    this.handle = platform.setTimeout(() => {
       this.handle = undefined;
       const onWake = this.onWake;
       if (!onWake || !this.clock) return;

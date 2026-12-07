@@ -157,7 +157,7 @@
   {
    "from": {
     "node": "line",
-    "port": "text"
+    "port": "item"
    },
    "to": {
     "node": "add",

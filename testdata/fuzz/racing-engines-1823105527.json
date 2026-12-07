@@ -1,0 +1,187 @@
+{
+  "property": "racing-engines",
+  "seed": 1823105527,
+  "path": "224:8:6:8:8:8:6:7:5:5:6:6",
+  "error": "2 broken:\n- ended failed, should be done\n- a7 done 0 times, expected 1\n\ngraph: start:test.start r1:flow.router r3:flow.router a5:test.act a6:test.act j4:flow.join a7:test.act j2:flow.join\nwires: r1.c0->j2.run r3.c0->j4.run a5.then->a6.run r3.else->a5.run a6.then->j4.run j4.then->a7.run r1.c1->r3.run a7.then->j2.run r1.else->j2.run start.then->r1.run\njournal (ended):\n  #1 +0ms run_started\n  #2 +0ms step_started start\n  #3 +0ms step_done start →then [r1]\n  #4 +0ms step_started r1\n  #5 +0ms step_done r1 →c1 [r3]\n  #6 +0ms step_started r3\n  #7 +0ms step_done r3 →else [a5]\n  #8 +0ms step_started a5\n  #9 +0ms step_done a5 →then [a6]\n  #10 +0ms step_started a6\n  #11 +0ms step_done a6 →then []\n  #12 +0ms step_started j4\n  #13 +0ms step_done j4 →then [a7]\n  #14 +0ms step_started a7\n  #15 +0ms step_waiting a7\n  #16 +0ms signal_received race-1:go\n  #17 +0ms signal_taken a7 race-1\n  #18 +3600000ms step_failed a7 {\"runFails\":true}\n  #19 +3600000ms run_ended failed a7: timed out after 60s",
+  "counterexample": [
+    [
+      {
+        "k": "router",
+        "cases": 2,
+        "pick": 1,
+        "branches": [
+          [],
+          [
+            {
+              "k": "router",
+              "cases": 1,
+              "pick": 1,
+              "branches": [
+                [],
+                [
+                  {
+                    "k": "act",
+                    "plan": {
+                      "fails": 0
+                    },
+                    "maxAttempts": 1,
+                    "handled": false,
+                    "fed": false
+                  },
+                  {
+                    "k": "act",
+                    "plan": {
+                      "fails": 0
+                    },
+                    "maxAttempts": 1,
+                    "handled": false,
+                    "fed": false
+                  }
+                ]
+              ]
+            },
+            {
+              "k": "act",
+              "plan": {
+                "fails": 0,
+                "wait": "signal"
+              },
+              "maxAttempts": 1,
+              "handled": false,
+              "fed": false
+            }
+          ],
+          []
+        ]
+      }
+    ],
+    {
+      "taskSelector": {},
+      "lastTaskId": 17,
+      "sourceTaskSelector": {},
+      "scheduledTasks": [],
+      "triggeredTasks": [
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 1,
+          "label": "lastSeq run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 2,
+          "label": "append run_00000000000000000000000001@0"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 3,
+          "label": "runStep run_00000000000000000000000001/a5#1"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 4,
+          "label": "append run_00000000000000000000000001@8"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 5,
+          "label": "runStep run_00000000000000000000000001/a6#1"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 6,
+          "label": "append run_00000000000000000000000001@10"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 7,
+          "label": "runStep run_00000000000000000000000001/a7#1"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 8,
+          "label": "append run_00000000000000000000000001@14"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 9,
+          "label": "lastSeq run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 10,
+          "label": "lastSeq run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 13,
+          "label": "read run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 11,
+          "label": "lastSeq run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 12,
+          "label": "append run_00000000000000000000000001@15"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 14,
+          "label": "runStep run_00000000000000000000000001/a7#1"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 15,
+          "label": "lastSeq run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 16,
+          "label": "read run_00000000000000000000000001"
+        },
+        {
+          "status": "resolved",
+          "schedulingType": "promise",
+          "taskId": 17,
+          "label": "append run_00000000000000000000000001@17"
+        }
+      ],
+      "scheduledWatchers": []
+    },
+    [
+      {
+        "advance": false,
+        "ops": [
+          "signalA",
+          "wakeA",
+          "wakeA"
+        ]
+      },
+      {
+        "advance": true,
+        "ops": [
+          "wakeA"
+        ]
+      }
+    ]
+  ],
+  "at": "2026-12-07T14:28:02.363Z"
+}

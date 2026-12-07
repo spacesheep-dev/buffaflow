@@ -1,0 +1,125 @@
+// Drives the built app with the keyboard against an engine and checks what it shows: search, the list keys,
+// Retry step, Send event, Cancel run and Reset, each landing live through /watch.
+//
+//   node scripts/smoke.ts [--base http://localhost:8787]   (no --base: the mock, on a free port)
+//
+// Against a real engine it needs the same runs the mock has (a failed "Release notes", a running "Triage new issue").
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Page } from "playwright-core";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const args = process.argv.slice(2);
+let base = args.includes("--base") ? args[args.indexOf("--base") + 1]! : "";
+let mock: ReturnType<typeof spawn> | undefined;
+if (!base) {
+  const port = 8900 + Math.floor(Math.random() * 90);
+  mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
+  base = `http://localhost:${port}`;
+}
+const CHROME = process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
+const browser = await chromium.launch({ executablePath: CHROME });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+let passed = 0;
+const failures: string[] = [];
+async function check(name: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+    passed++;
+    console.log(`✓ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`✕ ${name}: ${(e as Error).message.split("\n")[0]}`);
+  }
+}
+/** Text of the first match inside the element's shadow root. */
+const text = (p: Page, sel: string) => p.evaluate((s) => document.querySelector("graph-runs")!.shadowRoot!.querySelector(s)?.textContent ?? "", sel);
+async function until(p: Page, sel: string, want: string | RegExp, ms = 15000): Promise<void> {
+  const t0 = Date.now();
+  let got = "";
+  while (Date.now() - t0 < ms) {
+    got = await text(p, sel);
+    if (typeof want === "string" ? got.includes(want) : want.test(got)) return;
+    await p.waitForTimeout(150);
+  }
+  throw new Error(`${sel}: wanted ${want}, got "${got}"`);
+}
+const runOf = async (workflow: string, status?: string) => {
+  const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}${status ? `&status=${status}` : ""}&limit=1`)).json()) as { runs: Array<{ run: string }> };
+  return r.runs[0]!.run;
+};
+
+await page.goto(`${base}/?theme=light`);
+await until(page, ".r.sel .n", /\w/);
+
+await check("/ searches, Return opens the match", async () => {
+  await page.keyboard.press("/");
+  await page.keyboard.type("invoice");
+  await page.keyboard.press("Enter");
+  await until(page, ".head h1", "Invoice totals");
+});
+await check("Esc clears the search, ↓ moves down the list", async () => {
+  await page.keyboard.press("Escape"); // run mode -> list
+  await page.keyboard.press("Escape"); // clear the query
+  await page.keyboard.press("/");
+  await page.keyboard.press("Escape");
+  const before = await text(page, ".r.sel .n");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(300);
+  const after = await text(page, ".r.sel .n");
+  if (before === after) throw new Error(`still on ${before}`);
+});
+
+await page.goto(`${base}/?theme=light#/runs/${await runOf("Release notes", "failed")}`);
+await until(page, ".lane.sel .lbl", "Summarise 7");
+await check("R retries the failed step and the run goes on, live", async () => {
+  await page.keyboard.press("r");
+  await until(page, ".toast", "Retrying Summarise · 7 of 12");
+  await until(page, ".head .pill", "Waiting", 20000); // the step, the loop, Join and Draft run, then Ask James waits
+});
+await check("E sends the event the waiting step wants, and the run finishes", async () => {
+  await page.keyboard.press("e");
+  await until(page, ".dialog h2", "Send an event");
+  await page.keyboard.press("Meta+Enter");
+  await until(page, ".toast", "Sent “answer”");
+  await until(page, ".head .pill", "Done", 20000);
+});
+
+await page.goto(`${base}/?theme=light#/runs/${await runOf("Invoice totals")}`);
+await until(page, ".lane.sel .lbl", "Fetch invoices");
+await check("⇧R resets to the selected node and runs from there", async () => {
+  await page.keyboard.press("Shift+R");
+  await until(page, ".dialog h2", "Reset to Fetch invoices?");
+  await page.keyboard.press("Enter");
+  await until(page, ".toast", "Reset to Fetch invoices");
+  await until(page, ".head .pill", "Done", 20000);
+});
+
+await page.goto(`${base}/?theme=light#/runs/${await runOf("Triage new issue", "running")}`);
+await until(page, ".head .pill", "Running");
+await check("C cancels a running run", async () => {
+  await page.keyboard.press("c");
+  await until(page, ".dialog h2", "Cancel this run?");
+  await page.keyboard.type("smoke test");
+  await page.keyboard.press("Enter");
+  await until(page, ".head .pill", "Cancelled");
+});
+await check("J and K step through runs", async () => {
+  const before = await text(page, ".head h1");
+  await page.keyboard.press("k");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await until(page, ".head h1", /\w/);
+  if ((await text(page, ".r.sel .n")) === "") throw new Error("no run selected");
+  void before;
+});
+
+await browser.close();
+mock?.kill();
+console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? `: ${failures.join("; ")}` : ""}`);
+process.exit(failures.length ? 1 : 0);
