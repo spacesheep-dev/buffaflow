@@ -1,0 +1,143 @@
+// Stills of <graph-engine-app>, the library's whole UI: each section and the four states (loading, empty, error,
+// offline), at 1440 and 390 wide, light and dark.
+//
+//   node scripts/stills-app.ts [outDir] [--base http://localhost:8787] [--only workflows]   (run `pnpm build` first)
+//
+// Without --base it starts the mock server on a free port; the states come from its /x/<flags>/ paths.
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Browser, type Page } from "playwright-core";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const args = process.argv.slice(2);
+const flag = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const out = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? join(homedir(), "Documents/message-board/output/proj-54-build/full");
+const only = flag("--only") ?? "";
+const noStates = args.includes("--no-states");
+mkdirSync(out, { recursive: true });
+
+const CHROME = process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
+
+let base = flag("--base") ?? "";
+let mock: ReturnType<typeof spawn> | undefined;
+if (!base) {
+  const port = 8900 + Math.floor(Math.random() * 90);
+  mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
+  base = `http://localhost:${port}`;
+}
+
+const browser: Browser = await chromium.launch({ executablePath: CHROME });
+const shots: string[] = [];
+const errors: string[] = [];
+
+async function shot(page: Page, name: string): Promise<void> {
+  const file = join(out, `${name}.png`);
+  await page.screenshot({ path: file });
+  shots.push(file);
+}
+
+const settle = async (page: Page) => {
+  await page
+    .waitForFunction(() => {
+      const r = document.querySelector("graph-engine-app")?.shadowRoot;
+      return !!r && !!r.querySelector(".shell-main > *") && !r.querySelector(".progress") && !r.querySelector(".skel");
+    }, undefined, { timeout: 15000 })
+    .catch(() => {});
+  await page.waitForTimeout(350);
+};
+
+async function open(page: Page, engine: string, theme: string, hash: string, wait = true): Promise<void> {
+  await page.goto(`${base}/?theme=${theme}&base=${encodeURIComponent(engine)}${hash}`);
+  if (wait) await settle(page);
+}
+
+const j = async <T>(path: string): Promise<T> => (await (await fetch(`${base}/v1${path}`)).json()) as T;
+const failedRun = async () => {
+  const r = await j<{ runs: Array<{ run: string; workflow?: string }> }>("/runs?status=failed&limit=50");
+  return (r.runs.find((x) => x.workflow === "Release notes") ?? r.runs[0]!).run;
+};
+
+const PAGES: Array<[string, string]> = [
+  ["workflows", "#/workflows"],
+  ["workflow", "#/workflows/Release%20notes"],
+  ["waiting", "#/waiting"],
+  ["node-types", "#/node-types"],
+  ["settings", "#/settings"],
+];
+
+for (const w of [1440, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    const tag = `${w}-${theme}`;
+    const size = { viewport: { width: w, height: w > 600 ? 900 : 844 }, deviceScaleFactor: 2, colorScheme: theme } as const;
+    const ctx = await browser.newContext(size);
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(`${tag}: ${e.message}`));
+    const want = (n: string) => !only || n.includes(only);
+
+    for (const [name, hash] of PAGES) {
+      if (!want(name)) continue;
+      await open(page, base, theme, hash);
+      await shot(page, `${name}-${tag}`);
+    }
+    if (want("workflow")) {
+      // a node picked: its ports and settings beside the graph
+      await open(page, base, theme, "#/workflows/Release%20notes");
+      await page.locator("graph-engine-app .gnode", { hasText: "Summarise" }).click();
+      await page.waitForTimeout(200);
+      if (w < 600) await page.locator("graph-engine-app .side").scrollIntoViewIfNeeded();
+      await shot(page, `workflow-node-${tag}`);
+    }
+    if (want("start")) {
+      await open(page, base, theme, "#/workflows/Release%20notes/start");
+      await shot(page, `start-${tag}`);
+    }
+    if (want("runs")) {
+      const failed = await failedRun();
+      await open(page, base, theme, `#/runs/${failed}`);
+      await shot(page, `runs-${tag}`);
+      await page.locator("graph-engine-app .tab", { hasText: "Graph" }).click();
+      await page.waitForTimeout(300);
+      await shot(page, `run-graph-${tag}`);
+      // the same click on a node opens the same step panel
+      await page.locator("graph-engine-app .gnode", { hasText: "Post to" }).click();
+      await page.waitForTimeout(300);
+      await shot(page, `run-graph-step-${tag}`);
+    }
+
+    if (!noStates) {
+      for (const [name, hash] of PAGES) {
+        if (!want(name) && !want("states")) continue;
+        // empty
+        await open(page, `${base}/x/empty`, theme, hash);
+        await shot(page, `state-empty-${name}-${tag}`);
+        // error
+        const fresh = await browser.newContext(size);
+        const p2 = await fresh.newPage();
+        await open(p2, `${base}/x/${name === "workflow" ? "fail-run" : "fail-list"}`, theme, hash);
+        await shot(p2, `state-error-${name}-${tag}`);
+        // loading, nothing cached: skeletons
+        await open(p2, `${base}/x/slow-8000`, theme, hash, false);
+        await p2.waitForTimeout(700);
+        await shot(p2, `state-loading-${name}-${tag}`);
+        await fresh.close();
+        // offline: loaded once, then the network goes; the last data stays
+        await open(page, base, theme, hash);
+        await ctx.setOffline(true);
+        await page.evaluate(() => dispatchEvent(new Event("online"))); // a refresh now, which finds no network
+        await page.waitForTimeout(1200);
+        await shot(page, `state-offline-${name}-${tag}`);
+        await ctx.setOffline(false);
+      }
+    }
+    await ctx.close();
+  }
+}
+
+await browser.close();
+mock?.kill();
+console.log(shots.length, "stills in", out);
+if (errors.length) console.log("page errors:\n" + errors.join("\n"));

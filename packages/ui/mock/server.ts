@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus, Signal } from "../../core/src/contract.ts";
 import { deriveView, payloadOf, type MockRun } from "./derive.ts";
 import { fixtureRuns, graphs, Journal, runId } from "./fixtures.ts";
+import { extraRuns, nodeTypes, settings, workflows } from "./library.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const DIST = join(here, "..", "dist");
@@ -19,8 +20,9 @@ const TESTDATA = join(here, "..", "..", "..", "testdata", "golden");
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : Number(process.env.PORT ?? 8787);
 
+const library = workflows(Date.now());
 const runs = new Map<string, MockRun>();
-for (const r of fixtureRuns(Date.now(), TESTDATA)) runs.set((r.entries[0] as { run: string }).run, r);
+for (const r of [...fixtureRuns(Date.now(), TESTDATA), ...extraRuns(Date.now())]) runs.set((r.entries[0] as { run: string }).run, r);
 
 type Watcher = (e: JournalEntry) => void;
 const watchers = new Map<string, Set<Watcher>>();
@@ -179,6 +181,29 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
   const what = parts[3];
   const method = req.method ?? "GET";
   if (flags.has("fail")) return fail(res, 500, "internal", "the engine's store is unavailable (mock: /x/fail)");
+
+  // the library: workflows, node types, settings (/x/no-library: a host that keeps no graphs, as the Worker)
+  if (parts[1] === "node-types" || parts[1] === "settings" || parts[1] === "workflows") {
+    if (flags.has("no-library")) return fail(res, 404, "not_found", `no route ${method} ${path}`);
+    if (flags.has("fail-list")) return fail(res, 500, "internal", `${parts[1]}: the host's registry timed out (mock)`);
+    if (parts[1] === "node-types") return send(res, 200, { types: flags.has("empty") ? [] : nodeTypes });
+    if (parts[1] === "settings") return send(res, 200, flags.has("empty") ? { limits: {}, telemetry: {} } : settings);
+    if (flags.has("empty")) return parts[2] ? fail(res, 404, "not_found", `no workflow ${parts[2]}`) : send(res, 200, { workflows: [] });
+    if (!parts[2]) {
+      const all = [...runs.keys()].map((id) => view(id).index);
+      return send(res, 200, {
+        workflows: library.map((w) => {
+          const last = all.filter((r) => r.workflow === w.id).sort((a, b) => b.startedAt - a.startedAt)[0];
+          return { id: w.id, nodes: w.graph.nodes.length, updatedAt: w.updatedAt, ...(last ? { lastRun: { run: last.run, status: last.status, startedAt: last.startedAt } } : {}) };
+        }),
+      });
+    }
+    const wid = decodeURIComponent(parts[2]);
+    const w = library.find((x) => x.id === wid);
+    if (!w) return fail(res, 404, "not_found", `no workflow ${parts[2]}`);
+    if (flags.has("fail-run")) return fail(res, 500, "internal", `reading ${parts[2]}.json: unexpected end of JSON (mock)`);
+    return send(res, 200, { id: w.id, graph: w.graph, updatedAt: w.updatedAt });
+  }
 
   if (parts.length === 2 && method === "GET") {
     if (flags.has("fail-list")) return fail(res, 500, "internal", "listRuns: store timed out (mock)");

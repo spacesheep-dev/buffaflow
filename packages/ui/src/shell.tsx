@@ -35,10 +35,10 @@ export function parseRoute(hash: string): Route {
   }
 }
 
-const NAV: Array<{ page: Route["page"]; href: string; label: string; icon: preact.JSX.Element; key: string }> = [
+const NAV: Array<{ page: Route["page"]; href: string; label: string; short?: string; icon: preact.JSX.Element; key: string }> = [
   { page: "runs", href: "#/runs", label: "Runs", icon: icons.runs, key: "1" },
   { page: "workflows", href: "#/workflows", label: "Workflows", icon: icons.workflows, key: "2" },
-  { page: "waiting", href: "#/waiting", label: "Waiting on you", icon: icons.waiting, key: "3" },
+  { page: "waiting", href: "#/waiting", label: "Waiting on you", short: "Waiting", icon: icons.waiting, key: "3" },
   { page: "node-types", href: "#/node-types", label: "Node types", icon: icons.types, key: "4" },
   { page: "settings", href: "#/settings", label: "Settings", icon: icons.settings, key: "5" },
 ];
@@ -122,7 +122,7 @@ export function Shell({ client, theme, phone, route, go }: ShellProps) {
         {NAV.map((n) => (
           <a key={n.page} class={`nav-i${section === n.page ? " on" : ""}`} href={n.href} aria-current={section === n.page ? "page" : undefined}>
             {n.icon}
-            <span class="nl">{n.label}</span>
+            <span class="nl">{phone ? (n.short ?? n.label) : n.label}</span>
             {n.page === "waiting" && !!waiting.data && <b class="badge" aria-label={`${waiting.data} waiting`}>{waiting.data}</b>}
             {!phone && <kbd>{n.key}</kbd>}
           </a>

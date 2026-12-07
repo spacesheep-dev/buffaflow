@@ -116,7 +116,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
                   </span>
                   <span role="cell">
                     <span class="unit">Timeout </span>
-                    {t.kind === "flow" ? <span class="faint">—</span> : t.timeout ?? <span class="faint">60s</span>}
+                    {t.kind !== "action" ? <span class="faint">—</span> : (t.timeout ?? <span class="faint">60s</span>)}
                   </span>
                   <span role="cell" class="mono">
                     <span class="unit">Version </span>
@@ -184,9 +184,11 @@ export function SettingsPage(p: PageProps) {
                         {type}
                       </span>
                       <span role="cell" class="num">
+                        <span class="unit">At once </span>
                         {l.concurrent ?? <span class="faint">No limit</span>}
                       </span>
                       <span role="cell" class="num">
+                        <span class="unit">A minute </span>
                         {l.perMinute ?? <span class="faint">No limit</span>}
                       </span>
                     </div>

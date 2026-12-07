@@ -179,7 +179,12 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
             </a>
             <h1>{name}</h1>
             <span class="meta">
-              <span class="mono">{id}</span> · <b>{g.nodes.length}</b> nodes · version <span class="mono">{g.version}</span> · updated {fmtWhen(wf.data!.updatedAt, now)}
+              {name !== id && (
+                <>
+                  <span class="mono">{id}</span> ·{" "}
+                </>
+              )}
+              <b>{g.nodes.length}</b> nodes · version <span class="mono">{g.version}</span> · updated {fmtWhen(wf.data!.updatedAt, now)}
             </span>
             <div class="actions">
               <a class="btn" href={`#/runs?workflow=${encodeURIComponent(id)}`}>

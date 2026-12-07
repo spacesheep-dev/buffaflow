@@ -1,7 +1,14 @@
 // A read-only graph view: nodes with their ports, execution wires solid, data wires dashed, each node coloured by
 // its state on a run. A stand-in until the editor's canvas (packages/ui/src/graph/) lands with the same props.
-import type { Graph, GraphNode, GraphProblem, NodeTypeInfo, PortSpec, StepView } from "@graph-engine/core";
-import { useMemo } from "preact/hooks";
+import type {
+  Graph,
+  GraphNode,
+  GraphProblem,
+  NodeTypeInfo,
+  PortSpec,
+  StepView,
+} from "@graph-engine/core";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 export interface GraphCanvasProps {
   graph: Graph;
@@ -31,7 +38,19 @@ const GAP_Y = 28;
 const PAD = 24;
 
 /** Port names that carry execution when the host doesn't say. */
-const EXEC_NAMES = new Set(["run", "in", "then", "failed", "each", "done", "timeout", "next", "yes", "no", "else"]);
+const EXEC_NAMES = new Set([
+  "run",
+  "in",
+  "then",
+  "failed",
+  "each",
+  "done",
+  "timeout",
+  "next",
+  "yes",
+  "no",
+  "else",
+]);
 
 interface Port extends PortSpec {
   exec: boolean;
@@ -53,8 +72,16 @@ export interface Layout {
 }
 
 /** Ports from the node's type, plus any port a wire names that the type doesn't list. */
-function ports(node: GraphNode, type: NodeTypeInfo | undefined, graph: Graph, side: "inputs" | "outputs"): Port[] {
-  const out: Port[] = (type?.[side] ?? []).map((p) => ({ ...p, exec: !!p.execution }));
+function ports(
+  node: GraphNode,
+  type: NodeTypeInfo | undefined,
+  graph: Graph,
+  side: "inputs" | "outputs",
+): Port[] {
+  const out: Port[] = (type?.[side] ?? []).map((p) => ({
+    ...p,
+    exec: !!p.execution,
+  }));
   const seen = new Set(out.map((p) => p.name));
   for (const w of graph.wires) {
     const end = side === "inputs" ? w.to : w.from;
@@ -62,7 +89,10 @@ function ports(node: GraphNode, type: NodeTypeInfo | undefined, graph: Graph, si
     seen.add(end.port);
     // the other end's type may know whether this wire carries execution
     const other = side === "inputs" ? w.from : w.to;
-    out.push({ name: end.port, exec: EXEC_NAMES.has(end.port) || EXEC_NAMES.has(other.port) });
+    out.push({
+      name: end.port,
+      exec: EXEC_NAMES.has(end.port) || EXEC_NAMES.has(other.port),
+    });
   }
   // execution ports first, as the engine reads a node: how it starts, then what it takes
   return out.sort((a, b) => Number(b.exec) - Number(a.exec));
@@ -90,14 +120,20 @@ export function layout(graph: Graph, types: NodeTypeInfo[]): Layout {
   } else {
     // longest path from a node with no incoming wire, so every wire goes left to right
     const into = new Map<string, string[]>();
-    for (const w of graph.wires) if (w.from.node !== w.to.node) into.set(w.to.node, [...(into.get(w.to.node) ?? []), w.from.node]);
+    for (const w of graph.wires)
+      if (w.from.node !== w.to.node)
+        into.set(w.to.node, [...(into.get(w.to.node) ?? []), w.from.node]);
     const rank = new Map<string, number>();
     const visiting = new Set<string>();
     const rankOf = (id: string): number => {
       if (rank.has(id)) return rank.get(id)!;
       if (visiting.has(id)) return 0; // a loop: stop here
       visiting.add(id);
-      const r = Math.max(-1, ...(into.get(id) ?? []).filter((f) => boxes.has(f)).map(rankOf)) + 1;
+      const r =
+        Math.max(
+          -1,
+          ...(into.get(id) ?? []).filter((f) => boxes.has(f)).map(rankOf),
+        ) + 1;
       visiting.delete(id);
       rank.set(id, r);
       return r;
@@ -148,8 +184,41 @@ const STATE_WORD: Record<StepView["status"], string> = {
   cancelled: "Stopped",
 };
 
-export function GraphCanvas({ graph, types, states, selected, onSelect }: GraphCanvasProps) {
+/** The smallest zoom "fit" goes to: below it, text is too small to read, so the graph scrolls instead. */
+const MIN_FIT = 0.6;
+
+export function GraphCanvas({
+  graph,
+  types,
+  states,
+  selected,
+  onSelect,
+  phone,
+}: GraphCanvasProps) {
   const lay = useMemo(() => layout(graph, types), [graph, types]);
+  const box = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState<number | "fit">("fit");
+  const [fit, setFit] = useState(1);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () =>
+      setFit(
+        Math.max(
+          MIN_FIT,
+          Math.min(
+            1,
+            el.clientWidth / lay.width,
+            (el.clientHeight || Infinity) / lay.height,
+          ),
+        ),
+      );
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [lay.width, lay.height]);
+  const scale = phone ? 1 : zoom === "fit" ? fit : zoom;
   if (!graph.nodes.length) {
     return (
       <div class="state center">
@@ -170,64 +239,152 @@ export function GraphCanvas({ graph, types, states, selected, onSelect }: GraphC
     const x2 = b.x;
     const y2 = portY(b, Math.max(bi, 0));
     const dx = Math.max(40, Math.abs(x2 - x1) / 2);
-    const ran = states && states[w.from.node] && states[w.from.node] !== "not_run" && states[w.to.node] && states[w.to.node] !== "not_run";
-    return [<path key={i} class={`wire${exec ? " exec" : " data"}${ran ? " ran" : ""}`} d={`M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`} />];
+    const ran =
+      states &&
+      states[w.from.node] &&
+      states[w.from.node] !== "not_run" &&
+      states[w.to.node] &&
+      states[w.to.node] !== "not_run";
+    return [
+      <path
+        key={i}
+        class={`wire${exec ? " exec" : " data"}${ran ? " ran" : ""}`}
+        d={`M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`}
+      />,
+    ];
   });
 
   return (
-    <div class="canvas" role="group" aria-label="Workflow graph" onClick={(e) => e.target === e.currentTarget && onSelect?.(undefined)}>
-      <div class="canvas-in" style={{ width: `${lay.width}px`, height: `${lay.height}px` }}>
-        <svg width={lay.width} height={lay.height} aria-hidden="true">
-          {wires}
-        </svg>
-        {[...lay.boxes.values()].map((b) => {
-          const st = states?.[b.node.id];
-          const kind = b.type?.kind ?? (b.node.type.startsWith("flow.") ? "flow" : undefined);
-          return (
-            <button
-              key={b.node.id}
-              class={`gnode${st ? ` ${STATE[st]}` : ""}${selected === b.node.id ? " sel" : ""}${kind ? ` k-${kind}` : ""}`}
-              style={{ left: `${b.x}px`, top: `${b.y}px`, width: `${W}px`, height: `${b.h}px` }}
-              onClick={() => onSelect?.(b.node.id)}
-              aria-pressed={selected === b.node.id}
-              title={`${b.node.label ?? b.node.id} · ${b.node.type}${st ? ` · ${STATE_WORD[st]}` : ""}`}
-            >
-              <span class="gh">
-                {st && <span class="dot" />}
-                <b>{b.node.label ?? b.node.id}</b>
-                <span class="gt">{b.node.type}</span>
-              </span>
-              <span class="gp in">
-                {b.inputs.map((p) => (
-                  <span key={p.name} class={p.exec ? "exec" : ""}>
-                    <i />
-                    {p.name}
+    <div class="canvas-root">
+      <div
+        class="canvas"
+        ref={box}
+        role="group"
+        aria-label="Workflow graph"
+        onClick={(e) =>
+          !(e.target as HTMLElement).closest(".gnode,.canvas-zoom") &&
+          onSelect?.(undefined)
+        }
+      >
+        <div
+          style={{
+            width: `${lay.width * scale}px`,
+            height: `${lay.height * scale}px`,
+          }}
+        >
+          <div
+            class="canvas-in"
+            style={{
+              width: `${lay.width}px`,
+              height: `${lay.height}px`,
+              transform: scale === 1 ? undefined : `scale(${scale})`,
+            }}
+          >
+            <svg width={lay.width} height={lay.height} aria-hidden="true">
+              {wires}
+            </svg>
+            {[...lay.boxes.values()].map((b) => {
+              const st = states?.[b.node.id];
+              const kind =
+                b.type?.kind ??
+                (b.node.type.startsWith("flow.") ? "flow" : undefined);
+              return (
+                <button
+                  key={b.node.id}
+                  class={`gnode${st ? ` ${STATE[st]}` : ""}${selected === b.node.id ? " sel" : ""}${kind ? ` k-${kind}` : ""}`}
+                  style={{
+                    left: `${b.x}px`,
+                    top: `${b.y}px`,
+                    width: `${W}px`,
+                    height: `${b.h}px`,
+                  }}
+                  onClick={() => onSelect?.(b.node.id)}
+                  aria-pressed={selected === b.node.id}
+                  title={`${b.node.label ?? b.node.id} · ${b.node.type}${st ? ` · ${STATE_WORD[st]}` : ""}`}
+                >
+                  <span class="gh">
+                    {st && <span class="dot" />}
+                    <b>{b.node.label ?? b.node.id}</b>
+                    <span class="gt">{b.node.type}</span>
                   </span>
-                ))}
-              </span>
-              <span class="gp out">
-                {b.outputs.map((p) => (
-                  <span key={p.name} class={p.exec ? "exec" : ""}>
-                    {p.name}
-                    <i />
+                  <span class="gp in">
+                    {b.inputs.map((p) => (
+                      <span key={p.name} class={p.exec ? "exec" : ""}>
+                        <i />
+                        {p.name}
+                      </span>
+                    ))}
                   </span>
-                ))}
-              </span>
-            </button>
-          );
-        })}
+                  <span class="gp out">
+                    {b.outputs.map((p) => (
+                      <span key={p.name} class={p.exec ? "exec" : ""}>
+                        {p.name}
+                        <i />
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
+      {!phone && (
+        <div class="canvas-zoom">
+          <button
+            class="btn"
+            onClick={() =>
+              setZoom((z) =>
+                Math.max(0.4, +((z === "fit" ? fit : z) - 0.2).toFixed(1)),
+              )
+            }
+            aria-label="Zoom out"
+          >
+            −
+          </button>
+          <button
+            class="btn"
+            onClick={() => setZoom((z) => (z === "fit" ? 1 : "fit"))}
+            aria-label={zoom === "fit" ? "Actual size" : "Fit"}
+          >
+            {zoom === "fit" ? `${Math.round(fit * 100)}%` : "Fit"}
+          </button>
+          <button
+            class="btn"
+            onClick={() =>
+              setZoom((z) =>
+                Math.min(1.6, +((z === "fit" ? fit : z) + 0.2).toFixed(1)),
+              )
+            }
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 /** One state per node for a run: the worst of its steps (a For each's body runs once per item). */
-export function nodeStates(steps: StepView[]): Record<string, StepView["status"]> {
-  const order: StepView["status"][] = ["failed", "timed_out", "waiting", "running", "done", "cancelled", "skipped", "not_run"];
+export function nodeStates(
+  steps: StepView[],
+): Record<string, StepView["status"]> {
+  const order: StepView["status"][] = [
+    "failed",
+    "timed_out",
+    "waiting",
+    "running",
+    "done",
+    "cancelled",
+    "skipped",
+    "not_run",
+  ];
   const out: Record<string, StepView["status"]> = {};
   for (const s of steps) {
     const cur = out[s.node];
-    if (!cur || order.indexOf(s.status) < order.indexOf(cur)) out[s.node] = s.status;
+    if (!cur || order.indexOf(s.status) < order.indexOf(cur))
+      out[s.node] = s.status;
   }
   return out;
 }
