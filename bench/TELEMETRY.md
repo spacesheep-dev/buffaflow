@@ -4,7 +4,7 @@
 overhead). Variants take turns round by round. main A and main B are the same code loaded twice: their gap is the noise.
 The cost check (main against unset) runs first, on its own, so the recording variants' garbage can't land on it.
 
-- main: `main` at `2ee29d2`; this branch: `5a32f92`
+- main: `main` at `2ee29d2`; this branch: `811e870`
 - Machine: Apple M4 Max × 16, 128 GB, Node v26.12.1, on battery
 - unset: no telemetry option. off: @graph-engine/otel with no SDK. context: trace context only (the Worker's).
   on: the OpenTelemetry SDK recording every span and metric, spans exported in batches to nowhere.
@@ -13,32 +13,32 @@ The cost check (main against unset) runs first, on its own, so the recording var
 
 | Variant | Median ms | p25–p75 ms | p95 ms | Steps/s | vs main A |
 |---|---:|---:|---:|---:|---:|
-| main A | 4.1 | 3.9–4.6 | 5.6 | 241,752 | 0.0% |
-| unset | 4.1 | 3.8–4.4 | 5.3 | 240,984 | 0.3% |
-| main B | 4.1 | 3.9–4.5 | 4.9 | 243,436 | -0.7% |
+| main A | 4.4 | 4.0–4.8 | 5.5 | 225,806 | 0.0% |
+| unset | 4.3 | 4.1–4.6 | 5.5 | 231,469 | -2.4% |
+| main B | 4.4 | 4.1–4.9 | 5.7 | 229,294 | -1.5% |
 
 ## for_each: main vs unset: 2,000 host steps, 40 rounds
 
 | Variant | Median ms | p25–p75 ms | p95 ms | Steps/s | vs main A |
 |---|---:|---:|---:|---:|---:|
-| main A | 11.9 | 11.6–13.0 | 16.4 | 167,741 | 0.0% |
-| unset | 12.1 | 11.8–13.0 | 16.9 | 165,528 | 1.3% |
-| main B | 11.9 | 11.6–12.2 | 13.0 | 167,744 | -0.0% |
+| main A | 12.3 | 11.9–13.5 | 16.6 | 162,801 | 0.0% |
+| unset | 12.3 | 12.1–13.6 | 16.2 | 161,994 | 0.5% |
+| main B | 12.3 | 12.0–12.6 | 14.7 | 163,037 | -0.1% |
 
 ## linear: telemetry modes: 1,000 host steps, 100 rounds
 
 | Variant | Median ms | p25–p75 ms | p95 ms | Steps/s | vs unset |
 |---|---:|---:|---:|---:|---:|
-| unset | 4.1 | 3.9–4.3 | 4.6 | 244,300 | 0.0% |
-| off | 5.4 | 5.2–5.7 | 6.1 | 184,334 | 32.5% |
-| context | 8.9 | 8.6–9.2 | 9.8 | 112,204 | 117.7% |
-| on | 13.1 | 12.7–13.5 | 14.1 | 76,253 | 220.4% |
+| unset | 4.1 | 3.9–4.3 | 4.8 | 241,256 | 0.0% |
+| off | 5.6 | 5.3–5.8 | 6.2 | 178,166 | 35.4% |
+| context | 6.2 | 5.8–6.5 | 6.9 | 161,674 | 49.2% |
+| on | 12.9 | 12.6–13.4 | 14.1 | 77,267 | 212.2% |
 
 ## for_each: telemetry modes: 2,000 host steps, 40 rounds
 
 | Variant | Median ms | p25–p75 ms | p95 ms | Steps/s | vs unset |
 |---|---:|---:|---:|---:|---:|
-| unset | 12.1 | 11.8–12.6 | 13.3 | 164,834 | 0.0% |
-| off | 15.5 | 15.1–16.1 | 16.6 | 128,656 | 28.1% |
-| context | 22.3 | 21.7–22.8 | 24.3 | 89,800 | 83.6% |
-| on | 32.6 | 31.8–33.6 | 35.2 | 61,390 | 168.5% |
+| unset | 12.0 | 11.8–12.3 | 12.9 | 166,475 | 0.0% |
+| off | 15.5 | 15.0–15.8 | 16.5 | 129,133 | 28.9% |
+| context | 16.4 | 16.0–16.9 | 17.8 | 121,622 | 36.9% |
+| on | 31.7 | 31.1–32.9 | 34.1 | 63,088 | 163.9% |
