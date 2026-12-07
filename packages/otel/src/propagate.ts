@@ -4,12 +4,26 @@ import type { Telemetry, TraceContext } from "@graph-engine/core";
 
 const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+// Random bytes drawn from a pool refilled 4 KB at a time: one getRandomValues per 512 span ids, not one per span.
+const pool = new Uint8Array(4096);
+let used = pool.length;
+
 function hex(bytes: number): string {
-  const b = new Uint8Array(bytes);
-  crypto.getRandomValues(b);
-  let s = "";
-  for (const x of b) s += x.toString(16).padStart(2, "0");
-  return /^0+$/.test(s) ? hex(bytes) : s;
+  for (;;) {
+    if (used + bytes > pool.length) {
+      crypto.getRandomValues(pool);
+      used = 0;
+    }
+    let s = "";
+    let zero = true;
+    for (let i = 0; i < bytes; i++) {
+      const b = pool[used++]!;
+      if (b) zero = false;
+      s += HEX[b];
+    }
+    if (!zero) return s; // an all-zero id is invalid in W3C trace context
+  }
 }
 
 /** A child of `parent` (or a new sampled root): its trace id and flags, a new span id, its tracestate. */
