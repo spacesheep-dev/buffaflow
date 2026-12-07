@@ -47,6 +47,11 @@ export interface ConformanceTarget {
   open(ctx: OpenContext): Promise<Partial<Backend> & { close(): Promise<void> }>;
   skip?: Part[];
   /**
+   * The runs index is kept per scope and `listRuns` needs one (the Worker: an index object per scope). The list
+   * tests then keep every row in one scope and always name it; listing across scopes is not tested.
+   */
+  listNeedsScope?: boolean;
+  /**
    * Cross-process locks: start another process on the same database that takes withRun(run) and holds it for
    * holdMs (Infinity: until killed). Leave it out for stores that live in one process (memory, Durable Object).
    * Called after open(ctx), with the same ctx.

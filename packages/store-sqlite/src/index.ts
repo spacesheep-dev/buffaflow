@@ -51,6 +51,11 @@ export interface SqliteOptions {
    * and its index write never leaves a row wrong for good.
    */
   groupCommit?: boolean;
+  /**
+   * How often (ms) a process that stays up looks for index rows an append left behind and rebuilds them, as
+   * opening the file does. Default 30s; 0: only on open.
+   */
+  sweepMs?: number;
 }
 
 /** A Timer that a process drives: start() delivers due wakes to onWake until stop() is called. */
@@ -131,11 +136,21 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
   const timer = new SqliteTimer(db, clock, opts.redeliverMs ?? 30_000);
   const lock = new SqliteLock(db, opts.leaseMs ?? 10_000, group);
   const limiter = new SqliteLimiter(db, clock, opts.limits ?? {}, opts.slotTtlMs ?? 15 * 60_000, opts.busyRetryMs ?? 1000);
+  const sweep = (): void => {
+    try {
+      if (db.isOpen) store.reconcile(SWEEP_QUIET_MS);
+    } catch {
+      // busy: the rows stay marked, and the next sweep or open tries again
+    }
+  };
   try {
     store.reconcile();
   } catch {
-    // busy: the rows stay marked, and the next open tries again
+    // busy, as above
   }
+  const sweepMs = opts.sweepMs ?? 30_000;
+  const sweeping = sweepMs > 0 ? setInterval(sweep, sweepMs) : undefined;
+  sweeping?.unref?.();
   let closed = false;
   return {
     store,
@@ -146,6 +161,7 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
     async close() {
       if (closed) return;
       closed = true;
+      clearInterval(sweeping);
       timer.stopAll();
       await lock.drain();
       store.flush();
@@ -153,6 +169,9 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
     },
   };
 }
+
+/** A sweep leaves alone a run this connection appended to this recently: its own index write is on its way. */
+const SWEEP_QUIET_MS = 5000;
 
 /** Run fn in a write transaction (BEGIN IMMEDIATE: takes the write lock up front, so no upgrade deadlocks). */
 function tx<T>(db: DatabaseSync, fn: () => T): T {
@@ -182,6 +201,8 @@ export class SqliteRunStore implements RunStore {
   private last = new Map<RunId, RunIndexRow>();
   /** The journal's last seq per run as this connection last saw it: the seq an index row stands for. */
   private known = new Map<RunId, number>();
+  /** When this connection last appended to a run (wall clock). */
+  private appendedAt = new Map<RunId, number>();
   private flushAt: ReturnType<typeof setImmediate> | undefined;
 
   constructor(db: DatabaseSync, groupCommit = false) {
@@ -248,6 +269,8 @@ export class SqliteRunStore implements RunStore {
     this.pending.clear();
     this.know(run, end);
     if (conflict) throw conflict;
+    if (this.appendedAt.size > 50_000) this.appendedAt.clear();
+    this.appendedAt.set(run, Date.now());
     return end;
   }
 
@@ -288,13 +311,16 @@ export class SqliteRunStore implements RunStore {
 
   /**
    * Rebuild, from its journal, every index row an append left behind (a crash between an append and its index
-   * write). openSqlite calls it. A run another process is writing right now is left to that process: a row is
-   * only written if the journal hasn't moved since it was read. Returns how many rows it wrote.
+   * write). openSqlite calls it, then every `sweepMs`. A run another process is writing right now is left to that
+   * process: a row is only written if the journal hasn't moved since it was read. `quietMs`: skip runs this
+   * connection appended to that recently. Returns how many rows it wrote.
    */
-  reconcile(): number {
+  reconcile(quietMs = 0): number {
     let mended = 0;
+    const now = Date.now();
     for (const { run } of this.q.behind!.all() as Array<{ run: string }>) {
       if (this.pending.has(run)) continue;
+      if (quietMs > 0 && now - (this.appendedAt.get(run) ?? -Infinity) < quietMs) continue;
       let row: RunIndexRow;
       let seq = 0;
       try {

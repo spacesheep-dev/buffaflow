@@ -50,8 +50,12 @@ export class RunSql {
     return this.sql.exec<{ n: number | null }>("SELECT max(seq) AS n FROM journal").one().n ?? 0;
   }
 
-  /** All or none; ConflictError when the journal isn't at expectSeq. */
-  append(run: RunId, entries: NewEntry[], expectSeq: number): JournalEntry[] {
+  /**
+   * All or none; ConflictError when the journal isn't at expectSeq. In the same transaction the index row is
+   * marked as behind the journal (`index_behind`: the seq it must reach) and, if none is set, a time to look at it
+   * (`index_retry_at` = `retryAt`): should this object die before the row is written, its alarm rebuilds the row.
+   */
+  append(run: RunId, entries: NewEntry[], expectSeq: number, retryAt?: number): JournalEntry[] {
     return this.storage.transactionSync(() => {
       const actual = this.lastSeq();
       if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
@@ -62,6 +66,10 @@ export class RunSql {
         const entry = { ...e, seq } as JournalEntry;
         this.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (?, ?, ?, ?)", seq, entry.type, entry.at, JSON.stringify(entry));
         written.push(entry);
+      }
+      if (written.length) {
+        this.set("index_behind", seq);
+        if (retryAt !== undefined && this.get("index_retry_at") === undefined) this.set("index_retry_at", retryAt);
       }
       return written;
     });
@@ -112,8 +120,17 @@ export class RunSql {
 
   // ---------- the run's index row, and its outbox to the scope's IndexObject ----------
 
-  /** Keep the row and mark it unpushed. Returns its rev. */
+  /** The seq the index row must reach, when it is behind the journal. */
+  indexBehind(): number | undefined {
+    return this.getNum("index_behind");
+  }
+
+  /**
+   * Keep the row and mark it unpushed. Returns its rev. The row stands for the journal as it is now (the engine
+   * writes it under the run's lock, right after its append), so it is no longer behind.
+   */
   putIndex(row: RunIndexRow): number {
+    this.del("index_behind");
     const rev = (this.sql.exec<{ rev: number }>("SELECT rev FROM index_row WHERE run = ?", row.run).toArray()[0]?.rev ?? 0) + 1;
     this.sql.exec(
       `INSERT INTO index_row (run, row, rev, pushed) VALUES (?, ?, ?, 0)

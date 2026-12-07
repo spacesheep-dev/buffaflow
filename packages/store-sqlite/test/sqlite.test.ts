@@ -259,6 +259,18 @@ describe("sqlite store", () => {
       return { run, appends, dead };
     }
 
+    it("a process that stays up mends the row another process left behind (the sweep)", async () => {
+      const path = file();
+      const up = openSqlite(path, { sweepMs: 20 }); // open the whole time
+      const { run } = await runTo(path, 3, true); // dies after its third append
+      const want = indexRowOf(replay(await up.store.read(run))!);
+      const stale = () => (up.db.prepare("SELECT (SELECT count(*) FROM runs WHERE stale = 1) + (SELECT count(*) FROM unindexed) AS n").get() as { n: number }).n;
+      expect(stale()).toBe(1);
+      await waitFor(() => stale() === 0, 2000, "the sweep");
+      expect(await up.store.getIndex(run)).toEqual(want);
+      await up.close();
+    });
+
     for (const groupCommit of [true, false]) {
       it(`at every append, groupCommit ${groupCommit}`, async () => {
         const whole = await runTo(file(), Infinity, groupCommit);

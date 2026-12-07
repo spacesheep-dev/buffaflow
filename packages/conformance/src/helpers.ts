@@ -108,7 +108,7 @@ export function lockHolderFromChild(child: ChildProcess): LockHolder {
   });
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (c: string) => (stderr += c));
-  const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+  const exited = new Promise<number | null>((resolve) => child.on("exit", (code: number | null) => resolve(code)));
   return {
     line(kind) {
       const got = seen.get(kind);

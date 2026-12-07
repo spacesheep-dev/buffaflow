@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { cannedHost, createEngine } from "@graph-engine/core";
+import { ConflictError, apply, cannedHost, createEngine, indexRowOf } from "@graph-engine/core";
 import type {
   CannedHost,
   EngineApi,
@@ -46,7 +46,11 @@ const testHosts = new Map<RunId, CannedHost>();
  *  - `timer_at`: the engine's Timer.wakeAt (a wait's deadline, a retry's time);
  *  - `lease_at`: while the engine is working, a wake a little ahead. If this object dies mid-step (a crash, a
  *    deploy, an abort), nothing else would ever call it again: the alarm does, and wake() resumes the run;
- *  - `index_retry_at`: an index row that hasn't reached the scope's IndexObject yet.
+ *  - `index_retry_at`: an index row that hasn't reached the scope's IndexObject yet, or that is behind the journal.
+ *
+ * The index row is never wrong for good. An append marks it behind in its own transaction and sets the alarm. If
+ * this object dies before the engine writes the row, the alarm rebuilds it from the journal. The row is then pushed
+ * to the IndexObject (which drops an older row arriving late) and stays "unpushed" until that push is acknowledged.
  */
 export class RunObject extends DurableObject<Env> {
   private db: RunSql;
@@ -60,6 +64,9 @@ export class RunObject extends DurableObject<Env> {
   private pushing: Promise<void> | undefined;
   private resumeAfterMs: number;
   private testClock: boolean;
+  private testCut: string | undefined;
+  private testDropPushes = 0;
+  private testStoreApi: RunStore | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -140,7 +147,7 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; alarmAt: number | null; bytes: number } {
+  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; alarmAt: number | null; bytes: number } {
     return {
       bytes: this.ctx.storage.sql.databaseSize,
       ...(this.run ? { run: this.run } : {}),
@@ -148,6 +155,8 @@ export class RunObject extends DurableObject<Env> {
       ...(this.db.getNum("timer_at") !== undefined ? { timerAt: this.db.getNum("timer_at") } : {}),
       ...(this.db.getNum("lease_at") !== undefined ? { leaseAt: this.db.getNum("lease_at") } : {}),
       indexPending: this.db.unpushed() !== undefined,
+      ...(this.db.indexBehind() !== undefined ? { indexBehind: this.db.indexBehind() } : {}),
+      indexRebuilds: this.db.getNum("index_rebuilds") ?? 0,
       alarmAt: this.db.getNum("alarm_at") ?? null,
     };
   }
@@ -202,6 +211,43 @@ export class RunObject extends DurableObject<Env> {
     return this.run && e.busy ? e.busy(this.run) : 0;
   }
 
+  /** Die right after the next append that holds an entry of this type: the append is kept, its index row is never written. */
+  testCutAfterAppendOf(type: string): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
+    this.testCut = type;
+  }
+
+  /** The next `n` pushes of the index row to the IndexObject fail before they are sent. */
+  testDropIndexPushes(n: number): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
+    this.testDropPushes = n;
+  }
+
+  /**
+   * One call on this object's RunStore, for the conformance suite. A ConflictError comes back as data: an error's
+   * class doesn't cross an RPC call. `putIndex` also waits for the row to reach the IndexObject.
+   */
+  async testStore(method: string, args: unknown[]): Promise<{ value?: unknown; conflict?: { expected: number; actual: number } }> {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test store is off");
+    const store = (this.testStoreApi ??= this.options().store) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const run = method === "putIndex" ? (args[0] as RunIndexRow).run : typeof args[0] === "string" ? args[0] : undefined;
+    if (run !== undefined && method !== "getBlob") {
+      this.bind(run);
+      if (this.db.get("run") === undefined) this.db.set("run", run);
+    }
+    try {
+      const value = await store[method]!(...args);
+      if (method === "putIndex") {
+        await this.pushIndex();
+        if (this.db.unpushed()) throw new Error("the index row was not pushed");
+      }
+      return { value };
+    } catch (err) {
+      if (err instanceof ConflictError) return { conflict: { expected: err.expected, actual: err.actual } };
+      throw err;
+    }
+  }
+
   /** Die as a crash or a deploy would: memory gone, storage kept. */
   testAbort(): void {
     this.ctx.abort("test abort");
@@ -212,6 +258,12 @@ export class RunObject extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = this.now();
     this.db.del("alarm_at");
+    if (this.db.indexBehind() !== undefined) {
+      // The engine is at work in this instance: it writes the row itself, look again later. Otherwise the object
+      // died between an append and its index row.
+      if (this.alive(now)) this.db.set("index_retry_at", now + INDEX_RETRY_MS);
+      else this.rebuildIndex();
+    }
     if (this.db.unpushed()) await this.pushIndex();
 
     let wake = false;
@@ -235,6 +287,22 @@ export class RunObject extends DurableObject<Env> {
       }
     }
     await this.schedule();
+  }
+
+  /** The index row again, from the journal alone. */
+  private rebuildIndex(): void {
+    try {
+      let st: ReturnType<typeof apply> | undefined;
+      for (const e of this.db.read()) st = apply(st, e);
+      if (st) {
+        this.db.putIndex(indexRowOf(st));
+        this.db.set("index_rebuilds", (this.db.getNum("index_rebuilds") ?? 0) + 1);
+        return;
+      }
+    } catch (err) {
+      console.error(`index row of ${this.run} not rebuilt`, err);
+    }
+    this.db.del("index_behind"); // nothing to build a row from
   }
 
   // ---------- inside ----------
@@ -367,8 +435,16 @@ export class RunObject extends DurableObject<Env> {
       async append(run, entries, expectSeq) {
         self.bind(run);
         if (db.get("run") === undefined) db.set("run", run);
-        const written = db.append(run, entries, expectSeq);
+        const written = db.append(run, entries, expectSeq, self.now() + INDEX_RETRY_MS);
+        // No await since the append: the alarm is set in the same write as the journal.
+        void self.schedule();
         self.lastProgress = Date.now();
+        if (self.testCut && written.some((e) => e.type === self.testCut)) {
+          self.testCut = undefined;
+          await self.ctx.storage.sync();
+          self.ctx.abort("test cut after append");
+          throw new Error("test cut after append");
+        }
         self.notify(written);
         return written[written.length - 1]?.seq ?? expectSeq;
       },
@@ -503,6 +579,10 @@ export class RunObject extends DurableObject<Env> {
       const pending = this.db.unpushed();
       if (!pending) break;
       try {
+        if (this.testDropPushes > 0) {
+          this.testDropPushes--;
+          throw new Error("test: the index object is away");
+        }
         await (this.env.INDEX.getByName(pending.row.scope) as unknown as Remote<IndexObject>).putRow(pending.row, pending.rev);
         this.db.markPushed(pending.row.run, pending.rev);
         this.db.del("index_tries");

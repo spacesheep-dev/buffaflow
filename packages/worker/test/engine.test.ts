@@ -114,3 +114,38 @@ describe("a run in its Durable Object", () => {
     await engine.cancel(run, "cleanup");
   });
 });
+
+describe("the index row after a cut", () => {
+  it("between the append and the index row: the alarm rebuilds the row from the journal", async () => {
+    const { run } = await start(asking, {}, "space_cut_a");
+    await untilStatus(run, ["waiting"]);
+    await until(async () => !(await runObject(run).status()).indexPending, 5000, "the waiting row to be pushed");
+    await runObject(run).testCutAfterAppendOf("run_ended");
+    // The answer runs the graph to its end; the object dies right after the append that holds run_ended.
+    await engine.signal(run, { id: "sig-1", name: "answer", payload: { step: "ask", text: "yes" } }).catch(() => {});
+    // Nobody touches the run again. Its alarm does the rest.
+    const row = await until(async () => {
+      const r = (await engine.listRuns({ scope: "space_cut_a" })).runs.find((x) => x.run === run);
+      return r?.status === "done" ? r : undefined;
+    }, 15_000, "the done row in the index");
+    const st = await runObject(run).status();
+    expect(st.indexRebuilds).toBeGreaterThanOrEqual(1);
+    expect(st.indexBehind).toBeUndefined();
+    expect(st.indexPending).toBe(false);
+    const journal = (await engine.listRunEvents(run)) as JournalEntry[];
+    expect(journal.filter((e) => e.type === "run_ended")).toHaveLength(1);
+    expect(row.steps).toBe(journal.filter((e) => e.type === "step_done").length);
+    expect((await ledger().calls(run)).filter((c) => c.step === "reply")).toHaveLength(1);
+  });
+
+  it("between the index row and its ack: the alarm pushes again until the index object has it", async () => {
+    const { run } = await start(asking, {}, "space_cut_b");
+    await untilStatus(run, ["waiting"]);
+    await until(async () => !(await runObject(run).status()).indexPending, 5000, "the waiting row to be pushed");
+    await runObject(run).testDropIndexPushes(2);
+    await engine.signal(run, { id: "sig-1", name: "answer", payload: { step: "ask", text: "yes" } });
+    await untilStatus(run, ["done"]);
+    await until(async () => (await engine.listRuns({ scope: "space_cut_b" })).runs.find((x) => x.run === run)?.status === "done", 15_000, "the done row in the index");
+    expect((await runObject(run).status()).indexPending).toBe(false);
+  });
+});
