@@ -65,11 +65,10 @@ class Boxes {
         }
     });
   }
-  /** How many boxes the rectangle touches, each grown by `pad`. */
+  /** Whether the rectangle touches a box, each grown by `pad`. */
   hits(xa: number, ya: number, xb: number, yb: number, pad = CLEAR): number {
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y0 = Math.min(ya, yb), y1 = Math.max(ya, yb);
     const stamp = ++this.stamp;
-    let count = 0;
     for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
       for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) {
         const l = this.cells.get(cx * 65537 + cy);
@@ -78,10 +77,10 @@ class Boxes {
           if (this.seen[i] === stamp) continue;
           this.seen[i] = stamp;
           const n = this.nodes[i]!;
-          if (x1 > n.x - pad && x0 < n.x + n.w + pad && y1 > n.y - pad && y0 < n.y + n.h + pad) count++;
+          if (x1 > n.x - pad && x0 < n.x + n.w + pad && y1 > n.y - pad && y0 < n.y + n.h + pad) return 1;
         }
       }
-    return count;
+    return 0;
   }
 }
 
@@ -140,23 +139,21 @@ function routeOne(w: VWire, boxes: Boxes, taken: Taken): string {
   const to = `${w.to.id}<${w.toPort.name}`;
   const g1 = x1 + STUB, g2 = x2 - STUB;
   // the gap to cross in: level with either pin when the wire runs forward, else just above or below a box in its way
-  const ys: number[] = [];
-  if (g2 >= g1) ys.push(y1, y2);
+  const gaps = new Set<number>(); // boxes in a row give the same gaps
+  if (g2 >= g1) gaps.add(y1).add(y2);
   const lo = Math.min(g1, g2) - CLEAR, hi = Math.max(g1, g2) + CLEAR;
   for (const n of boxes.nodes) {
     if (n.x + n.w < lo || n.x > hi) continue;
-    for (let l = 0; l < 4; l++) ys.push(n.y - CLEAR - 2 - l * LANE, n.y + n.h + CLEAR + 2 + l * LANE);
+    for (let l = 0; l < 4; l++) gaps.add(n.y - CLEAR - 2 - l * LANE).add(n.y + n.h + CLEAR + 2 + l * LANE);
   }
+  const ys = [...gaps];
   // as short as it can be; of two as short, the one that crosses nearer where it is going, so the long run is
   // beside the node it left
   const length = (y: number) => Math.abs(y1 - y) + Math.abs(y - y2) + Math.abs(y - y2) * 0.01;
   ys.sort((a, b) => length(a) - length(b));
   let gy = ys[0] ?? y1;
   let best = Infinity;
-  let last = NaN;
   for (const y of ys) {
-    if (y === last) continue; // boxes in a row give the same gaps
-    last = y;
     const base = length(y);
     if (base >= best) break;
     const blocked = (y === y1 ? 0 : boxes.hits(g1, y1, g1, y)) + boxes.hits(g1, y, g2, y) + (y === y2 ? 0 : boxes.hits(g2, y, g2, y2));
