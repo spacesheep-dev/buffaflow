@@ -50,7 +50,7 @@ interface NodeProblems {
 }
 
 type Gesture =
-  | { kind: "pan"; sx: number; sy: number; ox: number; oy: number; moved: boolean }
+  | { kind: "pan"; sx: number; sy: number; ox: number; oy: number; moved: boolean; tap?: string | undefined }
   | { kind: "node"; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; at: Point }
   | { kind: "link"; from: End; cands: { end: End; x: number; y: number; ok: boolean }[]; snap: End | undefined }
   | { kind: "pinch"; d: number; k: number }
@@ -376,9 +376,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
       const port = [...node.ins, ...node.outs].find((q) => portKey(q) === portEl.dataset.port);
       if (port) return startLink({ node, port });
     }
-    if (node) {
+    if (node && edit) {
       select({ node: node.id });
-      gesture.current = edit ? { kind: "node", id: node.id, sx: e.clientX, sy: e.clientY, ox: node.x, oy: node.y, moved: false, at: { x: node.x, y: node.y } } : null;
+      gesture.current = { kind: "node", id: node.id, sx: e.clientX, sy: e.clientY, ox: node.x, oy: node.y, moved: false, at: { x: node.x, y: node.y } };
       return;
     }
     if (wireEl && edit) {
@@ -386,7 +386,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
       gesture.current = null;
       return;
     }
-    gesture.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: tf.current.x, oy: tf.current.y, moved: false };
+    // looking, not editing: a drag pans from anywhere, nodes included (on a phone they fill the screen); a tap picks
+    gesture.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: tf.current.x, oy: tf.current.y, moved: false, tap: node?.id };
   };
 
   const startLink = (from: End) => {
@@ -484,7 +485,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     cancelAnimationFrame(raf.current);
     root.current!.classList.remove("panning", "dragging");
     if (!g) return;
-    if (g.kind === "pan" && !g.moved && e.type === "pointerup") select({});
+    if (g.kind === "pan" && !g.moved && e.type === "pointerup") select(g.tap ? { node: g.tap } : {});
     else if (g.kind === "node") {
       setDragAt(null);
       if (!g.moved || e.type !== "pointerup") return;
