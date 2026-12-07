@@ -1,5 +1,5 @@
 import { HTTP_PREFIX } from "@graph-engine/core";
-import type { EngineApi, Json, ListRunsQuery, RunStatus, Signal } from "@graph-engine/core";
+import type { EngineApi, Json, ListRunsQuery, RunStatus, Signal, TraceContext } from "@graph-engine/core";
 
 /** What the routes call: the Engine entrypoint's methods, with watchRun as a byte stream of JSON lines. */
 export type HttpApi = Omit<EngineApi, "watchRun" | "wake"> & {
@@ -44,9 +44,12 @@ async function route(req: Request, api: HttpApi): Promise<Response> {
   if (parts.length === 1) {
     if (m === "GET") return json(await api.listRuns(listQuery(q)));
     if (m === "POST") {
-      const body = await readJson<{ scope?: string; workflow?: string; graph?: unknown; input?: Json; startKey?: string; actor?: Json }>(req);
+      const body = await readJson<{ scope?: string; workflow?: string; graph?: unknown; input?: Json; startKey?: string; actor?: Json; trace?: TraceContext }>(req);
       if (typeof body.scope !== "string" || !body.scope) throw bad("scope is required");
       if (!body.graph || typeof body.graph !== "object") throw bad("graph is required");
+      // The caller's W3C trace context: the run's trace becomes a child of it.
+      const traceparent = req.headers.get("traceparent");
+      if (!body.trace && traceparent) body.trace = { traceparent, ...(req.headers.get("tracestate") ? { tracestate: req.headers.get("tracestate")! } : {}) };
       return json(await api.start(body as Parameters<EngineApi["start"]>[0]));
     }
     throw methodNotAllowed(m);

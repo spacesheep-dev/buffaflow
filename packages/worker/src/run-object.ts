@@ -24,6 +24,7 @@ import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import { parseLimits, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
+import { traceContextTelemetry } from "@graph-engine/otel/propagate";
 
 /** A node type fetched from the host is fetched again after this long, so a long-lived run sees new versions. */
 const NODE_TYPE_TTL_MS = 5 * 60_000;
@@ -561,6 +562,9 @@ export class RunObject extends DurableObject<Env> {
       timer,
       lock,
       limiter,
+      // W3C trace context only, no export: each host call gets its own span id in the run's trace (StepRequest.trace),
+      // so Spacesheep's spans join it. TRACE_CONTEXT=0 turns it off.
+      ...(this.env.TRACE_CONTEXT === "0" ? {} : { telemetry: traceContextTelemetry() }),
       clock: { now: () => this.now() },
       ids: {
         run() {

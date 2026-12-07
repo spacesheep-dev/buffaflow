@@ -102,7 +102,13 @@ describe("golden journals, in the Worker", () => {
       await fire(run, Number.MAX_SAFE_INTEGER);
       await settle(run);
 
-      const journal = (await engine.exportJournal(run)).split(run).join(goldenRun);
+      const exported = (await engine.exportJournal(run)).split(run).join(goldenRun).trimEnd().split("\n");
+      // The Worker keeps the run's W3C trace (random ids) in run_started; the goldens are written with telemetry off.
+      const started = JSON.parse(exported[1]!) as { trace?: { traceparent: string } };
+      expect(started.trace?.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+      delete started.trace;
+      exported[1] = JSON.stringify(started);
+      const journal = exported.join("\n") + "\n";
       const got = journal.trimEnd().split("\n");
       const want = golden.trimEnd().split("\n");
       const first = got.findIndex((l, j) => JSON.stringify(JSON.parse(l)) !== JSON.stringify(JSON.parse(want[j] ?? "null")));

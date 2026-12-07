@@ -14,6 +14,8 @@ export interface Call {
   attempt: number;
   resumed: boolean;
   at: number;
+  /** The traceparent the engine sent with the call ("" when none). */
+  traceparent: string;
 }
 
 /**
@@ -26,7 +28,7 @@ export class Ledger extends DurableObject {
     super(ctx, env as never);
     this.sql = ctx.storage.sql;
     this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS calls (n INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, run TEXT, step TEXT, type TEXT, attempt INTEGER, resumed INTEGER, at INTEGER);
+      CREATE TABLE IF NOT EXISTS calls (n INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, run TEXT, step TEXT, type TEXT, attempt INTEGER, resumed INTEGER, at INTEGER, traceparent TEXT);
       CREATE TABLE IF NOT EXISTS effects (key TEXT PRIMARY KEY, n INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS gates (key TEXT PRIMARY KEY, open INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS cancels (key TEXT PRIMARY KEY, job TEXT);
@@ -34,8 +36,8 @@ export class Ledger extends DurableObject {
   }
   call(c: Call): void {
     this.sql.exec(
-      "INSERT INTO calls (key, run, step, type, attempt, resumed, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      c.key, c.run, c.step, c.type, c.attempt, c.resumed ? 1 : 0, c.at,
+      "INSERT INTO calls (key, run, step, type, attempt, resumed, at, traceparent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      c.key, c.run, c.step, c.type, c.attempt, c.resumed ? 1 : 0, c.at, c.traceparent,
     );
   }
   /** The idempotent side effect: counted once per key, however often it's asked. */
@@ -49,7 +51,7 @@ export class Ledger extends DurableObject {
       : this.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM calls ORDER BY n");
     return rows.toArray().map((r) => ({
       key: String(r.key), run: String(r.run), step: String(r.step), type: String(r.type),
-      attempt: Number(r.attempt), resumed: r.resumed === 1, at: Number(r.at),
+      attempt: Number(r.attempt), resumed: r.resumed === 1, at: Number(r.at), traceparent: String(r.traceparent ?? ""),
     }));
   }
   effects(): Record<string, number> {
@@ -110,7 +112,7 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
     const ledger = this.ledger();
     await ledger.call({
       key: req.key, run: req.run, step: req.step, type: req.node.type, attempt: req.attempt,
-      resumed: req.resume !== undefined, at: Date.now(),
+      resumed: req.resume !== undefined, at: Date.now(), traceparent: req.trace?.traceparent ?? "",
     });
     const input = req.input;
     switch (req.node.type) {

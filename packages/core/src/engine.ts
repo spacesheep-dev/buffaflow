@@ -2,11 +2,12 @@
 // Rules: docs/semantics.md. State and replay: state.ts. Everything here either reads the state or emits an entry.
 import type {
   BlobRef, EngineApi, EngineOptions, JournalEntry, Json, Limiter, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest,
-  StepId, StepRequest, StepResult, StepView, WaitSpec,
+  StepId, StepRequest, StepResult, StepView, Telemetry, TelemetryAttrs, TraceContext, WaitSpec,
 } from "./contract.ts";
 import { ConflictError, JOURNAL_FORMAT, STORE_INLINE_LIMIT } from "./contract.ts";
 import { MAX_ITEMS, targets, type DataWire, type NodePlan } from "./plan.ts";
 import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
+import { ATTR, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, countEntries, hrNow, runAttrs } from "./telemetry.ts";
 import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
 
 export interface CoreOptions {
@@ -57,6 +58,8 @@ interface Runtime {
   /** Just replayed from the store: the index row and the job cancels may not have landed before a crash. */
   cold: boolean;
   indexStale: boolean;
+  /** Telemetry only: when each step the limiter refused was first refused (engine clock). */
+  limited: Map<StepId, number> | undefined;
 }
 
 interface Ctx {
@@ -73,6 +76,10 @@ interface Ctx {
   finished: Set<string> | undefined;
   progress: boolean;
   dueNow: boolean;
+  /** Telemetry only: the activation span's context, the parent of its append and of the host calls it starts. */
+  trace: TraceContext | undefined;
+  /** Telemetry only: metrics decided in this transaction, reported once its append is durable. */
+  notes: [name: string, value: number, attrs: TelemetryAttrs, histogram: boolean][] | undefined;
 }
 
 interface Resolved {
@@ -83,6 +90,7 @@ interface Resolved {
 
 export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   const { store, timer, lock, clock, host, ids, limiter, onAppend } = opts;
+  const tel: Telemetry | undefined = opts.telemetry;
   const maxCached = opts.maxCachedRuns ?? 256;
   const nodeTypes = (name: string) => host.nodeType(name);
   const runtimes = new Map<RunId, Runtime>();
@@ -110,7 +118,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   function runtime(run: RunId): Runtime {
     let rt = runtimes.get(run);
     if (!rt) {
-      rt = { run, st: undefined, inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set(), cold: false, indexStale: false };
+      rt = { run, st: undefined, inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set(), cold: false, indexStale: false, limited: undefined };
       runtimes.set(run, rt);
       if (runtimes.size > maxCached) {
         for (const [id, old] of runtimes) {
@@ -230,7 +238,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   // ---------- transactions ----------
 
   function newCtx(rt: Runtime, st: RunState): Ctx {
-    return { rt, st, now: clock.now(), out: [], calls: [], closers: [], shared: new Map(), cancels: [], acquired: [], refused: undefined, finished: undefined, progress: false, dueNow: false };
+    return { rt, st, now: clock.now(), out: [], calls: [], closers: [], shared: new Map(), cancels: [], acquired: [], refused: undefined, finished: undefined, progress: false, dueNow: false, trace: undefined, notes: undefined };
   }
 
   function emit(ctx: Ctx, e: JournalEntry): void {
@@ -241,7 +249,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   /** Write what the transaction decided. Throws ConflictError (state untouched in the store) or returns a later error. */
   async function commit(ctx: Ctx): Promise<unknown> {
     const { rt, st } = ctx;
-    if (ctx.out.length) await store.append(rt.run, ctx.out, ctx.out[0]!.seq - 1);
+    if (ctx.out.length) {
+      if (tel) await appendTraced(tel, ctx);
+      else await store.append(rt.run, ctx.out, ctx.out[0]!.seq - 1);
+    }
+    if (tel && ctx.notes) for (const [name, value, attrs, histogram] of ctx.notes) histogram ? tel.record(name, value, attrs) : tel.count(name, value, attrs);
     let failure: unknown;
     try {
       if (ctx.out.length || rt.indexStale) {
@@ -273,6 +285,27 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return failure;
   }
 
+  /** The append, in its span; once it is durable, the metrics the transaction decided. */
+  async function appendTraced(tel: Telemetry, ctx: Ctx): Promise<void> {
+    const { rt, st, out } = ctx;
+    const t0 = hrNow();
+    try {
+      await tel.span(SPAN_APPEND, { [ATTR.run]: rt.run, [ATTR.entries]: out.length }, ctx.trace, () => store.append(rt.run, out, out[0]!.seq - 1));
+    } finally {
+      tel.record("graph.journal.append.duration", hrNow() - t0);
+    }
+    countEntries(tel, st, out);
+  }
+
+  /** A metric to report if this transaction's append lands (a conflict retries the transaction from scratch). */
+  function note(ctx: Ctx, name: string, value: number, attrs: TelemetryAttrs, histogram: boolean): void {
+    (ctx.notes ??= []).push([name, value, attrs, histogram]);
+  }
+
+  function activationAttrs(st: RunState, kind: string): TelemetryAttrs {
+    return runAttrs(st, { [ATTR.activation]: kind });
+  }
+
   async function abandon(ctx: Ctx): Promise<void> {
     const { rt } = ctx;
     if (ctx.out.length) rt.st = undefined;
@@ -284,7 +317,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
    * One transaction: the lock, the state, `fn` (which emits entries), the walk, one append. Host calls it decided on
    * start after the lock is released.
    */
-  async function transact<T>(run: RunId, fresh: boolean, fn: (ctx: Ctx | undefined) => Promise<T> | T): Promise<T> {
+  async function transact<T>(run: RunId, fresh: boolean, kind: string, fn: (ctx: Ctx | undefined) => Promise<T> | T): Promise<T> {
     const rt = runtime(run);
     rt.busy++;
     try {
@@ -296,14 +329,23 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           if (!st) return fn(undefined);
           const ctx = newCtx(rt, st);
           try {
-            const r = await fn(ctx);
-            if (rt.cold) {
-              rt.cold = false;
-              // An ended run's job cancels are asked again: the first ask may have died with the process.
-              if (st.ended) for (const c of st.jobCancels) ctx.cancels.push({ run, step: c.step, job: c.job, key: keyOf(st, c.step) });
+            let r: T;
+            if (tel) {
+              // The same steps as below, inside the activation's span (unset, no extra async frame at all).
+              r = await tel.span(SPAN_ACTIVATION, activationAttrs(st, kind), st.trace, async (t) => {
+                ctx.trace = t;
+                const got = await fn(ctx);
+                repairCold(ctx);
+                await advance(ctx);
+                failure = await commit(ctx);
+                return got;
+              });
+            } else {
+              r = await fn(ctx);
+              repairCold(ctx);
+              await advance(ctx);
+              failure = await commit(ctx);
             }
-            await advance(ctx);
-            failure = await commit(ctx);
             done = ctx;
             return r;
           } catch (err) {
@@ -320,6 +362,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
   }
 
+  /** Just replayed: an ended run's job cancels are asked again (the first ask may have died with the process). */
+  function repairCold(ctx: Ctx): void {
+    const { rt, st } = ctx;
+    if (!rt.cold) return;
+    rt.cold = false;
+    if (st.ended) for (const c of st.jobCancels) ctx.cancels.push({ run: rt.run, step: c.step, job: c.job, key: keyOf(st, c.step) });
+  }
+
   function launch(rt: Runtime, ctx: Ctx): void {
     for (const call of ctx.calls) {
       if (!call.dropped) {
@@ -327,10 +377,13 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         rt.busy++;
       }
       let p: Promise<StepResult>;
-      try {
-        p = Promise.resolve(host.runStep(call.req));
-      } catch (err) {
-        p = Promise.reject(err);
+      if (tel) p = runTraced(tel, ctx, call);
+      else {
+        try {
+          p = Promise.resolve(host.runStep(call.req));
+        } catch (err) {
+          p = Promise.reject(err);
+        }
       }
       p.then(
         (res) => res,
@@ -358,6 +411,41 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
   }
 
+  /**
+   * The host call in a `graph.step` span, whose context the host gets in `req.trace`. A `failed` answer is thrown
+   * through the span (the hook's only way to mark it an error) and caught again here: the engine sees the answer.
+   */
+  function runTraced(tel: Telemetry, ctx: Ctx, call: Call): Promise<StepResult> {
+    const { req } = call;
+    const type = req.node.type;
+    const attrs: TelemetryAttrs = runAttrs(ctx.st, { [ATTR.step]: req.step, [ATTR.nodeType]: type, [ATTR.attempt]: req.attempt });
+    if (req.resume) attrs[ATTR.resume] = "signal" in req.resume ? "signal" : "timeout";
+    const t0 = hrNow();
+    const took = (outcome: string): void => tel.record("graph.step.duration", hrNow() - t0, { [ATTR.nodeType]: type, [ATTR.outcome]: outcome });
+    return tel
+      .span(SPAN_STEP, attrs, ctx.trace, async (t) => {
+        if (t) req.trace = t;
+        const res = await host.runStep(req);
+        const failed = (res as { failed?: { message?: unknown } } | null | undefined)?.failed;
+        if (failed) throw new HostFailed(res, typeof failed.message === "string" ? failed.message : "failed");
+        return res;
+      })
+      .then(
+        (res) => {
+          took(res && typeof res === "object" ? ("wait" in res ? "wait" : "done" in res ? "done" : "invalid") : "invalid");
+          return res;
+        },
+        (err: unknown) => {
+          if (err instanceof HostFailed) {
+            took("failed");
+            return err.res;
+          }
+          took("error");
+          throw err;
+        },
+      );
+  }
+
   /** Journal the host's answers: all that have arrived go in one transaction, in the order they arrived. */
   function pump(rt: Runtime): void {
     if (rt.pumping) return;
@@ -371,7 +459,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           rt.results = [];
           for (const { call } of batch) if (call.release) await call.release().catch(() => {});
           try {
-            await transact(rt.run, false, async (ctx) => {
+            await transact(rt.run, false, "answer", async (ctx) => {
               if (!ctx) return;
               for (const { call, res } of batch) await handleResult(ctx, call, res);
             });
@@ -436,6 +524,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           if (late && late.runSeq === step.runSeq) {
             ctx.rt.inflight.delete(step.id);
             drop(ctx.rt, late);
+            if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
             await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
           } else {
             // Nobody here is waiting for this call: it was lost with its process (a crash, a deploy). That is not
@@ -445,7 +534,10 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
               ctx.progress = true;
               ctx.dueNow = true;
               emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message: INTERRUPTED, then: { retryAt: now } });
-            } else await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false);
+            } else {
+              if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
+              await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false);
+            }
           }
         }
       } else if (step.deadline != null && step.deadline <= now) {
@@ -492,7 +584,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
     let slot: Release | undefined;
     if (!plan.flow) {
-      const asked = acquire(ctx, plan);
+      const asked = acquire(ctx, plan, step.id);
       const got = asked === true ? true : await asked;
       if (!got) return;
       slot = got === true ? undefined : got;
@@ -507,7 +599,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   /** A new attempt of a step that has run before: same key, same input. */
   async function startAttempt(ctx: Ctx, step: Step): Promise<boolean> {
     const { st } = ctx;
-    const got = await acquire(ctx, step.plan);
+    const got = await acquire(ctx, step.plan, step.id);
     if (!got) return false;
     ctx.progress = true;
     emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: step.id, node: step.plan.id, input: step.input ?? NO_INPUT, key: stepKey(st.run, step), attempt: step.attempt + 1 });
@@ -515,8 +607,24 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return true;
   }
 
-  function acquire(ctx: Ctx, plan: NodePlan): Promise<Release | boolean> | true {
-    return limiter ? acquireSlot(ctx, limiter, plan) : true;
+  function acquire(ctx: Ctx, plan: NodePlan, id: StepId): Promise<Release | boolean> | true {
+    if (!limiter) return true;
+    return tel ? acquireNoted(ctx, limiter, plan, id) : acquireSlot(ctx, limiter, plan);
+  }
+  /** With telemetry: how long the step waited for its slot (from its first refusal, engine clock), and refusals. */
+  async function acquireNoted(ctx: Ctx, limiter: Limiter, plan: NodePlan, id: StepId): Promise<Release | boolean> {
+    const got = await acquireSlot(ctx, limiter, plan);
+    const { rt, now } = ctx;
+    const attrs = { [ATTR.nodeType]: plan.type.name };
+    if (got === false) {
+      note(ctx, "graph.limiter.refused", 1, attrs, false);
+      if (!(rt.limited ??= new Map()).has(id)) rt.limited.set(id, now);
+    } else {
+      const since = rt.limited?.get(id);
+      if (since !== undefined) rt.limited!.delete(id);
+      note(ctx, "graph.limiter.wait", since === undefined ? 0 : now - since, attrs, true);
+    }
+    return got;
   }
   async function acquireSlot(ctx: Ctx, limiter: Limiter, plan: NodePlan): Promise<Release | boolean> {
     const type = plan.type.name;
@@ -649,7 +757,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_failed", step: id, attempt: 0, message: r.error, then: { port: "failed", next: EMPTY } });
       return;
     }
-    const got = await acquire(ctx, plan);
+    const got = await acquire(ctx, plan, id);
     if (!got) return;
     ctx.progress = true;
     const input = r.input!;
@@ -774,6 +882,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     // Answers still on their way are dropped when they come; nothing waits for them.
     for (const call of ctx.rt.inflight.values()) drop(ctx.rt, call);
     ctx.rt.inflight.clear();
+    ctx.rt.limited = undefined;
   }
 
   // ---------- Joins and For each: what a close may set off ----------
@@ -1110,17 +1219,18 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       try {
         let done: Ctx | undefined;
         let failure: unknown;
-        const existing = await exclusive(run, async () => {
+        const begin = async (trace: TraceContext | undefined): Promise<boolean> => {
           if ((await store.lastSeq(run)) > 0) return true;
           const now = clock.now();
           const input: Json = req.input ?? null;
-          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, ...(req.workflow ? { workflow: req.workflow } : {}), graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
+          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, ...(req.workflow ? { workflow: req.workflow } : {}), ...(trace ? { trace } : {}), graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
           if (req.startKey != null) first.startKey = req.startKey;
           if (req.actor !== undefined) first.actor = req.actor;
           const st = apply(undefined, first, nodeTypes);
           first.nodeTypes = st.nodeTypes = st.plan.nodeTypes;
           const ctx = newCtx(rt, st);
           ctx.now = now;
+          ctx.trace = trace;
           ctx.out.push(first);
           rt.st = st;
           rt.timerAt = null;
@@ -1149,6 +1259,12 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             if (err instanceof ConflictError) return true; // another start with the same key wrote first
             throw err;
           }
+        };
+        const existing = await exclusive(run, () => {
+          if (!tel) return begin(undefined);
+          const attrs: TelemetryAttrs = { [ATTR.activation]: "start", [ATTR.run]: run, [ATTR.scope]: req.scope };
+          if (req.workflow) attrs[ATTR.workflow] = req.workflow;
+          return tel.span(SPAN_ACTIVATION, attrs, req.trace, begin);
         });
         if (done) launch(rt, done);
         if (failure !== undefined) throw failure;
@@ -1161,7 +1277,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
     async signal(run, signal) {
       if (!signal || typeof signal.id !== "string" || typeof signal.name !== "string") throw new EngineError("invalid", "a signal needs an id and a name");
-      await transact(run, true, async (c) => {
+      await transact(run, true, "signal", async (c) => {
         const ctx = need(c, run);
         const { st } = ctx;
         if (st.ended || st.seen.has(signal.id)) return;
@@ -1173,20 +1289,20 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     },
 
     async cancel(run, reason) {
-      await transact(run, true, (c) => {
+      await transact(run, true, "cancel", (c) => {
         const ctx = need(c, run);
         if (!ctx.st.ended) endRun(ctx, "cancelled", reason);
       });
     },
 
     async wake(run) {
-      await transact(run, true, (ctx) => {
+      await transact(run, true, "wake", (ctx) => {
         if (ctx) ctx.rt.timerAt = null; // the timer fired, or we don't know: look at every deadline
       });
     },
 
     async retryStep(run, stepId, actor) {
-      await transact(run, true, (c) => {
+      await transact(run, true, "retry", (c) => {
         const ctx = need(c, run);
         const { st } = ctx;
         const step = st.steps.get(stepId);
@@ -1199,7 +1315,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     },
 
     async resetToNode(run, node, actor) {
-      await transact(run, true, (c) => {
+      await transact(run, true, "reset", (c) => {
         const ctx = need(c, run);
         const { st } = ctx;
         const plan = st.plan.nodes.get(node);
@@ -1351,6 +1467,16 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 // ---------- pure pieces ----------
 
 function nothing(): void {}
+
+/** A host's `failed` answer, thrown through the step's span so the span shows it as an error. */
+class HostFailed extends Error {
+  res: StepResult;
+  constructor(res: StepResult, message: string) {
+    super(message);
+    this.name = "StepFailed";
+    this.res = res;
+  }
+}
 
 function template(text: string, input: Record<string, Json>, self: string): Json {
   const whole = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(text);
