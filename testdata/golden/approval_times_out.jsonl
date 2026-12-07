@@ -1,0 +1,11 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"ask","type":"test.approval"},{"id":"ship","type":"test.action"},{"id":"stale","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"ask","port":"run"}},{"from":{"node":"ask","port":"yes"},"to":{"node":"ship","port":"run"}},{"from":{"node":"ask","port":"timeout"},"to":{"node":"stale","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.approval":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["ask"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"ask","node":"ask","input":{},"key":"run_00000000000000000000000001/ask","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_waiting","step":"ask","wait":{"on":"answer","match":{"name":"answer","where":{"step":"ask"}},"timeout":"3d"},"deadline":1767484800000}
+{"seq":6,"at":1767484800000,"type":"step_timed_out","step":"ask","port":null,"next":[]}
+{"seq":7,"at":1767484800000,"type":"step_done","step":"ask","outputs":{},"port":"timeout","next":["stale"]}
+{"seq":8,"at":1767484800000,"type":"step_started","step":"stale","node":"stale","input":{},"key":"run_00000000000000000000000001/stale","attempt":1}
+{"seq":9,"at":1767484800000,"type":"step_done","step":"stale","outputs":{},"port":"then","next":[]}
+{"seq":10,"at":1767484800000,"type":"run_ended","status":"done"}

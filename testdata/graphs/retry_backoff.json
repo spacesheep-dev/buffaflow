@@ -1,0 +1,55 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "flaky",
+   "type": "test.action",
+   "retry": {
+    "maxAttempts": 4,
+    "initialInterval": "2s",
+    "backoff": 3,
+    "maxInterval": "10s"
+   }
+  },
+  {
+   "id": "after",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "flaky",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "flaky",
+    "port": "then"
+   },
+   "to": {
+    "node": "after",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "flaky",
+    "port": "out"
+   },
+   "to": {
+    "node": "after",
+    "port": "value"
+   }
+  }
+ ],
+ "version": "1"
+}

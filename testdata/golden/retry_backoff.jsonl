@@ -1,0 +1,15 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"flaky","type":"test.action","retry":{"maxAttempts":4,"initialInterval":"2s","backoff":3,"maxInterval":"10s"}},{"id":"after","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"flaky","port":"run"}},{"from":{"node":"flaky","port":"then"},"to":{"node":"after","port":"run"}},{"from":{"node":"flaky","port":"out"},"to":{"node":"after","port":"value"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["flaky"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_failed","step":"flaky","attempt":1,"message":"503","then":{"retryAt":1767225602000}}
+{"seq":6,"at":1767225602000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":2}
+{"seq":7,"at":1767225602000,"type":"step_failed","step":"flaky","attempt":2,"message":"socket hang up","then":{"retryAt":1767225608000}}
+{"seq":8,"at":1767225608000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":3}
+{"seq":9,"at":1767225608000,"type":"step_failed","step":"flaky","attempt":3,"message":"503 again","then":{"retryAt":1767225618000}}
+{"seq":10,"at":1767225618000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":4}
+{"seq":11,"at":1767225618000,"type":"step_done","step":"flaky","outputs":{"out":"ok"},"port":"then","next":["after"]}
+{"seq":12,"at":1767225618000,"type":"step_started","step":"after","node":"after","input":{"value":"ok"},"key":"run_00000000000000000000000001/after","attempt":1}
+{"seq":13,"at":1767225618000,"type":"step_done","step":"after","outputs":{},"port":"then","next":[]}
+{"seq":14,"at":1767225618000,"type":"run_ended","status":"done"}

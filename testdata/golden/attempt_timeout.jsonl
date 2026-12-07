@@ -1,0 +1,11 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"slow","type":"test.action","timeout":"30s","retry":{"maxAttempts":2,"initialInterval":"5s"}},{"id":"after","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"slow","port":"run"}},{"from":{"node":"slow","port":"then"},"to":{"node":"after","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["slow"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"slow","node":"slow","input":{},"key":"run_00000000000000000000000001/slow","attempt":1}
+{"seq":5,"at":1767225630000,"type":"step_failed","step":"slow","attempt":1,"message":"timed out after 30s","then":{"retryAt":1767225635000}}
+{"seq":6,"at":1767225635000,"type":"step_started","step":"slow","node":"slow","input":{},"key":"run_00000000000000000000000001/slow","attempt":2}
+{"seq":7,"at":1767225635000,"type":"step_done","step":"slow","outputs":{"ok":true},"port":"then","next":["after"]}
+{"seq":8,"at":1767225635000,"type":"step_started","step":"after","node":"after","input":{},"key":"run_00000000000000000000000001/after","attempt":1}
+{"seq":9,"at":1767225635000,"type":"step_done","step":"after","outputs":{},"port":"then","next":[]}
+{"seq":10,"at":1767225635000,"type":"run_ended","status":"done"}

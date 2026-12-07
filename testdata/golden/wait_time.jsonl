@@ -1,0 +1,12 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"before","type":"test.action"},{"id":"pause","type":"flow.wait","values":{"duration":"1h"}},{"id":"after","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"before","port":"run"}},{"from":{"node":"before","port":"then"},"to":{"node":"pause","port":"run"}},{"from":{"node":"pause","port":"then"},"to":{"node":"after","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["before"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"before","node":"before","input":{},"key":"run_00000000000000000000000001/before","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_done","step":"before","outputs":{},"port":"then","next":["pause"]}
+{"seq":6,"at":1767225600000,"type":"step_started","step":"pause","node":"pause","input":{"duration":"1h"},"key":"run_00000000000000000000000001/pause","attempt":1}
+{"seq":7,"at":1767225600000,"type":"step_waiting","step":"pause","wait":{"on":"time","until":1767229200000},"deadline":1767229200000}
+{"seq":8,"at":1767229200000,"type":"step_done","step":"pause","outputs":{},"port":"then","next":["after"]}
+{"seq":9,"at":1767229200000,"type":"step_started","step":"after","node":"after","input":{},"key":"run_00000000000000000000000001/after","attempt":1}
+{"seq":10,"at":1767229200000,"type":"step_done","step":"after","outputs":{},"port":"then","next":[]}
+{"seq":11,"at":1767229200000,"type":"run_ended","status":"done"}

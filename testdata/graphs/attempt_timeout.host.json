@@ -1,0 +1,16 @@
+{
+ "steps": {
+  "slow": [
+   {
+    "hang": true
+   },
+   {
+    "done": {
+     "outputs": {
+      "ok": true
+     }
+    }
+   }
+  ]
+ }
+}

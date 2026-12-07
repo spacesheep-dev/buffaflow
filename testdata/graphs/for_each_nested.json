@@ -1,0 +1,192 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "groups",
+   "type": "flow.for_each"
+  },
+  {
+   "id": "members",
+   "type": "flow.for_each",
+   "values": {
+    "concurrency": 2
+   }
+  },
+  {
+   "id": "greet",
+   "type": "test.action"
+  },
+  {
+   "id": "names",
+   "type": "flow.collect"
+  },
+  {
+   "id": "team",
+   "type": "test.action"
+  },
+  {
+   "id": "teams",
+   "type": "flow.collect"
+  },
+  {
+   "id": "publish",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "groups",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "groups"
+   },
+   "to": {
+    "node": "groups",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "groups",
+    "port": "each"
+   },
+   "to": {
+    "node": "members",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "groups",
+    "port": "item"
+   },
+   "to": {
+    "node": "members",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "members",
+    "port": "each"
+   },
+   "to": {
+    "node": "greet",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "members",
+    "port": "item"
+   },
+   "to": {
+    "node": "greet",
+    "port": "name"
+   }
+  },
+  {
+   "from": {
+    "node": "groups",
+    "port": "index"
+   },
+   "to": {
+    "node": "greet",
+    "port": "group"
+   }
+  },
+  {
+   "from": {
+    "node": "greet",
+    "port": "then"
+   },
+   "to": {
+    "node": "names",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "greet",
+    "port": "text"
+   },
+   "to": {
+    "node": "names",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "names",
+    "port": "then"
+   },
+   "to": {
+    "node": "team",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "names",
+    "port": "list"
+   },
+   "to": {
+    "node": "team",
+    "port": "names"
+   }
+  },
+  {
+   "from": {
+    "node": "team",
+    "port": "then"
+   },
+   "to": {
+    "node": "teams",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "team",
+    "port": "line"
+   },
+   "to": {
+    "node": "teams",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "teams",
+    "port": "then"
+   },
+   "to": {
+    "node": "publish",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "teams",
+    "port": "list"
+   },
+   "to": {
+    "node": "publish",
+    "port": "lines"
+   }
+  }
+ ],
+ "version": "1"
+}

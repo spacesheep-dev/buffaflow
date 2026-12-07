@@ -1,0 +1,10 @@
+{
+ "nodeTypes": {
+  "test.model": {}
+ },
+ "limits": {
+  "test.model": {
+   "perMinute": 2
+  }
+ }
+}

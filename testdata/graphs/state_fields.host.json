@@ -1,0 +1,20 @@
+{
+ "input": {
+  "items": [
+   1,
+   2
+  ]
+ },
+ "steps": {
+  "count": {
+   "done": {
+    "outputs": {
+     "runs": 1
+    }
+   }
+  },
+  "work": {
+   "echo": true
+  }
+ }
+}

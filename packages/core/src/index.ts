@@ -1,2 +1,10 @@
 export * from "./contract.ts";
-// createEngine(opts: EngineOptions): EngineApi  — @ge-core builds it here.
+export { createEngine, routeMatches, type CoreOptions, type Engine } from "./engine.ts";
+export { apply, replay, runStatus, nextWake, type RunState, type Step, type Phase, type NodeTypes } from "./state.ts";
+export { compile, downstream, type Plan, type NodePlan } from "./plan.ts";
+export {
+  createMemoryBackend, MemoryStore, MemoryTimer, MemoryLock, MemoryLimiter, FakeClock, countingIds, ulidIds, T0,
+  type MemoryBackend, type Limits,
+} from "./memory.ts";
+export { EngineError, entryLine, isBlobRef, isSecretName, parseDuration, redact, REMOVED } from "./util.ts";
+export { cannedHost, runFixture, testNodeTypes, type CannedHost, type Fixture, type FixtureRun, type HostFile, type ScriptItem } from "./testing.ts";

@@ -1,0 +1,26 @@
+{
+ "steps": {
+  "flaky": [
+   {
+    "failed": {
+     "message": "503"
+    }
+   },
+   {
+    "throw": "socket hang up"
+   },
+   {
+    "failed": {
+     "message": "503 again"
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "out": "ok"
+     }
+    }
+   }
+  ]
+ }
+}

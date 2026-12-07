@@ -1,0 +1,7 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"strict","type":"test.action","retry":{"maxAttempts":5}},{"id":"never","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"strict","port":"run"}},{"from":{"node":"strict","port":"then"},"to":{"node":"never","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["strict"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"strict","node":"strict","input":{},"key":"run_00000000000000000000000001/strict","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_failed","step":"strict","attempt":1,"message":"bad request","then":{"runFails":true}}
+{"seq":6,"at":1767225600000,"type":"run_ended","status":"failed","reason":"strict: bad request"}

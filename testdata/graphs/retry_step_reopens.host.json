@@ -1,0 +1,27 @@
+{
+ "steps": {
+  "b": [
+   {
+    "failed": {
+     "message": "quota",
+     "retryable": false
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "ok": true
+     }
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "advance": "1h"
+  },
+  {
+   "retryStep": "b"
+  }
+ ]
+}

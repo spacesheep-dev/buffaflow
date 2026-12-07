@@ -1,0 +1,39 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "post",
+   "type": "test.action"
+  },
+  {
+   "id": "after",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "post",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "post",
+    "port": "then"
+   },
+   "to": {
+    "node": "after",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

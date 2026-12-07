@@ -1,0 +1,27 @@
+{
+ "steps": {
+  "post": [
+   {
+    "failed": {
+     "message": "send timed out",
+     "unknownOutcome": true
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "signal": {
+    "id": "x1",
+    "name": "answer",
+    "payload": {
+     "step": "post",
+     "decision": "skip",
+     "outputs": {
+      "ts": "seen"
+     }
+    }
+   }
+  }
+ ]
+}

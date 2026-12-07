@@ -1,0 +1,10 @@
+{
+ "steps": {
+  "strict": {
+   "failed": {
+    "message": "bad request",
+    "retryable": false
+   }
+  }
+ }
+}

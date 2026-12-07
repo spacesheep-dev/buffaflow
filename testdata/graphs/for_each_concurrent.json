@@ -1,0 +1,144 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "each",
+   "type": "flow.for_each",
+   "values": {
+    "concurrency": 3
+   }
+  },
+  {
+   "id": "work",
+   "type": "test.action"
+  },
+  {
+   "id": "gather",
+   "type": "flow.collect"
+  },
+  {
+   "id": "summary",
+   "type": "test.action"
+  },
+  {
+   "id": "after",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "each",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "items"
+   },
+   "to": {
+    "node": "each",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "each"
+   },
+   "to": {
+    "node": "work",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "item"
+   },
+   "to": {
+    "node": "work",
+    "port": "item"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "index"
+   },
+   "to": {
+    "node": "work",
+    "port": "index"
+   }
+  },
+  {
+   "from": {
+    "node": "work",
+    "port": "then"
+   },
+   "to": {
+    "node": "gather",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "work",
+    "port": "out"
+   },
+   "to": {
+    "node": "gather",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "then"
+   },
+   "to": {
+    "node": "summary",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "list"
+   },
+   "to": {
+    "node": "summary",
+    "port": "list"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "done"
+   },
+   "to": {
+    "node": "after",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "count"
+   },
+   "to": {
+    "node": "after",
+    "port": "count"
+   }
+  }
+ ],
+ "version": "1"
+}
