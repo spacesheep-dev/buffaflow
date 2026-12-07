@@ -28,8 +28,7 @@ async function size(items: number, stepsPerItem: number) {
   const view = await e2.getRun(run);
   const viewBytes = JSON.stringify(view).length;
   const t = performance.now(); await e2.getRun(run); const viewMs = performance.now() - t;
-  const all = await e2.listRunEvents(run, 0, 1e9).catch((err: Error) => err.message);
-  console.log(`${String(items).padStart(6)} items x ${stepsPerItem} steps: ${last} entries, journal ${MB(journal)} MB, state in memory ${MB(state)} MB (${(state / last).toFixed(0)} B/entry), getRun ${view!.steps.length} steps = ${MB(viewBytes)} MB JSON in ${viewMs.toFixed(0)} ms, listRunEvents(no limit) ${Array.isArray(all) ? all.length + " entries" : all}`);
+  console.log(`${String(items).padStart(6)} items x ${stepsPerItem} steps: ${last} entries, journal ${MB(journal)} MB, state in memory ${MB(state)} MB (${(state / last).toFixed(0)} B/entry), getRun ${view!.steps.length} steps = ${MB(viewBytes)} MB JSON in ${viewMs.toFixed(0)} ms`);
   return { last, state, viewBytes };
 }
 await size(10000, 1);

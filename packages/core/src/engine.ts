@@ -4,15 +4,17 @@ import type {
   BlobRef, EngineApi, EngineOptions, JournalEntry, Json, Limiter, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest,
   StepId, StepRequest, StepResult, StepView, Telemetry, TelemetryAttrs, TraceContext, WaitSpec,
 } from "./contract.ts";
-import { ConflictError, JOURNAL_FORMAT, STORE_INLINE_LIMIT } from "./contract.ts";
-import { MAX_ITEMS, targets, type DataWire, type NodePlan } from "./plan.ts";
-import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
+import { ConflictError, EVENTS_PAGE_MAX, JOURNAL_FORMAT, MAX_JOURNAL_ENTRIES, STORE_INLINE_LIMIT } from "./contract.ts";
+import { MAX_ITEMS, MAX_ITEMS_BYTES, targets, type DataWire, type NodePlan } from "./plan.ts";
+import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, staysInJournal, targetScope, InJournal, type RunState, type Step, type Stored } from "./state.ts";
 import { ATTR, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, countEntries, hrNow, runAttrs } from "./telemetry.ts";
 import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
 
 export interface CoreOptions {
   /** Runs whose state is kept in memory between calls (the rest are replayed when next touched). Default 256. */
   maxCachedRuns?: number;
+  /** The most a For each's items may take as JSON, in bytes; over it the run fails with code "items_too_big". Default MAX_ITEMS_BYTES (8 MB). */
+  maxItemsBytes?: number;
 }
 
 export interface Engine extends EngineApi {
@@ -28,6 +30,7 @@ const ASK_TIMEOUT = "7d";
 const ASK_MS = 7 * 86_400_000;
 const EMPTY: StepId[] = [];
 const NO_INPUT: Record<string, Json> = {};
+const sizeText = (bytes: number): string => (bytes >= 1024 * 1024 ? `${+(bytes / (1024 * 1024)).toFixed(1)} MB` : `${+(bytes / 1024).toFixed(1)} KB`);
 const DECISIONS = new Set<Json | undefined>(["retry", "skip", "fail"]);
 
 interface Call {
@@ -92,6 +95,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   const { store, timer, lock, clock, host, ids, limiter, onAppend } = opts;
   const tel: Telemetry | undefined = opts.telemetry;
   const maxCached = opts.maxCachedRuns ?? 256;
+  const maxEntries = opts.maxJournalEntries ?? MAX_JOURNAL_ENTRIES;
+  const maxItemsBytes = opts.maxItemsBytes ?? MAX_ITEMS_BYTES;
   const nodeTypes = (name: string) => host.nodeType(name);
   const runtimes = new Map<RunId, Runtime>();
   const blobs = new Map<string, Json>();
@@ -177,8 +182,24 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
     return v;
   }
-  async function record(v: Stored | undefined): Promise<Record<string, Json>> {
+  /** Values the state left in the journal that were written or read lately, by "run/seq": saves reading them back. */
+  const lately = new Map<string, Record<string, Json>>();
+  function keepLately(run: RunId, seq: number, v: Record<string, Json>): void {
+    if (lately.size >= 256) lately.delete(lately.keys().next().value!);
+    lately.set(`${run}/${seq}`, v);
+  }
+  async function record(run: RunId, v: Stored | undefined): Promise<Record<string, Json>> {
     if (v === undefined) return NO_INPUT;
+    if (v instanceof InJournal) {
+      const had = lately.get(`${run}/${v.seq}`);
+      if (had) return had;
+      const e = (await store.read(run, v.seq - 1, 1))[0] as (JournalEntry & { input?: Stored; outputs?: Stored }) | undefined;
+      const got = e?.seq === v.seq ? e[v.field] : undefined;
+      if (got === undefined || got instanceof InJournal) throw new EngineError("invalid", `run ${run}: entry ${v.seq} has no ${v.field}`);
+      const value = isBlobRef(got) ? ((await getJson(got)) as Record<string, Json>) : got;
+      keepLately(run, v.seq, value);
+      return value;
+    }
     return isBlobRef(v) ? ((await getJson(v)) as Record<string, Json>) : v;
   }
 
@@ -194,18 +215,6 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       seq = page[page.length - 1]!.seq;
     }
     return st;
-  }
-
-  async function readAll(run: RunId, after: number, last: number): Promise<JournalEntry[]> {
-    const all: JournalEntry[] = [];
-    let seq = after;
-    while (seq < last) {
-      const page = await store.read(run, seq, 2000);
-      if (!page.length) break;
-      for (const e of page) all.push(e);
-      seq = page[page.length - 1]!.seq;
-    }
-    return all;
   }
 
   /** The run's state, up to the journal's last entry. `fresh`: check the store even when we have it in memory. */
@@ -235,6 +244,18 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return st;
   }
 
+  async function* journalPages(run: RunId): AsyncIterable<string> {
+    const last = await store.lastSeq(run);
+    if (last === 0) throw new EngineError("not_found", `no run ${run}`);
+    yield JSON.stringify({ format: JOURNAL_FORMAT, run }) + "\n";
+    for (let seq = 0; seq < last; ) {
+      const page = await store.read(run, seq, 2000);
+      if (!page.length) break;
+      seq = page[page.length - 1]!.seq;
+      yield page.map((e) => entryLine(e) + "\n").join("");
+    }
+  }
+
   // ---------- transactions ----------
 
   function newCtx(rt: Runtime, st: RunState): Ctx {
@@ -244,6 +265,10 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   function emit(ctx: Ctx, e: JournalEntry): void {
     apply(ctx.st, e, nodeTypes);
     ctx.out.push(e);
+    // What the state leaves in the journal is likely read next (the following step's input): keep it at hand.
+    if (e.type === "step_done") {
+      if (staysInJournal(e.outputs)) keepLately(ctx.st.run, e.seq, e.outputs as Record<string, Json>);
+    } else if (e.type === "step_started" && staysInJournal(e.input)) keepLately(ctx.st.run, e.seq, e.input as Record<string, Json>);
   }
 
   /** Write what the transaction decided. Throws ConflictError (state untouched in the store) or returns a later error. */
@@ -283,6 +308,21 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       for (const w of rt.watchers) w();
     }
     return failure;
+  }
+
+  /**
+   * The journal's cap: a run whose journal has reached it fails here, at the end of the transaction that reached
+   * it, with code "journal_full" (and a reason that starts with it). So a journal ends at most one transaction (and the run's ending) past the
+   * cap. Host calls this transaction decided on aren't made: the run is over.
+   */
+  async function capJournal(ctx: Ctx): Promise<void> {
+    const { rt, st } = ctx;
+    if (st.ended || st.seq < maxEntries || !ctx.out.length) return;
+    for (const c of ctx.calls) if (rt.inflight.get(c.step) === c) rt.inflight.delete(c.step);
+    for (const r of ctx.acquired) await r().catch(() => {});
+    ctx.calls.length = 0;
+    ctx.acquired.length = 0;
+    endRun(ctx, "failed", `journal_full: the run's journal has ${st.seq} entries; the most is ${maxEntries}. Split the work over more runs.`, "journal_full");
   }
 
   /** The append, in its span; once it is durable, the metrics the transaction decided. */
@@ -337,6 +377,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
                 const got = await fn(ctx);
                 repairCold(ctx);
                 await advance(ctx);
+                if (st.seq >= maxEntries) await capJournal(ctx);
                 failure = await commit(ctx);
                 return got;
               });
@@ -344,6 +385,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
               r = await fn(ctx);
               repairCold(ctx);
               await advance(ctx);
+              if (st.seq >= maxEntries) await capJournal(ctx);
               failure = await commit(ctx);
             }
             done = ctx;
@@ -485,7 +527,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     const { st, rt } = ctx;
     if (st.ended) return;
     if (st.plan.error) {
-      endRun(ctx, "failed", `the graph can't run any more: ${st.plan.error}`);
+      endRun(ctx, "failed", `the graph can't run any more: ${st.plan.error}`, "graph_invalid");
       return;
     }
     rt.limiterAt = undefined;
@@ -508,7 +550,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
     // Running in the journal but not in flight here (a restart, or another process's step): call the host again.
     for (const step of st.timed) {
-      if (step.phase === "running" && rt.inflight.get(step.id)?.runSeq !== step.runSeq) pushCall(ctx, step, await record(step.input), undefined);
+      if (step.phase === "running" && rt.inflight.get(step.id)?.runSeq !== step.runSeq) pushCall(ctx, step, await record(st.run, step.input), undefined);
     }
     if (st.openSteps.size === 0) endRun(ctx, "done", undefined);
   }
@@ -525,7 +567,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             ctx.rt.inflight.delete(step.id);
             drop(ctx.rt, late);
             if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
-            await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
+            await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false, "timed_out");
           } else {
             // Nobody here is waiting for this call: it was lost with its process (a crash, a deploy). That is not
             // the step's failure. It runs again (same key), a few times more than its retries allow at most.
@@ -536,7 +578,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
               emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message: INTERRUPTED, then: { retryAt: now } });
             } else {
               if (tel) note(ctx, "graph.step.timeouts", 1, { [ATTR.nodeType]: step.plan.type.name, [ATTR.timeout]: "attempt" }, false);
-              await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false);
+              await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, false, false, "timed_out");
             }
           }
         }
@@ -553,12 +595,12 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             ctx.closers.push(step);
           } else {
             emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: null, next: EMPTY });
-            failFinal(ctx, step, `timed out waiting on ${step.wait?.on ?? "event"}`);
+            failFinal(ctx, step, `timed out waiting on ${step.wait?.on ?? "event"}`, step.attempt, "timed_out");
           }
         } else {
           // A host step: it runs again with resume {timedOut}, and its answer closes it.
           emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: null, next: EMPTY });
-          pushCall(ctx, step, await record(step.input), undefined);
+          pushCall(ctx, step, await record(st.run, step.input), undefined);
         }
       }
       if (st.ended) return;
@@ -599,11 +641,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   /** A new attempt of a step that has run before: same key, same input. */
   async function startAttempt(ctx: Ctx, step: Step): Promise<boolean> {
     const { st } = ctx;
+    const input = await record(st.run, step.input);
     const got = await acquire(ctx, step.plan, step.id);
     if (!got) return false;
     ctx.progress = true;
-    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: step.id, node: step.plan.id, input: step.input ?? NO_INPUT, key: stepKey(st.run, step), attempt: step.attempt + 1 });
-    pushCall(ctx, step, await record(step.input), got === true ? undefined : got);
+    // The same input again: a blob stays a blob, a value the state left in the journal is written out again.
+    const stored = step.input === undefined || step.input instanceof InJournal ? input : step.input;
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: step.id, node: step.plan.id, input: stored, key: stepKey(st.run, step), attempt: step.attempt + 1 });
+    pushCall(ctx, step, input, got === true ? undefined : got);
     return true;
   }
 
@@ -741,7 +786,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       }
     }
     if (!step || step.outputs === undefined || step.open) return NONE;
-    const outputs = isBlobRef(step.outputs) ? ((await getJson(step.outputs)) as Record<string, Json>) : step.outputs;
+    const outputs = await record(st.run, step.outputs);
     if (!isObject(outputs) || !Object.prototype.hasOwnProperty.call(outputs, w.port)) return NONE;
     readValue = outputs[w.port]!;
     return HAS;
@@ -808,9 +853,9 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return undefined;
   }
 
-  async function closeDoneStored(ctx: Ctx, step: Step, outputs: Record<string, Json>, inline: Stored | undefined, port: string, next?: StepId[]): Promise<void> {
+  async function closeDoneStored(ctx: Ctx, step: Step, outputs: Record<string, Json>, inline: Record<string, Json> | BlobRef | undefined, port: string, next?: StepId[]): Promise<void> {
     const { st } = ctx;
-    const stored: Stored = inline ?? (await putJson(outputs));
+    const stored = inline ?? (await putJson(outputs));
     emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_done", step: step.id, outputs: stored, port, next: next ?? nextOf(st, step, port) });
     ctx.closers.push(step);
     ctx.progress = true;
@@ -825,7 +870,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
   }
 
-  async function failAttempt(ctx: Ctx, step: Step, message: string, retryable: boolean, unknownOutcome: boolean): Promise<void> {
+  async function failAttempt(ctx: Ctx, step: Step, message: string, retryable: boolean, unknownOutcome: boolean, code: string = "step_failed"): Promise<void> {
     const { st, now } = ctx;
     ctx.progress = true;
     if (unknownOutcome) {
@@ -843,11 +888,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       if (retryAt <= now) ctx.dueNow = true;
       return;
     }
-    failFinal(ctx, step, message);
+    failFinal(ctx, step, message, step.attempt, code);
   }
 
-  /** Failed for good: the `failed` port if it is wired, nothing more for a side step or a value, else the run fails. */
-  function failFinal(ctx: Ctx, step: Step, message: string, attempt: number = step.attempt): void {
+  /**
+   * Failed for good: the `failed` port if it is wired, nothing more for a side step or a value, else the run fails,
+   * with `code` as the run_ended's code.
+   */
+  function failFinal(ctx: Ctx, step: Step, message: string, attempt: number = step.attempt, code: string = "step_failed"): void {
     const { st, now } = ctx;
     ctx.progress = true;
     if (targets(step.plan, "failed").length) {
@@ -858,11 +906,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       ctx.closers.push(step);
     } else {
       emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt, message, then: { runFails: true } });
-      endRun(ctx, "failed", `${step.id}: ${message}`);
+      endRun(ctx, "failed", `${step.id}: ${message}`, code);
     }
   }
 
-  function endRun(ctx: Ctx, status: "done" | "failed" | "cancelled", reason: string | undefined): void {
+  function endRun(ctx: Ctx, status: "done" | "failed" | "cancelled", reason: string | undefined, code?: string): void {
     const { st, now } = ctx;
     for (const step of st.waiting) {
       const job = step.wait?.job;
@@ -871,6 +919,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       ctx.cancels.push({ run: st.run, step: step.id, job, key: stepKey(st.run, step) });
     }
     const e: JournalEntry = { seq: st.seq + 1, at: now, type: "run_ended", status };
+    if (code !== undefined) e.code = code;
     if (reason !== undefined) e.reason = reason;
     if (status === "done" && st.plan.fields.size) {
       const outputs: Record<string, Json> = {};
@@ -938,14 +987,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   async function iterationDone(ctx: Ctx, fe: Step, inst: string): Promise<void> {
     const { st } = ctx;
-    const items = fe.items ?? (await itemsOf(fe));
+    const items = fe.items ?? (await itemsOf(st.run, fe));
     if (fe.iterStarted < items.length) await startIteration(ctx, fe, fe.iterStarted, items);
     else if (!st.openMain.has(inst)) await finishForEach(ctx, fe, items.length);
   }
 
-  async function itemsOf(fe: Step): Promise<Json[]> {
+  async function itemsOf(run: RunId, fe: Step): Promise<Json[]> {
     if (!fe.items) {
-      const items = (await record(fe.input)).items;
+      const items = (await record(run, fe.input)).items;
       fe.items = Array.isArray(items) ? items : [];
     }
     return fe.items;
@@ -997,7 +1046,11 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       case "for_each": {
         const items = input.items;
         if (!Array.isArray(items)) return failFinal(ctx, step, "items is not a list");
-        if (items.length > MAX_ITEMS) return failFinal(ctx, step, `items has ${items.length} entries; the most is ${MAX_ITEMS}`);
+        if (items.length > MAX_ITEMS) return failFinal(ctx, step, `items has ${items.length} entries; the most is ${MAX_ITEMS}`, step.attempt, "too_many_items");
+        // The list is held while the For each runs, so its size is capped: big items go as references.
+        if (jsonOver(items, maxItemsBytes)) {
+          return failFinal(ctx, step, `items_too_big: items is over ${sizeText(maxItemsBytes)}; a For each holds its whole list while it runs. Pass references (ids, keys or URLs) as the items and load each one in the step that uses it.`, step.attempt, "items_too_big");
+        }
         step.items = items;
         if (items.length === 0) return finishForEach(ctx, step, 0);
         const first = Math.min(plan.concurrency, items.length);
@@ -1014,7 +1067,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         const list: Json[] = [];
         for (let i = 0; i < n; i++) {
           const a = st.steps.get(`${inst}[${i}].${plan.id}`);
-          if (a?.phase === "done" && a.outputs !== undefined) list.push((await record(a.outputs)).value ?? null);
+          if (a?.phase === "done" && a.outputs !== undefined) list.push((await record(st.run, a.outputs)).value ?? null);
         }
         await closeDone(ctx, step, { list, count: list.length }, "then");
         return;
@@ -1149,7 +1202,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     } else if (step.plan.flow === "wait") {
       await closeDone(ctx, step, { payload: signal.payload ?? null, signal: signal.id }, "then");
     } else {
-      pushCall(ctx, step, await record(step.input), undefined); // running again, with resume {signal}
+      pushCall(ctx, step, await record(st.run, step.input), undefined); // running again, with resume {signal}
     }
   }
 
@@ -1236,7 +1289,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           rt.timerAt = null;
           rt.cold = false;
           try {
-            if (st.plan.error) endRun(ctx, "failed", st.plan.error);
+            if (st.plan.error) endRun(ctx, "failed", st.plan.error, "graph_invalid");
             else {
               let shared: Record<string, Json> | undefined;
               for (const [name, f] of st.plan.fields) {
@@ -1369,7 +1422,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     },
 
     listRunEvents(run, afterSeq, limit) {
-      return store.read(run, afterSeq ?? 0, limit);
+      return store.read(run, afterSeq ?? 0, Math.min(limit ?? EVENTS_PAGE_MAX, EVENTS_PAGE_MAX));
     },
 
     async getPayload(run, seq) {
@@ -1430,12 +1483,12 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     },
 
     async exportJournal(run) {
-      const last = await store.lastSeq(run);
-      if (last === 0) throw new EngineError("not_found", `no run ${run}`);
-      const lines = [JSON.stringify({ format: JOURNAL_FORMAT, run })];
-      for (const e of await readAll(run, 0, last)) lines.push(entryLine(e));
-      return lines.join("\n") + "\n";
+      let text = "";
+      for await (const page of journalPages(run)) text += page;
+      return text;
     },
+
+    exportJournalPages: journalPages,
 
     busy(run) {
       if (run !== undefined) return runtimes.get(run)?.busy ?? 0;

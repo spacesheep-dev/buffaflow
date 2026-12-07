@@ -4,10 +4,25 @@
 import type { BlobRef, Graph, JournalEntry, Json, NodeTypeInfo, RunId, RunIndexRow, RunStatus, Signal, StepId, TraceContext, WaitSpec } from "./contract.ts";
 import { JOURNAL_FORMAT } from "./contract.ts";
 import { compile, downstream, type NodePlan, type Plan } from "./plan.ts";
-import { EngineError } from "./util.ts";
+import { EngineError, isBlobRef, roughChars } from "./util.ts";
 
 export type Phase = "ready" | "running" | "waiting" | "asking" | "retry" | "done" | "failed" | "timed_out";
-export type Stored = Record<string, Json> | BlobRef;
+/**
+ * A step's input or outputs left in the journal: the state keeps only where it is, and the engine reads entry `seq`
+ * when the value is needed (a data wire, a retry, a resume). So a run's memory doesn't grow with its payloads.
+ */
+export class InJournal {
+  seq: number;
+  field: "input" | "outputs";
+  constructor(seq: number, field: "input" | "outputs") {
+    this.seq = seq;
+    this.field = field;
+  }
+}
+/** A value of more JSON characters than this (about) stays in the journal; a smaller one is kept in the state. */
+export const KEEP_IN_STATE_CHARS = 256;
+export const staysInJournal = (v: Record<string, Json> | BlobRef): boolean => !isBlobRef(v) && roughChars(v, KEEP_IN_STATE_CHARS + 1) > KEEP_IN_STATE_CHARS;
+export type Stored = Record<string, Json> | BlobRef | InJournal;
 
 export interface Step {
   id: StepId;
@@ -322,7 +337,7 @@ export function apply(st: RunState | undefined, e: JournalEntry, nodeTypes: Node
         if (fe) fe.iterStarted++;
       }
       step.attempt = e.attempt;
-      step.input = e.input;
+      step.input = staysInJournal(e.input) ? new InJournal(e.seq, "input") : e.input;
       step.runSeq = e.seq;
       step.startedAt = e.at;
       step.retryAt = undefined;
@@ -339,7 +354,7 @@ export function apply(st: RunState | undefined, e: JournalEntry, nodeTypes: Node
     case "step_done": {
       const step = need(st, e.step);
       if (step.phase === "asking") step.skipped = true;
-      step.outputs = e.outputs;
+      step.outputs = staysInJournal(e.outputs) ? new InJournal(e.seq, "outputs") : e.outputs;
       step.lastSeq = e.seq;
       st.stepsDone++;
       close(st, step, "done", e.port, e.next, e.at);

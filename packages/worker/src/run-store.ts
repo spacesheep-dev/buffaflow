@@ -9,6 +9,9 @@ const BLOB_PART = 1024 * 1024;
  * Object's SQLite calls don't yield, so an append is atomic and nothing else runs in the middle of one.
  * Everything that spans runs (the index, start keys, shared state) is the RunObject's, through the scope's IndexObject.
  */
+/** About the most bytes of entries in one page of the journal. */
+export const PAGE_BYTES = 4 * 1024 * 1024;
+
 export class RunSql {
   private sql: SqlStorage;
   private storage: DurableObjectStorage;
@@ -75,12 +78,23 @@ export class RunSql {
     });
   }
 
+  /**
+   * Entries after `afterSeq`, in order. With a `limit` it is a page: at most `limit` entries and about PAGE_BYTES of
+   * them (always at least one), so a page of big payloads fits in this object's memory and in one answer between
+   * Workers. Every reader pages on from the last seq it got until a page comes back empty.
+   */
   read(afterSeq = 0, limit?: number): JournalEntry[] {
-    const rows =
-      limit === undefined
-        ? this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq", afterSeq)
-        : this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq LIMIT ?", afterSeq, limit);
-    return rows.toArray().map((r) => JSON.parse(r.body) as JournalEntry);
+    if (limit === undefined) {
+      return this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq", afterSeq).toArray().map((r) => JSON.parse(r.body) as JournalEntry);
+    }
+    const out: JournalEntry[] = [];
+    let bytes = 0;
+    for (const r of this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq LIMIT ?", afterSeq, limit)) {
+      out.push(JSON.parse(r.body) as JournalEntry);
+      bytes += r.body.length;
+      if (bytes >= PAGE_BYTES) break;
+    }
+    return out;
   }
 
   first(): JournalEntry | undefined {

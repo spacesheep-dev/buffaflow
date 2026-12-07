@@ -79,7 +79,29 @@ async function route(req: Request, api: HttpApi): Promise<Response> {
     return sse(await api.watchRun(run, after));
   }
   if (m === "GET" && parts.length === 3 && what === "journal") {
-    return new Response(await api.exportJournal(run), { headers: { "content-type": "application/x-ndjson" } });
+    // Streamed a page at a time. The first page is read before the answer starts, so a missing run is still a 404.
+    const pages = api.exportJournalPages(run)[Symbol.asyncIterator]();
+    const first = await pages.next();
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        if (first.done) c.close();
+        else c.enqueue(enc.encode(first.value));
+      },
+      async pull(c) {
+        try {
+          const next = await pages.next();
+          if (next.done) c.close();
+          else c.enqueue(enc.encode(next.value));
+        } catch (err) {
+          c.error(err);
+        }
+      },
+      async cancel() {
+        await pages.return?.();
+      },
+    });
+    return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
   }
   if (m === "POST" && parts.length === 3) {
     const body = await readJson<Record<string, unknown>>(req);
