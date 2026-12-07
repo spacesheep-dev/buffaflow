@@ -515,6 +515,37 @@ describe("limiter", () => {
     expect(most).toBe(2);
     expect(t.host.calls).toHaveLength(6);
   });
+
+  it("a step that waits holds no slot: its slot is given back when the host answers `wait`", async () => {
+    // One at a time. `ask` parks on an answer; `next`, of the same type, must still run while it waits.
+    const t = setup({ nodeTypes: { "test.model": {} } }, {
+      limits: { "test.model": { concurrent: 1 } },
+      runStep: async (req) => {
+        if (req.step !== "ask") return { done: {} };
+        return req.resume ? { done: {} } : { wait: { on: "answer", timeout: "7d" } };
+      },
+    });
+    const g = graph(
+      [EV, { id: "p", type: "flow.parallel" }, { id: "ask", type: "test.model" }, { id: "next", type: "test.model" }],
+      ["ev.then -> p.run", "p.a -> ask.run", "p.b -> next.run"],
+    );
+    const { run } = await t.engine.start({ scope: "s", graph: g });
+    for (let i = 0; i < 5 && (await t.steps(run)).next !== "done"; i++) {
+      await t.engine.settled();
+      const due = t.b.timer.next();
+      if (due && due.at <= t.clock.now() + 2000) {
+        t.clock.set(due.at); // the limiter said "try again in a second", if `next` asked while `ask` was at the host
+        await t.engine.wake(run);
+      }
+    }
+    expect(await t.steps(run)).toMatchObject({ ask: "waiting", next: "done" });
+    // And the answer's call needs no slot either: a second run holds the only one while `ask` is resumed.
+    const held = await t.b.limiter.acquire("s", "test.model");
+    expect(held.ok).toBe(true);
+    await t.engine.signal(run, { id: "a1", name: "answer", payload: { step: "ask" } });
+    await t.engine.settled();
+    expect((await t.b.store.getIndex(run))!.status).toBe("done");
+  });
 });
 
 describe("state shared between runs", () => {
