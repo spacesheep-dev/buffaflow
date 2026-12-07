@@ -35,6 +35,18 @@ const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 // --trace <file.zip>: a Playwright trace of the whole pass, kept when a check fails (npx playwright show-trace <file>)
 const traceFile = flag("--trace");
+if (process.env.LOG_NAV) {
+  page.on("console", (m) => m.text().startsWith("NAV") && console.log(m.text().slice(0, 600)));
+  await page.addInitScript(() => {
+    let n = 0;
+    const rs = history.replaceState.bind(history);
+    history.replaceState = (d: unknown, t: string, u?: string | URL | null) => {
+      if (n++ < 6) console.log("NAV replaceState " + u + "\n" + new Error().stack!.split("\n").slice(2, 9).join("\n"));
+      return rs(d, t, u);
+    };
+    addEventListener("hashchange", () => n < 12 && console.log("NAV hashchange " + location.hash));
+  });
+}
 if (traceFile) await page.context().tracing.start({ screenshots: true, snapshots: true });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -43,7 +55,7 @@ let passed = 0;
 const failures: string[] = [];
 const only = flag("--only");
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
-  if (only && !name.includes(only)) return;
+  if (only && !only.split(",").some((o) => name.includes(o))) return;
   try {
     await fn();
     passed++;

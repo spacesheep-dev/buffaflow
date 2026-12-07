@@ -80,7 +80,18 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     if (tab === "graph" && !givenTypes) client.nodeTypes().then(setLoadedTypes, () => {});
   }, [tab === "graph", !!givenTypes]);
   const [mode, setMode] = useState<Mode>(initialRun ? "run" : "list");
-  const [runId, setRunId] = useState<string | undefined>(initialRun);
+  // In the shell the URL is the one place the open run lives: runId is read from it and opening a run changes it.
+  // Kept in two places (state and URL) synced both ways, a late write from one could pull the other back, and the
+  // screen then swung between two runs, fetching each thousands of times. The standalone element keeps its own.
+  const urlDriven = !!inShell && !!onRoute;
+  const [ownRun, setOwnRun] = useState<string | undefined>(initialRun);
+  const runId = urlDriven ? initialRun : ownRun;
+  const asked = useRef<string | undefined>(initialRun); // the run this screen itself last opened
+  const setRunId = (id: string | undefined) => {
+    asked.current = id;
+    if (urlDriven) onRoute!(id);
+    else setOwnRun(id);
+  };
   const [sel, setSel] = useState<Selection>({ row: -1, member: 0 });
   const [zoom, setZoom] = useState(1);
   const [expanded, setExpanded] = useState(false);
@@ -131,12 +142,12 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     if (!runId && !phone && shown[0]) setRunId(shown[0].run);
   }, [shown, phone]);
 
-  // follow the URL: back and forward, or a link to another run
+  // follow the URL: back and forward, or a link to another run (not a run this screen opened itself)
   useEffect(() => {
-    if (initialRun && initialRun !== runId) {
-      setRunId(initialRun);
-      setMode("run");
-    }
+    if (!initialRun || initialRun === asked.current) return;
+    asked.current = initialRun;
+    if (!urlDriven) setOwnRun(initialRun);
+    setMode("run");
   }, [initialRun]);
 
   // ---------- the open run ----------
@@ -163,7 +174,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     setSel({ row: -1, member: 0 });
     setZoom(1);
     loadRun(runId);
-    onRoute?.(runId);
+    if (!urlDriven) onRoute?.(runId);
   }, [runId]);
 
   // live: follow the journal, refetch the view (debounced) as entries come

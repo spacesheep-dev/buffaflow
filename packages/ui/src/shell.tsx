@@ -1,6 +1,6 @@
 // The whole app: a left nav (a tab bar on a phone) with Runs, Workflows, Waiting on you, Node types and Settings,
 // routed by the URL's hash so every screen has a link.
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { Client } from "./api.ts";
 import { App } from "./app.tsx";
 import { NodeTypesPage, SettingsPage } from "./catalogue.tsx";
@@ -47,11 +47,27 @@ export interface ShellProps {
   client: Client;
   theme: "light" | "dark";
   phone: boolean;
-  route: Route;
-  go: (hash: string, replace?: boolean) => void;
 }
 
-export function Shell({ client, theme, phone, route, go }: ShellProps) {
+/**
+ * The route lives here, in state, following the hash: a page changes it with go() (replace: no new history entry),
+ * the back button with hashchange. Not a top-level render() per change: one started from inside a page's effect,
+ * during Preact's commit, mounted a second runs screen, and the two then pulled the URL between their two runs.
+ */
+export function Shell({ client, theme, phone }: ShellProps) {
+  const [route, setRoute] = useState<Route>(() => parseRoute(location.hash));
+  useEffect(() => {
+    const follow = () => setRoute(parseRoute(location.hash));
+    addEventListener("hashchange", follow);
+    return () => removeEventListener("hashchange", follow);
+  }, []);
+  const go = useCallback((hash: string, replace = false) => {
+    if (location.hash === hash) return;
+    if (replace) {
+      history.replaceState(null, "", hash);
+      setRoute(parseRoute(hash));
+    } else location.hash = hash;
+  }, []);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | undefined>();
   const say = (text: string, bad = false) => {
     setToast({ text, bad });
