@@ -2,7 +2,8 @@
   "target": "sqlite",
   "what": "The dev server's HTTP API over the SQLite store (a file, WAL, its lock and timer); the engine keeps 256 runs in memory and replays the rest from the file when touched.",
   "notes": [
-    "Heap is Node's heap after two forced GCs. SQLite's own memory (a 32 MB page cache, the WAL's index) is outside that heap and shows in RSS."
+    "Heap is Node's heap after two forced GCs. SQLite's own memory (a 32 MB page cache, the WAL's index) is outside that heap and shows in RSS.",
+    "The heap rises 1.7 MB over the ten minutes. It is the store's cache of each run's last seq, which also keeps the ids of runs that don't exist (16,667 of them here, about 85 bytes each) and empties itself at 50,000: touching only runs that don't exist grows it by that much a touch, and every other touch alone is flat. Bounded, so not a leak, but those ids needn't be kept."
   ],
   "commit": "7c29749",
   "runtime": "Node v26.12.1",

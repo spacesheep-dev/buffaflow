@@ -60,6 +60,7 @@ Samples are taken every 15 s (after a forced GC, except on the Worker); the tabl
 - Commit `7c29749`, Node v26.12.1, 2026-12-07. 2,000 parked runs, 10 minutes, paced at 400 touches a second.
 - 240,007 touches, 400 a second. Answers by status: 200: 204,127, 400: 19,213, 404: 16,667.
 - Heap is Node's heap after two forced GCs. SQLite's own memory (a 32 MB page cache, the WAL's index) is outside that heap and shows in RSS.
+- The heap rises 1.7 MB over the ten minutes. It is the store's cache of each run's last seq, which also keeps the ids of runs that don't exist (16,667 of them here, about 85 bytes each) and empties itself at 50,000: touching only runs that don't exist grows it by that much a touch, and every other touch alone is flat. Bounded, so not a leak, but those ids needn't be kept.
 
 | | |
 |---|--:|
@@ -96,11 +97,14 @@ Samples are taken every 15 s (after a forced GC, except on the Worker); the tabl
 ## Worker (Durable Objects, in local workerd)
 
 - The real Worker in `wrangler dev --local`: HTTP to a fetch handler, on to the Engine entrypoint, on to one Durable Object a run (its journal in SQLite on disk), with the host on the same Worker.
-- Commit `7c29749`, wrangler 4.171.1 (workerd), driven from Node v26.12.1, 2026-12-07. 2,000 parked runs, 10 minutes, paced at 400 touches a second.
+- Commit `83d9464`, wrangler 4.171.1 (workerd), driven from Node v26.12.1, 2026-12-07. 2,000 parked runs, 10 minutes, paced at 400 touches a second.
 - 239,063 touches, 398 a second. Answers by status: 200: 203,315, 400: 19,133, 404: 16,615.
 - Heap is the Worker's isolate (every run object, the index and the limiter share it), read over the inspector. No GC is forced first (workerd doesn't answer the inspector's call for one), so a sample includes garbage V8 hasn't collected yet and the line is a sawtooth: read its floor and the slope. RSS is the whole workerd process, SQLite's memory included.
 - There is no cache of runs to evict here: a run object leaves memory when workerd evicts it, after about 10 s without a request. At this pace a run is touched every 5 s on average, so most of the objects stay in memory throughout.
 - Local workerd doesn't enforce the 128 MB limit, and a deployed Worker spreads objects over many isolates: this shows whether memory grows, not how much a deployed object uses.
+- Heap by two-minute window, least to most: 39 to 127, 36 to 103, 51 to 112, 46 to 114, 58 to 115 MB. With no forced GC that rules out a fast leak (the first try grew 1 GB a minute, below) but not a slow one: the floor moves by more than a slow leak would.
+- RSS rose from about 1,360 MB at minute 2 to about 1,430 MB at minute 6 and stayed between 1,420 and 1,450 MB after. Part of it is the 16,615 touches of a run that doesn't exist: each makes a run object, with an empty SQLite database, for an id nobody started.
+- The first try found a leak, fixed before this run: a reader that left a quiet run's live view kept its place, since workerd reports that only when a write fails. In 15 s the run objects held 3,225 dead views (1.2 GB RSS) and answered 429 to 2,783 more. A keep-alive every 15 s (`WATCH_PING_MS`) now frees them: this run has no 429.
 
 | | |
 |---|--:|
