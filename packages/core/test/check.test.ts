@@ -1,0 +1,238 @@
+// checkGraph against compile: the golden graphs check clean, every way compile can fail shows up as a problem with
+// the same words, and on thousands of broken golden graphs the two agree on whether the graph is good.
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { checkGraph, compile, FLOW_PORTS, testNodeTypes, typesFit, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
+
+const root = fileURLToPath(new URL("../../../testdata/graphs/", import.meta.url));
+const names = readdirSync(root).filter((f) => f.endsWith(".json") && !f.endsWith(".host.json")).map((f) => f.slice(0, -5)).sort();
+const load = (name: string) => ({
+  graph: JSON.parse(readFileSync(`${root}${name}.json`, "utf8")) as Graph,
+  types: testNodeTypes((JSON.parse(readFileSync(`${root}${name}.host.json`, "utf8")) as HostFile).nodeTypes),
+});
+const errors = (g: Graph, types: (n: string) => NodeTypeInfo | undefined) => checkGraph(g, types).filter((p) => p.severity === "error");
+
+/** The golden graphs that are wrong on purpose, and what is wrong with each. */
+const EXPECTED: Record<string, { severity: string; message: string }[]> = {
+  unknown_type: [{ severity: "error", message: "unknown node type: acme.missing" }],
+  missing_required_input: [{ severity: "warning", message: "a needs a value or a wire for to" }],
+};
+
+describe("checkGraph on the golden graphs", () => {
+  for (const name of names) {
+    it(name, () => {
+      const { graph, types } = load(name);
+      const problems = checkGraph(graph, types);
+      expect(problems.map((p) => ({ severity: p.severity, message: p.message }))).toEqual(EXPECTED[name] ?? []);
+      const plan = compile(graph, types);
+      if (plan.error) expect(problems.some((p) => p.severity === "error" && p.message === plan.error)).toBe(true);
+    });
+  }
+});
+
+const types = testNodeTypes({
+  "t.typed": {
+    inputs: [{ name: "run", execution: true }, { name: "to", type: "string", required: true }, { name: "n", type: "number" }],
+    outputs: [{ name: "then", execution: true }, { name: "text", type: "string" }, { name: "n", type: "number" }],
+  },
+  "t.flowish": { kind: "flow" },
+});
+const n = (id: string, type = "test.action", more: Partial<GraphNode> = {}): GraphNode => ({ id, type, ...more });
+const w = (from: string, to: string, more: Partial<GraphWire> = {}): GraphWire => {
+  const [fn, fp] = from.split(".") as [string, string];
+  const [tn, tp] = to.split(/\.(.*)/) as [string, string];
+  return { from: { node: fn, port: fp }, to: { node: tn, port: tp }, ...more };
+};
+const g = (nodes: GraphNode[], wires: GraphWire[] = [], state?: Graph["state"]): Graph => ({ nodes, wires, version: "1", ...(state ? { state } : {}) });
+const ev = n("ev", "test.event");
+const count = [{ name: "count", type: "number" }];
+
+/** One graph for each way `compile` fails. */
+const BAD: [string, Graph][] = [
+  ["no nodes", { wires: [], version: "1" } as unknown as Graph],
+  ["bad node id", g([ev, n("Bad-Id")])],
+  ["reserved id", g([ev, n("state")])],
+  ["two nodes with one id", g([ev, n("a"), n("a")])],
+  ["unknown flow type", g([ev, n("a", "flow.nope")])],
+  ["unknown host type", g([ev, n("a", "acme.missing")])],
+  ["a host type that says it is flow", g([ev, n("a", "t.flowish")])],
+  ["bad timeout", g([ev, n("a", "test.action", { timeout: "soon" })])],
+  ["bad retry interval", g([ev, n("a", "test.action", { retry: { maxAttempts: 3, initialInterval: "x" } })])],
+  ["routes not a list", g([ev, n("r", "flow.router", { values: { routes: "a" } })])],
+  ["a route with no port", g([ev, n("r", "flow.router", { values: { routes: [{}] } })])],
+  ["a route's when not an object", g([ev, n("r", "flow.router", { values: { routes: [{ port: "a", when: 3 }] } })])],
+  ["join mode", g([ev, n("j", "flow.join", { values: { mode: "some" } })])],
+  ["for_each concurrency", g([ev, n("f", "flow.for_each", { values: { concurrency: 0 } })])],
+  ["no event", g([n("a")])],
+  ["two events", g([ev, n("ev2", "test.event")])],
+  ["a wire with no ends", g([ev], [{} as GraphWire])],
+  ["a wire to nowhere", g([ev], [w("ev.then", "gone.run")])],
+  ["state to state", g([ev], [w("state.count", "state.set count")], count)],
+  ["no such state field read", g([ev, n("a")], [w("ev.then", "a.run"), w("state.nope", "a.x")], count)],
+  ["a wire from nowhere", g([ev, n("a")], [w("gone.then", "a.run")])],
+  ["no such state field set", g([ev], [w("ev.x", "state.set nope")], count)],
+  ["a state port that isn't a set", g([ev], [w("ev.x", "state.count")], count)],
+  ["two wires set one field", g([ev], [w("ev.x", "state.set count"), w("ev.y", "state.set count")], count)],
+  ["execution into a value", g([ev, n("v", "test.value")], [w("ev.then", "v.run")])],
+  ["execution into an event", g([ev, n("a")], [w("ev.then", "a.run"), w("a.then", "ev.run")])],
+  ["side wire into a Join", g([ev, n("j", "flow.join")], [w("ev.then", "j.a", { side: true })])],
+  ["execution loop", g([ev, n("a"), n("b")], [w("ev.then", "a.run"), w("a.then", "b.run"), w("b.then", "a.run")])],
+  ["Collect outside a For each", g([ev, n("c", "flow.collect")], [w("ev.then", "c.run")])],
+  ["inside and outside a body", g([ev, n("f", "flow.for_each"), n("a")], [w("ev.then", "f.run"), w("f.each", "a.run"), w("f.done", "a.run")])],
+  ["values in a loop", g([ev, n("v1", "test.value"), n("v2", "test.value")], [w("v1.out", "v2.x"), w("v2.out", "v1.x")])],
+  [
+    "a value reading two bodies",
+    g(
+      [ev, n("p", "flow.parallel"), n("f1", "flow.for_each"), n("f2", "flow.for_each"), n("v", "test.value")],
+      [w("ev.then", "p.run"), w("p.a", "f1.run"), w("p.b", "f2.run"), w("f1.item", "v.a"), w("f2.item", "v.b")],
+    ),
+  ],
+  ["state set inside a For each", g([ev, n("f", "flow.for_each"), n("a")], [w("ev.then", "f.run"), w("f.each", "a.run"), w("a.out", "state.set count")], count)],
+];
+
+describe("every way compile fails is a problem", () => {
+  const messages = new Set<string>();
+  for (const [name, graph] of BAD) {
+    it(name, () => {
+      const plan = compile(graph, types);
+      expect(plan.error, "compile takes this graph").toBeTypeOf("string");
+      messages.add(plan.error!.replace(/[a-z0-9_]+|"[^"]*"/g, "_"));
+      const problems = checkGraph(graph, types);
+      expect(problems.filter((p) => p.severity === "error").map((p) => p.message)).toContain(plan.error);
+    });
+  }
+
+  it("covers every fail() in plan.ts", () => {
+    const src = readFileSync(fileURLToPath(new URL("../src/plan.ts", import.meta.url)), "utf8");
+    // valueError's two messages go through one fail(valueError)
+    const fails = [...src.matchAll(/(?:fail\(|valueError \?\?= )([`"])/g)].length;
+    expect(fails).toBe(29);
+    expect(BAD.length).toBeGreaterThanOrEqual(fails);
+  });
+
+  it("reports them all at once, each where it is", () => {
+    const graph = g(
+      [ev, n("a", "acme.missing"), n("b", "test.action", { timeout: "soon" }), n("c", "flow.collect"), n("r", "flow.router", { values: { routes: [{ port: "x", when: 1 }] } })],
+      [w("ev.then", "c.run"), w("ev.then", "gone.run"), w("c.then", "b.run"), w("b.then", "c.run")],
+    );
+    const problems = errors(graph, types);
+    expect(problems.map((p) => p.message)).toEqual([
+      "unknown node type: acme.missing",
+      'b: bad timeout "soon"',
+      "r: a route's when must be an object",
+      "a wire ends at gone, which isn't in the graph",
+      "execution wires loop through c",
+      "Collect c must be inside a For each",
+    ]);
+    expect(problems[0]).toMatchObject({ node: "a" });
+    expect(problems[2]).toMatchObject({ node: "r", port: "x" });
+    expect(problems[3]).toMatchObject({ wire: "ev.then->gone.run" });
+    expect(compile(graph, types).error).toBe("unknown node type: acme.missing");
+  });
+});
+
+describe("warnings: what compile lets through", () => {
+  const msgs = (graph: Graph) => checkGraph(graph, types).map((p) => `${p.severity}: ${p.message}`);
+  it("nodes nothing reaches or reads", () => {
+    expect(msgs(g([ev, n("a"), n("v", "test.value")]))).toEqual(["warning: a is never reached: no execution wire leads to it", "warning: nothing reads v"]);
+  });
+  it("a required input with no value, until it has one", () => {
+    const at = (values?: GraphNode["values"], wires: GraphWire[] = []) => g([ev, n("a", "t.typed", values ? { values } : {})], [w("ev.then", "a.run"), ...wires]);
+    expect(checkGraph(at(), types)).toEqual([{ node: "a", port: "to", message: "a needs a value or a wire for to", severity: "warning" }]);
+    expect(checkGraph(at({ to: "x" }), types)).toEqual([]);
+    expect(checkGraph(at(undefined, [w("ev.who", "a.to")]), types)).toEqual([]);
+  });
+  it("ports a type doesn't have, and types that don't fit", () => {
+    const graph = g(
+      [ev, n("a", "t.typed", { values: { to: "x" } }), n("b", "t.typed", { values: { to: "x" } })],
+      [w("ev.then", "a.run"), w("a.then", "b.go"), w("a.text", "b.n"), w("a.nope", "b.to"), w("a.n", "b.run")],
+    );
+    expect(checkGraph(graph, types).map((p) => [p.wire, p.message])).toEqual([
+      ["a.then->b.go", "b has no input called go"],
+      ["a.text->b.n", "a.text gives string, but b.n takes number"],
+      ["a.nope->b.to", "a has no output called nope"],
+      ["a.n->b.run", "a.n is a value, but b.run starts the node: use an execution output"],
+    ]);
+    expect(compile(graph, types).error).toBeUndefined();
+  });
+  it("list<number> fits list, and not text", () => {
+    expect(typesFit("list", "list<number>")).toBe(true);
+    expect(typesFit("list<number>", "list")).toBe(true);
+    expect(typesFit("list<number>", "list<string>")).toBe(false);
+    expect(typesFit(undefined, "number")).toBe(true);
+    expect(typesFit("string", "number")).toBe(false);
+  });
+  it("a For each over more than it takes", () => {
+    const graph = g([ev, n("f", "flow.for_each", { values: { items: Array.from({ length: 10_001 }, () => 0) } })], [w("ev.then", "f.run")]);
+    expect(checkGraph(graph, types).map((p) => p.message)).toEqual(["f: items has 10001, and a For each takes at most 10000"]);
+  });
+});
+
+describe("the flow ports are compile's", () => {
+  for (const [name, f] of Object.entries(FLOW_PORTS)) {
+    it(name, () => {
+      const plan = compile(g([ev, n("x", name)]), types);
+      const mine = f.outputs.filter((o) => o.execution).map((o) => o.name).filter((p) => p !== "else");
+      expect(mine).toEqual(plan.nodes.get("x")!.type.outputs.map((o) => o.name));
+    });
+  }
+});
+
+// ---- broken golden graphs: no error here exactly when compile takes the graph ----
+
+const goldens = names.map(load);
+const TYPES = ["test.event", "test.action", "test.value", "test.approval", "flow.router", "flow.parallel", "flow.for_each", "flow.collect", "flow.join", "flow.wait", "acme.missing"];
+const PORTS = ["then", "failed", "run", "each", "done", "item", "else", "out", "a", "set count", "count", "timeout"];
+
+const mutation = fc.oneof(
+  fc.record({ op: fc.constant("drop_node" as const), i: fc.nat() }),
+  fc.record({ op: fc.constant("drop_wire" as const), i: fc.nat() }),
+  fc.record({ op: fc.constant("retype" as const), i: fc.nat(), type: fc.constantFrom(...TYPES) }),
+  fc.record({ op: fc.constant("side" as const), i: fc.nat() }),
+  fc.record({ op: fc.constant("retarget" as const), i: fc.nat(), j: fc.nat(), port: fc.constantFrom(...PORTS) }),
+  fc.record({ op: fc.constant("resource" as const), i: fc.nat(), j: fc.nat(), port: fc.constantFrom(...PORTS) }),
+  fc.record({ op: fc.constant("add_wire" as const), i: fc.nat(), j: fc.nat(), from: fc.constantFrom(...PORTS), to: fc.constantFrom(...PORTS) }),
+  fc.record({ op: fc.constant("dup_node" as const), i: fc.nat() }),
+  fc.record({ op: fc.constant("state" as const), on: fc.boolean() }),
+);
+
+describe("checkGraph agrees with compile", () => {
+  it("on broken golden graphs", () => {
+    let bad = 0;
+    let runs = 0;
+    fc.assert(
+      fc.property(fc.nat(goldens.length - 1), fc.array(mutation, { minLength: 1, maxLength: 4 }), (gi, muts) => {
+        const base = goldens[gi]!;
+        const graph = structuredClone(base.graph);
+        const ids = () => [...graph.nodes.map((x) => x.id), "state", "gone"];
+        for (const m of muts) {
+          const node = graph.nodes.length ? graph.nodes[m.op === "state" ? 0 : m.i % graph.nodes.length] : undefined;
+          const wire = graph.wires.length && "i" in m ? graph.wires[m.i % graph.wires.length] : undefined;
+          if (m.op === "drop_node" && node) graph.nodes.splice(graph.nodes.indexOf(node), 1);
+          else if (m.op === "drop_wire" && wire) graph.wires.splice(graph.wires.indexOf(wire), 1);
+          else if (m.op === "retype" && node) node.type = m.type;
+          else if (m.op === "side" && wire) wire.side = !wire.side;
+          else if (m.op === "retarget" && wire) wire.to = { node: ids()[m.j % ids().length]!, port: m.port };
+          else if (m.op === "resource" && wire) wire.from = { node: ids()[m.j % ids().length]!, port: m.port };
+          else if (m.op === "add_wire") graph.wires.push({ from: { node: ids()[m.i % ids().length]!, port: m.from }, to: { node: ids()[m.j % ids().length]!, port: m.to } });
+          else if (m.op === "dup_node" && node) graph.nodes.push({ ...node });
+          else if (m.op === "state") graph.state = m.on ? [{ name: "count", type: "number" }] : undefined;
+        }
+        const plan = compile(graph, base.types);
+        const errs = errors(graph, base.types).map((p) => p.message);
+        runs++;
+        if (plan.error === undefined) expect(errs).toEqual([]);
+        else {
+          bad++;
+          expect(errs).toContain(plan.error);
+        }
+      }),
+      { numRuns: 5000, seed: 20261207 },
+    );
+    // the mutations do break graphs, and do leave some whole
+    expect(bad).toBeGreaterThan(runs / 5);
+    expect(bad).toBeLessThan(runs);
+  });
+});
