@@ -875,7 +875,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     if (isObject(r?.done) || (r && "done" in r && r.done == null)) {
       const done = (r.done ?? {}) as { outputs?: Json; port?: Json };
       const outputs = done.outputs == null ? {} : isObject(done.outputs) ? done.outputs : { value: done.outputs };
-      await closeDone(ctx, step, outputs, typeof done.port === "string" ? done.port : "then");
+      // A value node has no execution outputs: its port is always "".
+      await closeDone(ctx, step, outputs, step.plan.kind === "value" ? "" : typeof done.port === "string" ? done.port : "then");
     } else if (isObject(r?.wait)) {
       const w = r.wait as unknown as WaitSpec;
       let wait: WaitSpec;

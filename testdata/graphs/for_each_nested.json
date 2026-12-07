@@ -120,7 +120,7 @@
   {
    "from": {
     "node": "greet",
-    "port": "text"
+    "port": "name"
    },
    "to": {
     "node": "names",
@@ -160,7 +160,7 @@
   {
    "from": {
     "node": "team",
-    "port": "line"
+    "port": "names"
    },
    "to": {
     "node": "teams",
