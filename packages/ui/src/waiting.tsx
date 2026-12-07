@@ -20,7 +20,7 @@ export interface Choice {
 
 const KIND: Record<string, string> = { answer: "Ask", event: "Event", job: "Job", time: "Timer" };
 
-/** Every waiting step, soonest deadline first; those with no deadline last. */
+/** Every waiting step: asks first (they need a person), then events and jobs, timers last; soonest deadline first in each. */
 export function waitingSteps(views: RunView[]): Waiting[] {
   const out: Waiting[] = [];
   for (const view of views) {
@@ -29,7 +29,8 @@ export function waitingSteps(views: RunView[]): Waiting[] {
       out.push({ view, step, node: view.graph.nodes.find((n) => n.id === step.node) });
     }
   }
-  return out.sort((a, b) => (a.step.deadline ?? Infinity) - (b.step.deadline ?? Infinity) || (a.step.startedAt ?? 0) - (b.step.startedAt ?? 0));
+  const rank = (w: Waiting) => ["answer", "event", "job", "time"].indexOf(w.step.waitingOn?.on ?? "event");
+  return out.sort((a, b) => rank(a) - rank(b) || (a.step.deadline ?? Infinity) - (b.step.deadline ?? Infinity) || (a.step.startedAt ?? 0) - (b.step.startedAt ?? 0));
 }
 
 /**
@@ -102,7 +103,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
   const wait = w.step.waitingOn;
   const on = wait?.on ?? "event";
   const choices = choicesFor(w, types);
-  const [open, setOpen] = useState(choices.length === 0 && on !== "time");
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState(wait?.match?.name ?? (on === "job" ? "job.done" : on === "answer" ? "answer" : ""));
   const [payload, setPayload] = useState(JSON.stringify(wait?.match?.where ?? {}, null, 2));
   const [bad, setBad] = useState<string | undefined>();
@@ -184,10 +185,10 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
           </button>
         </div>
       )}
-      {on === "time" && !open && (
+      {choices.length === 0 && !open && (
         <div class="choices">
-          <button class="btn ghost" onClick={() => setOpen(true)}>
-            Send a signal…
+          <button class={`btn${on === "time" ? " ghost" : ""}`} onClick={() => setOpen(true)}>
+            {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
           </button>
         </div>
       )}
