@@ -1,0 +1,249 @@
+# Engine semantics
+
+What `createEngine` (packages/core) does, exactly. Stores, the worker, the CLI and the UI can rely on every rule
+here; the golden journals in `testdata/golden` are these rules written out. Where the contract (`contract.ts`) or
+`graph.proto` says something, this file only adds to it.
+
+Words: a **step** is one node running in one place (its `StepId`). A step is **open** while it is ready, running,
+waiting, waiting to retry or asking a person; otherwise it is **closed** (done, failed, timed out). A **transaction**
+is: take the run's lock, bring the state up to the journal, decide, write ONE append, release.
+
+## 1. The shape of a run
+
+1. `start` writes one append: `run_started`, a `state_set` for each "every run" state field that has a stored value,
+   and the event node's step (`step_started` + `step_done`, outputs = the run input, port `then`, `next` = what it
+   starts). An input that isn't an object becomes `{ "value": input }` as the event's outputs.
+2. Every later append is one transaction. A step's closing entry (`step_done`, a final `step_failed`,
+   `step_timed_out`) carries in `next` **every step it makes ready**, so no step is ever lost between two appends.
+   A step is ready if and only if a `next` lists it (or a `step_reset` names it) and it has not started since.
+3. In the same transaction the engine keeps going: flow nodes that are ready run at once (their `step_started` and
+   `step_done` go in the same append), and host steps that are ready get their `step_started` (if the limiter lets
+   them). Then the lock is released and the host is called **outside the lock**, all ready steps at once.
+4. Each host answer is its own transaction: the result, its `next`, and everything from rule 3, in one append.
+   Answers are journaled in the order they arrive; answers that arrive together (the test host always does) are
+   journaled in the order their steps started.
+5. When no step is open, the same append ends with `run_ended {status: "done"}`. Its `outputs` are the run's state
+   fields (omitted when the graph has none).
+6. `start`, `signal`, `cancel`, `wake`, `retryStep` and `resetToNode` return once their own append is durable. They do
+   **not** wait for host calls. `engine.settled(run)` (an extra on the object `createEngine` returns) resolves when
+   the run has nothing in flight in this process: it is parked or ended. It rejects if a store call failed.
+
+The run's graph must have exactly one event node, no cycle of execution wires, known node types, a Collect only
+inside a For each, no node both inside and outside a For each body, no side wire into a Join, and no state set from
+inside a For each. Otherwise `start` still creates the run, and its journal is `run_started` + `run_ended {failed,
+reason}`: there is always a record.
+
+### Wires
+
+A wire is an **execution** wire when its `from` port is an execution output of the source's node type (for flow
+nodes, the tables below); every other wire is a **data** wire. `state` is a reserved node id: `{node: "state", port:
+"set <field>"}` and `{node: "state", port: "<field>"}`.
+
+- An execution output with several wires starts all their targets, in the graph's wire order.
+- A step runs at most once in its place. A second arrival at a step that is ready, started or closed is dropped: to
+  merge two paths, use a Join.
+- A **side** wire's target, and everything downstream of it, are side steps. A side step that fails for good never
+  fails the run (`then: {port: "failed", next: [...]}`, with `next` empty when its `failed` port isn't wired). Joins,
+  For each iterations and Collects don't wait for side steps. The run itself ends only when side steps are closed too.
+
+## 2. Step ids
+
+| Where | Step id | Example |
+|---|---|---|
+| A node outside any For each | the node id | `notify` |
+| The For each node itself | its node id | `send` |
+| Iteration `i` (from 0) of For each `send` | `send[i]` | `send[3]` |
+| Node `fmt` in that iteration's body | `send[i].fmt` | `send[3].fmt` |
+| A nested For each `files` in the body, its iteration `j`, a node in it | `send[i].files`, `send[i].files[j]`, `send[i].files[j].zip` | `send[3].files[0].zip` |
+| A Collect `gather` in the body of `send`: one arrival per iteration, then the result | `send[i].gather`, then `gather` | |
+
+A node's body membership is fixed by the graph: the body of For each `F` is every node reachable over execution
+wires from `F.each`, stopping at a Collect's `then` (its targets are back in `F`'s own place) and going into a nested
+For each only through its `each` (its `done` targets stay in the outer body). A value node lives in the deepest body
+any of its (transitive) data sources lives in. Ids depend only on the graph and the journal: a replay gives the same.
+
+The idempotency key is `<run>/<step>`: the same on every attempt, every retry, every replay and after `retryStep`.
+Only `resetToNode` changes it, to `<run>/<step>#<n>` (n = how many times that step was reset), because a reset means
+"do it again".
+
+## 3. Data inputs
+
+Resolved once, when the step first starts, and written in `step_started.input`. Later attempts reuse them.
+A step's `input` holds every port in the node's `values` and every port a data wire ends at:
+
+1. **Wired.** For each data wire into the port, in the graph's wire order, the first that has a value wins. A wire has
+   a value when its source's step **in the reader's place** (the reader's own iteration, or any enclosing one) is done
+   and its outputs have that port. `F.item` and `F.index` read iteration step `F[i]`; `F.count` reads `F`. `state.<f>`
+   reads the field as it is now. A failed step's outputs are `{ "error": "<message>" }`.
+2. No wire has a value: the first wire's `default` that is set; else the typed value (rule 3); else the port is left out.
+3. **Typed** (`values[port]`), when no wire ends at the port. In a text value, `{{ port }}` is replaced by that input's
+   resolved value (text as is, anything else as JSON, missing as nothing). A text that is exactly one `{{ port }}`
+   becomes the value itself, type kept.
+4. A `required` input of the node type that is missing or null: the step fails without a host call
+   (`step_failed {attempt: 0, message: "missing input <port>"}`), not retried.
+
+**Value nodes** are pulled: when a ready step reads one that has no step yet in its place, the value node's step
+starts first (`step_started`, the host runs it, `step_done` with port `""` and `next: []`), and the reader starts in
+the transaction that finishes its last value. A value runs once per place: every reader there uses the saved result,
+also after a resume a year later. A value node that fails for good fails its readers
+(`step_failed {attempt: 0, message: "input <port>: <step> failed: …"}`).
+
+**State.** A data wire into `state."set f"` writes `state_set {field, value}` right after its source's `step_done`, in
+the same append. "Every run" fields are also written to the store's shared state after the append, and again when the
+run ends. A field with no value reads its `default`, else null.
+
+**Big values.** A run input, a step's `input`, its `outputs` or a state value over `STORE_INLINE_LIMIT` bytes of JSON
+is stored with `putBlob` (UTF-8 JSON) and the entry keeps the `BlobRef`. A small value that itself looks like a
+BlobRef (exactly `blob` starting `sha256:` and `bytes`) is stored as a blob too, so a reader can't mistake it.
+
+## 4. Flow nodes
+
+The engine runs these itself: `step_started` (with their resolved input) and their closing entry, in one append.
+They never go to the host or the limiter and have no timeout. A flow node whose input is wrong fails like any step
+(section 6), never retried.
+
+| Type | Execution in → out | Data in / `values` | Data out |
+|---|---|---|---|
+| `flow.router` | `run` → one of the `routes` ports, else `else` | `value`; `values.routes` | `value`, `route` |
+| `flow.parallel` | `run` → every wire leaving it (any port names) | | |
+| `flow.for_each` | `run` → `each` per item, then `done` | `items`; `values.concurrency` (default 1) | `item`, `index`, `count` |
+| `flow.collect` | `run` (in a body) → `then` (after the For each) | `value` | `list`, `count` |
+| `flow.join` | any port names → `then` | `values.mode`: `all` (default) or `any` | `arrived` |
+| `flow.wait` | `run` → `then`, `timeout` | `duration` or `until`; or `event`, `where`, `timeout` | `payload`, `signal` |
+
+**Router.** `routes` is a list of `{port, when?}`, tried in order; the first that matches is taken, else `else`.
+`when` may hold `path` (dotted, into `value`) and any of `equals`, `notEquals`, `in`, `gt`, `gte`, `lt`, `lte`,
+`contains`, `exists`, `truthy`; all given tests must hold; no `when` always matches. `equals` is deep JSON equality.
+The four comparisons hold only for two numbers or two texts. `contains`: a text in a text, or a member of a list.
+Falsy: false, null, 0, `""`, missing. `step_done.port` is the route taken; a route with no wire just ends that path.
+
+**Parallel.** `step_done {port: "*"}`; `next` is every target, in wire order. They run at the same time.
+
+**For each.** `items` must be a list of at most 10,000. `F`: `step_done {port: "each", outputs: {count}, next: the
+first `concurrency` iterations}` (an empty list: `port: "done"`, `next` = what the end starts, below). Each iteration
+`F[i]`: `step_done {port: "each", outputs: {item, index}, next: the body's first steps}`. An iteration is **finished**
+when no non-side step in it (nested ones too) is open. The entry that finishes an iteration lists in its `next` the
+next unstarted iteration; the entry that finishes the last one lists **the end**: the result step of each Collect in
+the body, then `F.done`'s targets. A step failing for good in a body fails the run, unless its `failed` port is wired.
+
+**Collect.** In iteration `i`, `F[i].gather` records `{value}` (`step_done`, `next: []`). After the For each,
+`gather` runs once in `F`'s place: outputs `list` (the values of the iterations that reached it, in index order) and
+`count`, then `then`.
+
+**Join.** An arrival is a wire into the Join from a step that closed through that port. Mode `all`: the Join runs
+once, when it has at least one arrival and no non-side open step in its place (or nested in it) is upstream of it over
+execution wires. So a Router path that wasn't taken never blocks it. Mode `any`: it runs at its first arrival. Later
+arrivals are dropped. `arrived` lists the input ports that arrived, in order. The Join's id is in the `next` of the
+entry that made it ready.
+
+**Wait.** `until` (ms, or an RFC 3339 text) or `duration`: `step_waiting {wait: {on: "time", until}, deadline: until}`,
+and at the first wake at or after it, `step_done {port: "then"}`. With `event`: `step_waiting {wait: {on: "event",
+match: {name: event, where}, timeout}}`; a matching signal gives `step_done {outputs: {payload, signal: id}}`; the
+deadline gives `step_timed_out` (below). `timeout` is required with `event`.
+
+## 5. Host steps, waits and signals
+
+`runStep` gets the node, its input, the key, `attempt` and `deadline` = the attempt's start + its timeout
+(`node.timeout`, else the type's, else 60 s). Durations are a number and `ms`, `s`, `m`, `h` or `d`.
+
+- `done`: `step_done`, port `port ?? "then"`.
+- `wait`: `step_waiting` with `deadline` = now + `timeout` (`on: "time"`: `until`), never more than 366 days out. A
+  wait other than `time` with no `timeout` fails the step (not retried). No `match`: `answer` waits on
+  `{name: "answer", where: {step}}`, `job` on `{name: "job.done", where: {job}}`; `event` needs a `match`.
+- A signal **matches** when its `name` is equal and its payload (an object) has every key of `where` with a deeply
+  equal value. The parked step then closes in the same append: `signal_taken`, then `step_done` with outputs = the
+  payload (`{value: payload}` when it isn't an object) and port = `payload.port` when that is an execution output of
+  the node type, else `then`. A payload with a text `error` fails the attempt instead (`retryable` as given, default
+  false).
+- **Deadline passed** (seen at any wake or transaction at or after it): `step_timed_out {port: "timeout", next}` when
+  a wire leaves the node's `timeout` port; else `step_timed_out {port: null, next: []}` followed by a final
+  `step_failed {message: "timed out waiting on <on>"}` (section 6, no retry).
+
+**Signals.** `signal` writes `signal_received` unless that `id` is already in the journal (then nothing is written).
+It goes to the first waiting step, in start order, that it matches. If none does it stays in the journal, and each
+step that starts waiting later first looks through the untaken signals, oldest first. A signal is taken by one step
+only. A signal to an ended run is dropped; to an unknown run, `signal` throws.
+
+**Limiter.** A host step asks `limiter.acquire(scope, node.type)` before its `step_started`. Refused: nothing is
+written, the step stays ready, and the run wakes at `retryAt`. The slot is released when the host call returns.
+
+## 6. Failure: retries, timeout, the error port, unknown outcome
+
+An attempt fails when the host answers `failed`, `runStep` throws (retryable), or its `deadline` passes with no answer
+(`"timed out after <timeout>"`, retryable; a late answer is dropped). Then, in order:
+
+1. `unknownOutcome`: never retried. `step_failed {then: {ask: true}}` and `step_waiting {wait: {on: "answer", match:
+   {name: "answer", where: {step, kind: "unknown_outcome"}}, timeout: "7d"}}`. The answer's `decision` decides:
+   `retry` (a new attempt, same key), `skip` (`step_done`, outputs = the answer's `outputs` or `{}`, port `then`), or
+   `fail` (rule 3). Any other decision doesn't match. No answer in 7 days is `fail`.
+2. Retryable and `attempt < retry.maxAttempts`: `step_failed {then: {retryAt}}`, with `retryAt` = now +
+   min(`initialInterval` × `backoff`^(attempt − 1), `maxInterval`), no jitter. The next attempt starts at the first
+   wake at or after it, with the same key and input.
+3. For good. A wire leaves the node's `failed` port: `step_failed {then: {port: "failed", next}}`; the step's outputs
+   become `{error: message}`. Else a side step: `{port: "failed", next: []}`. Else `{runFails: true}`, and the same
+   append ends the run: a `job_cancel_requested` for every step parked on a job, then `run_ended {failed, reason:
+   "<step>: <message>"}`.
+
+**Cancel** writes, in one append, `job_cancel_requested` for every step parked on a job, then `run_ended {cancelled,
+reason}`; then it calls `host.cancelJob` for each (best effort). Answers that arrive after a run ended are dropped; one
+that is a wait on a job gets `job_cancel_requested` (the only entry written after `run_ended` without reopening) and a
+`cancelJob` call. Cancelling an ended run does nothing.
+
+## 7. Replay, wake and the change calls
+
+**Replay** is a pure function from the journal to the run's state (`replay(entries)`): which steps are ready, running,
+waiting or closed, their outputs, untaken signals, state fields, For each progress, Join arrivals. Nothing else is
+read. The engine keeps that state in memory per run and only reads the entries it hasn't seen (`read(run, lastSeq)`).
+A journal whose `format` is newer than `JOURNAL_FORMAT` is refused.
+
+**`wake(run)`**, after a timer or a restart, in one transaction: passes every deadline that is due (waits, attempts),
+starts retries that are due, starts ready steps, and calls the host again for each step that is running in the
+journal but not in flight in this process (same key, same attempt, no new entry). It **never calls the host for a
+closed step**. Waking an ended or unknown run does nothing. After every transaction the engine sets the run's one
+timer to the earliest of: a wait's deadline, a running attempt's deadline, a `retryAt`, the limiter's `retryAt`; or
+clears it. Two processes waking the same run may both call the host for the same attempt: the key makes that safe,
+and only the first answer is journaled.
+
+**`retryStep(run, step)`**: for a step that failed for good, timed out, or is asking. `step_reset {by: "retry"}`; the
+step is ready again, its input is resolved again, attempts keep counting, and it gets a fresh retry budget.
+**`resetToNode(run, node)`** (a node outside any For each): `step_reset {by: "reset"}`; that step and every step of
+every node downstream of it (execution wires, bodies, Collect results, and value nodes that read any of them) is
+forgotten and its key gets a new `#n`; state fields and taken signals are not undone. Both calls reopen an ended run:
+a journal can hold more than one `run_ended`, and the last one counts. Steps that were open when the run ended are
+open again as they were.
+
+Node type versions seen at start are in `run_started.nodeTypes`. The engine records them and does not act on a
+change; the host can refuse a step.
+
+## 8. Views
+
+- `RunIndexRow.status`: `waiting` when no step is ready, running or waiting to retry and at least one is waiting;
+  `running` otherwise, until the run ends. `summary`: `"<step>: <message>"` for a failed run, `"<step>: waiting on
+  <on>"` for a waiting one. The row is written after every append.
+- `StepView.status`: steps open when the run ended show `cancelled`; a step closed by the `skip` answer shows
+  `skipped`; nodes with no step show once as `not_run`.
+- `getPayload(run, seq)`: `step_started` → input, `step_done` → outputs, `run_started` → input, `state_set` → value,
+  `signal_received` → payload, `run_ended` → outputs, anything else null. Blobs are read back, and the value under any
+  key whose name has the word `secret`, `token`, `password`, `passwd`, `key`, `apikey`, `authorization` or
+  `credential` (words split at `_`, `-`, `.` and camelCase; plurals too) is replaced by `"[removed]"`, at any depth.
+- `exportJournal`: JSONL. Line 1 is `{"format":1,"run":"…"}`, then one entry per line, keys in the contract's order.
+  Goldens are compared as parsed JSON, not bytes.
+
+## 9. Test graphs and goldens
+
+`testdata/graphs/<name>.json` is a `Graph`; `<name>.host.json` beside it is the canned host:
+
+```jsonc
+{
+  "scope": "space_test", "workflow": "<name>", "input": {}, "startKey": null,
+  "nodeTypes": { "test.send": { "kind": "action", "inputs": [], "outputs": [] } },   // added to the built-in test types
+  "steps": { "<step id | node id | node type>": [ /* one answer per call; the last repeats */ ] },
+  "script": [ { "signal": {} }, { "advance": "10s" }, { "cancel": "why" }, { "retryStep": "s" }, { "resetToNode": "n" }, { "restart": true } ]
+}
+```
+
+An answer is a `StepResult`, or `{"echo": true}` (done, outputs = input), or `{"throw": "message"}`. No answer: done
+with `{}`. The clock starts at 1767225600000 and moves only on `advance`, which also fires due wakes. `restart` drops
+the engine's memory and wakes the run from its journal. After the script, timers are run until the run ends or nothing
+is scheduled. Run ids count up: `run_00000000000000000000000001`. `testdata/golden/<name>.jsonl` is `exportJournal`'s
+output.
