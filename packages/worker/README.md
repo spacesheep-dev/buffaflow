@@ -63,23 +63,31 @@ arrive one by one and are journaled in arrival order, which is right but not the
 
 ## How big a run can get
 
-A run object keeps the run's state in memory (rebuilt from the journal when it wakes) and has 128 MB. Measured with
-`bench/big.long.ts` in workerd (a For each over 10,000 items, small payloads) and `bench/state-size.ts` at the repo root (the same
-state in Node, same V8: workerd has no heap reading for one object, and local workerd doesn't enforce the 128 MB):
+A run object keeps the run's state in memory (rebuilt from the journal when it wakes) and has 128 MB. Three rules
+keep it inside that:
 
-| journal entries | run | SQLite | state in memory | resume after abort | `getRun` | `listRunEvents` no limit | `exportJournal` |
+- **A journal is at most 200,000 entries** (`MAX_JOURNAL_ENTRIES`). The run that reaches it fails with
+  `journal_full: ...`. State is about 230 bytes an entry, so about 44 MB at the cap, and `getRun` about 14 MB.
+- **The state holds no big payloads.** A step's input or outputs over about 256 characters stays in the journal and
+  is read back when needed, so 15 KB payloads cost the same memory as empty ones.
+- **Every read is a page.** `listRunEvents` gives at most 5,000 entries and about 4 MB a call; page on from the last
+  seq until a page is empty. `GET /v1/runs/:run/journal` streams the export; `exportJournal` (one string) is for
+  small runs, since an answer between Workers is at most 32 MiB. `exportJournalPages` works inside this Worker only.
+
+Measured with `bench/big.long.ts` in workerd (a For each, concurrency 20) and, for the state, `bench/state-size.ts`
+and `bench/state-payloads.ts` at the repo root (Node, same V8: workerd has no heap reading for one object, and local
+workerd doesn't enforce the 128 MB):
+
+| run | entries | SQLite | state in memory | resume after abort | `getRun` | every event, paged | `/journal` streamed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100,007 | 10,000 items x 4 steps | 17 MB | ~22 MB | 163 ms | 88 ms, 7 MB | 337 ms | 205 ms, 14 MB |
-| 220,007 | 10,000 items x 10 steps | 38 MB | ~48 MB | 338 ms | 205 ms, 16 MB | 690 ms | 352 ms, 31 MB |
-| 440,015 | 2 x 10,000 items x 10 steps | 84 MB | ~100 MB | 828 ms | 403 ms, 34 MB | fails | fails |
+| 10,000 items x 4 steps | 100,007 | 17 MB | ~22 MB | 185 ms | 94 ms, 7 MB | 349 ms, 21 pages | 267 ms, 14 MB |
+| 10,000 items x 8 steps | 180,007 | 31 MB | ~40 MB | 373 ms | 184 ms, 13 MB | 659 ms, 37 pages | 460 ms, 25 MB |
+| 10,000 items x 10 steps | stopped at 200,025, `journal_full` | 35 MB | ~44 MB | 365 ms | 193 ms, 14 MB | 697 ms, 41 pages | 433 ms, 28 MB |
+| 2,000 items x 4 steps, 15 KB out of and into each | 20,007 | 220 MB | ~4 MB | 135 ms | 17 ms, 1.4 MB | 358 ms, 51 pages | 1,196 ms, 203 MB |
 
-- State is about 227 bytes an entry, so the state alone reaches 128 MB near 560,000 entries; `getRun` builds its
-  answer (another ~70 bytes an entry as JSON) on top. **Keep a run under about 200,000 entries** on the Worker.
-- An answer between Workers is at most 32 MiB. `listRunEvents` with no limit and `exportJournal` fail past about
-  225,000 small entries ("Serialized RPC arguments or return values are limited to 32MiB"); with a `limit` a page
-  of 1,000 takes 4 ms at any size. Bigger payloads reach 32 MiB sooner: page.
-- One For each takes at most 10,000 items, so one loop of 10 steps an item just fits. Nested loops, or a longer
-  body, can pass it: nothing stops a run at a size today.
+One For each takes at most 10,000 items and 8 MB of items (over it the run fails with code `items_too_big`: pass
+references), so a loop of 9 steps an item is the longest that fits one run; split longer
+work over more runs. Not measured: a deployed Worker, where the 128 MB is enforced.
 
 ## Not done here
 

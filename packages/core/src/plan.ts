@@ -17,6 +17,8 @@ const FLOW_TYPES: Record<string, { kind: FlowKind; execOut: string[] }> = {
 export const STATE_NODE = "state";
 export const DEFAULT_TIMEOUT = "60s";
 export const MAX_ITEMS = 10_000;
+/** The most a For each's items may take as JSON: the list is held whole while it runs. Over it, the run fails with code "items_too_big". */
+export const MAX_ITEMS_BYTES = 8 * 1024 * 1024;
 
 export interface ExecTarget {
   node: NodePlan;

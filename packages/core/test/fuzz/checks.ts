@@ -103,7 +103,12 @@ function maxDone(c: Case, node: string): number {
 export async function readProblems(api: EngineApi, o: Outcome): Promise<string[]> {
   const out: string[] = [];
   const f = facts(o.entries);
-  const events = await api.listRunEvents(o.run);
+  const events: JournalEntry[] = [];
+  for (;;) {
+    const page = await api.listRunEvents(o.run, events.length ? events[events.length - 1]!.seq : 0);
+    if (!page.length) break;
+    events.push(...page);
+  }
   if (JSON.stringify(events) !== JSON.stringify(o.entries)) out.push(`listRunEvents differs from the store's journal (${events.length} vs ${o.entries.length})`);
   const view = await api.getRun(o.run);
   if (!view) return [...out, `getRun gives nothing`];

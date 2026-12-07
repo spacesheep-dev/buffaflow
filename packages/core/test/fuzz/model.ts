@@ -6,6 +6,7 @@
 import {
   STORE_INLINE_LIMIT,
   JOURNAL_FORMAT,
+  EVENTS_PAGE_MAX,
   type BlobRef,
   type EngineApi,
   type EngineOptions,
@@ -603,7 +604,7 @@ export function createModelEngine(o: EngineOptions): EngineApi & { settled(run: 
       const index = (await store.getIndex(run))!;
       return { index, graph: st.graph, input: st.input, steps: [], lastSeq: st.lastSeq };
     },
-    listRunEvents: (run, after, limit) => store.read(run, after, limit),
+    listRunEvents: (run, after, limit) => store.read(run, after, Math.min(limit ?? EVENTS_PAGE_MAX, EVENTS_PAGE_MAX)),
     async getPayload(run, seq) {
       const [e] = await store.read(run, seq - 1, 1);
       if (!e) return null;
@@ -617,6 +618,10 @@ export function createModelEngine(o: EngineOptions): EngineApi & { settled(run: 
     async exportJournal(run) {
       const entries = await store.read(run);
       return [JSON.stringify({ format: JOURNAL_FORMAT, run }), ...entries.map((e) => JSON.stringify(e))].join("\n") + "\n";
+    },
+    async *exportJournalPages(run) {
+      yield JSON.stringify({ format: JOURNAL_FORMAT, run }) + "\n";
+      for (const e of await store.read(run)) yield JSON.stringify(e) + "\n";
     },
     async retryStep() {
       throw new Error("not in the model");

@@ -215,7 +215,14 @@ export type JournalEntry = EntryBase &
     | { type: "job_cancel_requested"; step: StepId; job: string }
     | { type: "step_reset"; step: StepId; by: "retry" | "reset"; actor?: Json }
     | { type: "state_set"; field: string; value: Json | BlobRef }
-    | { type: "run_ended"; status: "done" | "failed" | "cancelled"; reason?: string; outputs?: Record<string, Json> }
+    | {
+        type: "run_ended";
+        status: "done" | "failed" | "cancelled";
+        /** Why it failed, for code: "journal_full", "items_too_big", "step_failed", "timed_out"... Unset on older journals. */
+        code?: string;
+        reason?: string;
+        outputs?: Record<string, Json>;
+      }
   );
 
 export type JournalEntryType = JournalEntry["type"];
@@ -327,6 +334,8 @@ export interface EngineOptions {
   limiter?: Limiter;
   /** Called after every append, for live views (WatchRun) and the index. */
   onAppend?: (run: RunId, entries: JournalEntry[]) => void;
+  /** A run whose journal would pass this many entries fails with code "journal_full" (default MAX_JOURNAL_ENTRIES). */
+  maxJournalEntries?: number;
   /** Spans and metrics (OpenTelemetry through @graph-engine/otel). Off when unset: a no-op, no cost. */
   telemetry?: Telemetry;
 }
@@ -341,14 +350,26 @@ export interface TraceContext {
 
 export type TelemetryAttrs = Record<string, string | number | boolean>;
 
+/** Where a span goes: under a parent, or a new root with a span link to another span (`link`), or a new root. */
+export type SpanParent = TraceContext | { link: TraceContext } | undefined;
+
+/** The open span, for fn: more attributes, and `fail` to mark it an error without throwing. */
+export interface SpanHandle {
+  set(attrs: TelemetryAttrs): void;
+  fail(message: string): void;
+}
+
 /**
  * What the engine reports. Core knows only this; @graph-engine/otel maps it to @opentelemetry/api,
  * and the host app picks the SDK and exporter. Telemetry must never fail or slow a run: an
  * implementation catches its own errors, and the engine never awaits anything but `span`'s fn.
  */
 export interface Telemetry {
-  /** Runs fn inside a span that is a child of parent (or a new root), and gives fn the span's context. */
-  span<T>(name: string, attrs: TelemetryAttrs, parent: TraceContext | undefined, fn: (ctx: TraceContext | undefined) => Promise<T>): Promise<T>;
+  /**
+   * Runs fn inside a span and gives fn the span's context and a handle on it. The span is a child of `parent`, or a
+   * new root linked to `parent.link`, or (undefined) a new root.
+   */
+  span<T>(name: string, attrs: TelemetryAttrs, parent: SpanParent, fn: (ctx: TraceContext | undefined, span: SpanHandle) => Promise<T>): Promise<T>;
   /** A counter (monotonic sum). */
   count(name: string, value: number, attrs?: TelemetryAttrs): void;
   /** A histogram value (durations in ms, sizes in bytes). */
@@ -402,10 +423,13 @@ export interface EngineApi {
   // read calls
   listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }>;
   getRun(run: RunId): Promise<RunView | undefined>;
+  /** One page, in seq order: at most `limit` entries (default and most: EVENTS_PAGE_MAX). Page on with the last seq. */
   listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]>;
   getPayload(run: RunId, seq: number): Promise<Json>; // the entry's input/outputs, blobs resolved, secrets removed
   watchRun(run: RunId, afterSeq?: number): AsyncIterable<JournalEntry>;
-  exportJournal(run: RunId): Promise<string>; // JSONL, first line {"format":1,"run":...}
+  exportJournal(run: RunId): Promise<string>; // JSONL, first line {"format":1,"run":...}; small runs: whole string in memory
+  /** The same JSONL as exportJournal, a page of lines at a time: for big runs and for HTTP. */
+  exportJournalPages(run: RunId): AsyncIterable<string>;
 
   // change calls
   retryStep(run: RunId, step: StepId, actor?: Json): Promise<void>;
@@ -438,6 +462,11 @@ export interface EngineApi {
  *   GET  /v1/settings                      -> SettingsView (404: the host does not say)
  */
 export const HTTP_PREFIX = "/v1";
+
+/** Most entries listRunEvents gives in one answer. */
+export const EVENTS_PAGE_MAX = 5_000;
+/** A run's journal cap: keeps a run's state and getRun well inside a Durable Object's 128 MB. */
+export const MAX_JOURNAL_ENTRIES = 200_000;
 
 export interface WorkflowSummary {
   id: string;

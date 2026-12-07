@@ -245,7 +245,7 @@ export class HttpHost extends LocalHost {
     try {
       res = await fetch(`${this.base}/steps/run`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: traceHeaders(req, { "content-type": "application/json" }),
         body: JSON.stringify(req),
         signal: AbortSignal.timeout(timeout),
       });
@@ -281,4 +281,13 @@ export function openHost(spec: string | undefined, callLog?: string, counter?: C
   if (spec && /^https?:\/\//.test(spec)) return new HttpHost(spec, {}, callLog);
   if (spec) return FixtureHost.fromFile(spec, callLog, counter);
   return new FixtureHost({}, callLog, counter);
+}
+
+/** The step's trace context as W3C headers, so the host's spans join the run's trace (the body has it too). */
+function traceHeaders(req: StepRequest, headers: Record<string, string>): Record<string, string> {
+  if (req.trace?.traceparent) {
+    headers.traceparent = req.trace.traceparent;
+    if (req.trace.tracestate) headers.tracestate = req.trace.tracestate;
+  }
+  return headers;
 }

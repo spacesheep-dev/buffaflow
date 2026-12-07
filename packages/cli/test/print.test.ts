@@ -10,7 +10,7 @@ const t0 = new Date(2026, 11, 7, 14, 3, 22, 51).getTime();
 describe("JournalPrinter", () => {
   it("prints one line per entry with its time, and a step's duration when it's done", () => {
     const lines: string[] = [];
-    const p = new JournalPrinter((l) => lines.push(l));
+    const p = new JournalPrinter((l) => lines.push(l), { color: false }, () => t0);
     const entries: JournalEntry[] = [
       { seq: 1, at: t0, type: "run_started", format: 1, run: "run_X", scope: "local", graph: { version: "3", nodes: [{ id: "a", type: "t" }], wires: [] }, input: {}, nodeTypes: {} },
       { seq: 2, at: t0 + 10, type: "step_started", step: "send", node: "send", input: {}, key: "run_X/send", attempt: 1 },

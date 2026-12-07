@@ -35,10 +35,12 @@ export class JournalPrinter {
   private width = 14;
   style: Style;
   out: (line: string) => void;
+  now: () => number;
 
-  constructor(out: (line: string) => void, style: Style = { color: false }) {
+  constructor(out: (line: string) => void, style: Style = { color: false }, now: () => number = Date.now) {
     this.out = out;
     this.style = style;
+    this.now = now;
   }
 
   print(e: JournalEntry): void {
@@ -48,7 +50,7 @@ export class JournalPrinter {
 
   line(e: JournalEntry): string | undefined {
     const c = this.style.color;
-    const time = paint(c, "2", clockTime(e.at));
+    const time = paint(c, "2", clockTime(e.at, this.now()));
     const step = (s: string) => s.padEnd(this.width);
     switch (e.type) {
       case "run_started": {
@@ -67,12 +69,12 @@ export class JournalPrinter {
         return `${time}  ${paint(c, "32", "✓")} ${step(e.step)} done${port}${took}${outputs && outputs !== "{}" ? "  " + outputs : ""}`;
       }
       case "step_waiting":
-        return `${time}  ${paint(c, "33", "⏸")} ${step(e.step)} waits on ${describeWait(e.wait, e.deadline)}`;
+        return `${time}  ${paint(c, "33", "⏸")} ${step(e.step)} waits on ${describeWait(e.wait, e.deadline, this.now())}`;
       case "step_failed": {
         const then = e.then;
         const next =
           "retryAt" in then
-            ? `retry at ${clockTime(then.retryAt)}`
+            ? `retry at ${clockTime(then.retryAt, this.now())}`
             : "port" in then
               ? "→ failed port"
               : "ask" in then

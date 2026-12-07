@@ -89,7 +89,7 @@ export function jsonOver(v: Json, limit: number): boolean {
 }
 
 /** A lower bound on JSON.stringify(v).length, cut short once it passes `stop`. */
-function roughChars(v: Json, stop: number): number {
+export function roughChars(v: Json, stop: number): number {
   if (v === null) return 4;
   switch (typeof v) {
     case "string":
@@ -149,7 +149,7 @@ export function redact(v: Json): Json {
 
 const BASE_KEYS = ["seq", "at", "type"];
 const KEYS: Record<string, string[]> = {
-  run_started: ["format", "run", "scope", "workflow", "graph", "input", "startKey", "actor", "nodeTypes"],
+  run_started: ["format", "run", "scope", "workflow", "trace", "graph", "input", "startKey", "actor", "nodeTypes"],
   step_started: ["step", "node", "input", "key", "attempt"],
   step_done: ["step", "outputs", "port", "next"],
   step_waiting: ["step", "wait", "deadline"],

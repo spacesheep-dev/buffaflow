@@ -1,6 +1,6 @@
 // A canned host and a runner for test graphs: `testdata/graphs/<name>.json` + `<name>.host.json` in, a journal out.
 // The golden test, the CLI's stand-ins and the fuzzers can all drive a graph the same way (docs/semantics.md, 9).
-import type { Graph, Host, JournalEntry, Json, NodeTypeInfo, RunId, RunStore, Signal, StepRequest, StepResult } from "./contract.ts";
+import type { Graph, Host, JournalEntry, Json, NodeTypeInfo, RunId, RunStore, Signal, StepRequest, StepResult, Telemetry } from "./contract.ts";
 import { createEngine, type Engine } from "./engine.ts";
 import { createMemoryBackend, type Limits, type MemoryBackend } from "./memory.ts";
 import { EngineError, isObject, parseDuration, platform } from "./util.ts";
@@ -134,6 +134,8 @@ export async function runFixture(
      * writes it and loses the answer. A new engine then wakes the run from its journal and the script carries on.
      */
     crash?: { atAppend: number; when: "before" | "after" };
+    /** Passed to every engine the fixture makes. */
+    telemetry?: Telemetry;
   },
 ): Promise<FixtureRun & { crashed: boolean; appends: number }> {
   const file = fx.host;
@@ -170,7 +172,7 @@ export async function runFixture(
       getSharedState: (...a) => real.getSharedState(...a),
       setSharedState: (...a) => (dead ? Promise.reject(new Error(CRASH)) : real.setSharedState(...a)),
     };
-    return createEngine({ store, timer: backend.timer, lock: backend.lock, clock, host, ids: backend.ids, limiter: file.limits ? backend.limiter : undefined, onAppend: hooks?.onAppend });
+    return createEngine({ store, timer: backend.timer, lock: backend.lock, clock, host, ids: backend.ids, limiter: file.limits ? backend.limiter : undefined, onAppend: hooks?.onAppend, telemetry: hooks?.telemetry });
   };
   let engine = make();
   let run: RunId = "";

@@ -6,4 +6,4 @@
 {"seq":5,"at":1767225600000,"type":"step_waiting","step":"pause","wait":{"on":"event","match":{"name":"never"},"timeout":"10m"},"deadline":1767226200000}
 {"seq":6,"at":1767226200000,"type":"step_timed_out","step":"pause","port":null,"next":[]}
 {"seq":7,"at":1767226200000,"type":"step_failed","step":"pause","attempt":1,"message":"timed out waiting on event","then":{"runFails":true}}
-{"seq":8,"at":1767226200000,"type":"run_ended","status":"failed","reason":"pause: timed out waiting on event"}
+{"seq":8,"at":1767226200000,"type":"run_ended","status":"failed","reason":"pause: timed out waiting on event","code":"timed_out"}

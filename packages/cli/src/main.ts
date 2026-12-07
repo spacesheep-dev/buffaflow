@@ -35,10 +35,12 @@ export const USAGE = `graph-engine: run graph workflows on this machine
   dev [--port 7420]                  the HTTP API and runs UI, waking runs when they're due
 
 Every command takes --db <file> (default runs.sqlite, or $GRAPH_ENGINE_DB) and --json.
+--otel sends spans and metrics to OpenTelemetry, OTLP over HTTP to $OTEL_EXPORTER_OTLP_ENDPOINT
+(default http://localhost:4318).
 run, resume and signal take --wait <duration> (default 60s): how long to stay for a retry or a timer
 before leaving the run to \`resume\` or \`dev\`. Fixtures and the rest: docs/local.md.`;
 
-const BOOLEAN = ["json", "help", "memory", "no-color", "quiet", "strict"];
+const BOOLEAN = ["json", "help", "memory", "no-color", "otel", "quiet", "strict"];
 
 export async function main(argv: string[], io: Io = defaultIo()): Promise<number> {
   const [command, ...rest] = argv;
@@ -102,6 +104,7 @@ export function envOptions(args: Parsed, host?: string): EnvOptions {
   if (host !== undefined) opts.host = host;
   const calls = flag(args, "calls") ?? process.env.GRAPH_ENGINE_CALL_LOG;
   if (calls) opts.callLog = resolve(calls);
+  if (args.flags.otel) opts.otel = true;
   return opts;
 }
 
@@ -358,7 +361,7 @@ async function cmdExport(args: Parsed, io: Io): Promise<number> {
   const run = need(args, 0, "the run: graph-engine export <run> > run.jsonl");
   return withEnv(args, async (env) => {
     await getRun(env, run);
-    io.out((await env.engine.exportJournal(run)).replace(/\n$/, ""));
+    for await (const page of env.engine.exportJournalPages(run)) io.out(page.replace(/\n$/, ""));
     return 0;
   });
 }
