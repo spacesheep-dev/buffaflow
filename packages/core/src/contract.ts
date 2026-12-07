@@ -327,6 +327,8 @@ export interface EngineOptions {
   limiter?: Limiter;
   /** Called after every append, for live views (WatchRun) and the index. */
   onAppend?: (run: RunId, entries: JournalEntry[]) => void;
+  /** A run whose journal would pass this many entries fails with code "journal_full" (default MAX_JOURNAL_ENTRIES). */
+  maxJournalEntries?: number;
   /** Spans and metrics (OpenTelemetry through @graph-engine/otel). Off when unset: a no-op, no cost. */
   telemetry?: Telemetry;
 }
@@ -402,10 +404,13 @@ export interface EngineApi {
   // read calls
   listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }>;
   getRun(run: RunId): Promise<RunView | undefined>;
+  /** One page, in seq order: at most `limit` entries (default and most: EVENTS_PAGE_MAX). Page on with the last seq. */
   listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]>;
   getPayload(run: RunId, seq: number): Promise<Json>; // the entry's input/outputs, blobs resolved, secrets removed
   watchRun(run: RunId, afterSeq?: number): AsyncIterable<JournalEntry>;
-  exportJournal(run: RunId): Promise<string>; // JSONL, first line {"format":1,"run":...}
+  exportJournal(run: RunId): Promise<string>; // JSONL, first line {"format":1,"run":...}; small runs: whole string in memory
+  /** The same JSONL as exportJournal, a page of lines at a time: for big runs and for HTTP. */
+  exportJournalPages(run: RunId): AsyncIterable<string>;
 
   // change calls
   retryStep(run: RunId, step: StepId, actor?: Json): Promise<void>;
@@ -438,6 +443,11 @@ export interface EngineApi {
  *   GET  /v1/settings                      -> SettingsView (404: the host does not say)
  */
 export const HTTP_PREFIX = "/v1";
+
+/** Most entries listRunEvents gives in one answer. */
+export const EVENTS_PAGE_MAX = 5_000;
+/** A run's journal cap: keeps a run's state and getRun well inside a Durable Object's 128 MB. */
+export const MAX_JOURNAL_ENTRIES = 200_000;
 
 export interface WorkflowSummary {
   id: string;
