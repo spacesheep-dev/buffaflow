@@ -1,7 +1,7 @@
 // A run's state, and the ONE way it changes: apply(state, entry). The live engine writes an entry and applies it;
 // replay applies the same entries from the store. So what a replay rebuilds is, by construction, what the engine had.
 // apply reads only the entry and the graph as pinned in run_started (never a node type): docs/semantics.md, 7.
-import type { BlobRef, Graph, JournalEntry, Json, NodeTypeInfo, RunId, RunStatus, Signal, StepId, WaitSpec } from "./contract.ts";
+import type { BlobRef, Graph, JournalEntry, Json, NodeTypeInfo, RunId, RunIndexRow, RunStatus, Signal, StepId, WaitSpec } from "./contract.ts";
 import { JOURNAL_FORMAT } from "./contract.ts";
 import { compile, downstream, type NodePlan, type Plan } from "./plan.ts";
 import { EngineError } from "./util.ts";
@@ -507,4 +507,29 @@ export function nextWake(st: RunState): number | undefined {
     if (t !== undefined && (at === undefined || t < at)) at = t;
   }
   return at;
+}
+
+/** A run's row in the runs index, from its state alone: what a store rebuilds from the journal. */
+export function indexRowOf(st: RunState): RunIndexRow {
+  const status = runStatus(st);
+  const row: RunIndexRow = {
+    run: st.run,
+    scope: st.scope,
+    workflow: st.workflow,
+    graphVersion: st.graph.version ?? "",
+    status,
+    startedAt: st.startedAt,
+    updatedAt: st.updatedAt,
+    steps: st.stepsDone,
+  };
+  if (st.ended) {
+    row.endedAt = st.ended.at;
+    if (st.ended.reason !== undefined) row.summary = st.ended.reason;
+  } else if (status === "waiting") {
+    for (const step of st.waiting) {
+      row.summary = `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
+      break;
+    }
+  }
+  return row;
 }

@@ -6,7 +6,7 @@ import type {
 } from "./contract.ts";
 import { ConflictError, JOURNAL_FORMAT, STORE_INLINE_LIMIT } from "./contract.ts";
 import { MAX_ITEMS, targets, type DataWire, type NodePlan } from "./plan.ts";
-import { apply, countsIn, depthOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
+import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
 import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
 
 export interface CoreOptions {
@@ -245,7 +245,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     let failure: unknown;
     try {
       if (ctx.out.length || rt.indexStale) {
-        await store.putIndex(indexRow(st));
+        await store.putIndex(indexRowOf(st));
         rt.indexStale = false;
         for (const [field, value] of ctx.shared) await store.setSharedState(st.scope, st.workflow, field, value);
       }
@@ -1046,30 +1046,6 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   // ---------- index and views ----------
 
-  function indexRow(st: RunState): RunIndexRow {
-    const status = runStatus(st);
-    const row: RunIndexRow = {
-      run: st.run,
-      scope: st.scope,
-      workflow: st.workflow,
-      graphVersion: st.graph.version ?? "",
-      status,
-      startedAt: st.startedAt,
-      updatedAt: st.updatedAt,
-      steps: st.stepsDone,
-    };
-    if (st.ended) {
-      row.endedAt = st.ended.at;
-      if (st.ended.reason !== undefined) row.summary = st.ended.reason;
-    } else if (status === "waiting") {
-      for (const step of st.waiting) {
-        row.summary = `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
-        break;
-      }
-    }
-    return row;
-  }
-
   function stepView(st: RunState, step: Step): StepView {
     let status: StepView["status"];
     switch (step.phase) {
@@ -1262,7 +1238,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             if (!seen.has(p.id)) steps.push({ step: p.id, node: p.id, status: "not_run", attempts: 0 });
           }
           const view: RunView = {
-            index: (await store.getIndex(run)) ?? indexRow(st),
+            index: (await store.getIndex(run)) ?? indexRowOf(st),
             graph: st.graph,
             input: isBlobRef(st.input) ? await getJson(st.input) : st.input,
             steps,

@@ -268,6 +268,7 @@ async function waiting(rows: Row[], createEngine: CreateEngine, t: Target, reps:
     // One run first, so the engine's and store's one-off costs aren't counted per run.
     const first = await runToEnd(r, graph);
     expectStatus(first.row, "waiting", "waiting run");
+    await new Promise<void>((resolve) => setImmediate(resolve));
     gc();
     gc();
     const h0 = process.memoryUsage().heapUsed;
@@ -278,6 +279,9 @@ async function waiting(rows: Row[], createEngine: CreateEngine, t: Target, reps:
       expectStatus(row, "waiting", "waiting run");
       runs.push(run);
     }
+    // Let the tick end first: a store may hold its last index rows and lock leases until then.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
     gc();
     gc();
     heap.push((process.memoryUsage().heapUsed - h0) / SIZE.waitingRuns);

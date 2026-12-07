@@ -4,6 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   ConflictError,
+  apply,
+  indexRowOf,
   type BlobRef,
   type Clock,
   type JournalEntry,
@@ -37,11 +39,16 @@ export interface SqliteOptions {
   /** When `concurrent` is full, retryAt is now + this (ms). Default 1s. */
   busyRetryMs?: number;
   /**
-   * Group commit (default true): one commit per append instead of four. A `putIndex` is kept in memory and written
-   * inside the next append's transaction, or when the current tick ends, whichever is first; this connection reads
-   * it back at once. A run's lock lease is kept until the tick ends, so back-to-back transactions on a run take it
-   * once. An append is still committed before its promise resolves. A crash can lose only index rows of the last
-   * tick, which the engine writes again from the journal. false: every write commits by itself.
+   * Group commit (default true): one commit per append instead of four. A `putIndex` that changes only `steps` and
+   * `updatedAt` is kept in memory and written inside the next append's transaction, or when the current tick ends,
+   * whichever is first; this connection reads it back at once. Any other change (status, endedAt, summary, a new
+   * row) is written before `putIndex` resolves. A run's lock lease is kept until the tick ends, so back-to-back
+   * transactions on a run take it once. An append is still committed before its promise resolves.
+   * false: every write commits by itself.
+   *
+   * Either way an append marks its run's index row as behind, in the append's own transaction, and the row's write
+   * clears the mark. Opening the file rebuilds every marked row from its journal, so a crash between an append
+   * and its index write never leaves a row wrong for good.
    */
   groupCommit?: boolean;
 }
@@ -70,8 +77,10 @@ CREATE TABLE IF NOT EXISTS journal (
 CREATE TABLE IF NOT EXISTS runs (
   run TEXT PRIMARY KEY, scope TEXT NOT NULL, workflow TEXT NOT NULL, graph_version TEXT NOT NULL,
   status TEXT NOT NULL, failed INTEGER NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  ended_at INTEGER, summary TEXT, steps INTEGER NOT NULL
+  ended_at INTEGER, summary TEXT, steps INTEGER NOT NULL,
+  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS unindexed (run TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS runs_by_start ON runs (started_at DESC, run DESC);
 CREATE INDEX IF NOT EXISTS runs_by_failed ON runs (failed DESC, started_at DESC, run DESC);
 CREATE INDEX IF NOT EXISTS runs_by_scope ON runs (scope, started_at DESC, run DESC);
@@ -107,7 +116,14 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
   db.exec(`PRAGMA synchronous = ${opts.durability === "full" ? "FULL" : "NORMAL"}`);
   db.exec(`PRAGMA temp_store = MEMORY`);
   db.exec(`PRAGMA cache_size = -32000`);
-  tx(db, () => db.exec(SCHEMA));
+  tx(db, () => {
+    db.exec(SCHEMA);
+    // Files from before the index rows knew their journal seq.
+    const cols = (db.prepare(`PRAGMA table_info(runs)`).all() as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes("seq")) db.exec(`ALTER TABLE runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0`);
+    if (!cols.includes("stale")) db.exec(`ALTER TABLE runs ADD COLUMN stale INTEGER NOT NULL DEFAULT 0`);
+    db.exec(`CREATE INDEX IF NOT EXISTS runs_stale ON runs (run) WHERE stale = 1`);
+  });
 
   const clock = opts.clock ?? systemClock;
   const group = opts.groupCommit !== false;
@@ -115,6 +131,11 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
   const timer = new SqliteTimer(db, clock, opts.redeliverMs ?? 30_000);
   const lock = new SqliteLock(db, opts.leaseMs ?? 10_000, group);
   const limiter = new SqliteLimiter(db, clock, opts.limits ?? {}, opts.slotTtlMs ?? 15 * 60_000, opts.busyRetryMs ?? 1000);
+  try {
+    store.reconcile();
+  } catch {
+    // busy: the rows stay marked, and the next open tries again
+  }
   let closed = false;
   return {
     store,
@@ -156,7 +177,11 @@ export class SqliteRunStore implements RunStore {
   private listCache = new Map<string, StatementSync>();
   private group: boolean;
   /** Index rows not yet written (group commit): the next append's transaction, or the end of this tick, writes them. */
-  private pending = new Map<RunId, RunIndexRow>();
+  private pending = new Map<RunId, { row: RunIndexRow; seq: number }>();
+  /** The last row this connection was given per run: tells a steps-only change from one that must be written now. */
+  private last = new Map<RunId, RunIndexRow>();
+  /** The journal's last seq per run as this connection last saw it: the seq an index row stands for. */
+  private known = new Map<RunId, number>();
   private flushAt: ReturnType<typeof setImmediate> | undefined;
 
   constructor(db: DatabaseSync, groupCommit = false) {
@@ -167,16 +192,26 @@ export class SqliteRunStore implements RunStore {
       lastSeq: p(`SELECT coalesce(max(seq), 0) AS s FROM journal WHERE run = ?`),
       insert: p(`INSERT INTO journal (run, seq, entry) VALUES (?, ?, ?)`),
       read: p(`SELECT entry FROM journal WHERE run = ? AND seq > ? ORDER BY seq LIMIT ?`),
-      putIndex: p(`INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      // A row stands for the journal up to `seq`, and never replaces one that stands for more.
+      putIndex: p(`INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, stale)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
           graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
           started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-          summary = excluded.summary, steps = excluded.steps`),
+          summary = excluded.summary, steps = excluded.steps, seq = excluded.seq
+        WHERE runs.seq <= excluded.seq`),
+      // An append leaves its run's row behind the journal (stale), or with no row at all (unindexed).
+      markStale: p(`UPDATE runs SET stale = 1 WHERE run = ? AND stale = 0`),
+      markNew: p(`INSERT INTO unindexed (run) VALUES (?) ON CONFLICT DO NOTHING`),
+      indexed: p(`DELETE FROM unindexed WHERE run = ?`),
+      // The row has caught up with the journal.
+      settle: p(`UPDATE runs SET stale = 0 WHERE run = ? AND stale = 1
+        AND seq >= (SELECT coalesce(max(seq), 0) FROM journal WHERE run = ?)`),
+      behind: p(`SELECT run FROM unindexed UNION SELECT run FROM runs WHERE stale = 1`),
       // The usual change (a step went by) touches no indexed column: this leaves the five indexes alone, which
       // halves the cost of a commit. No row changed: the full statement above runs.
-      touchIndex: p(`UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?
-        WHERE run = ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?`),
+      touchIndex: p(`UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?
+        WHERE run = ? AND seq <= ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?`),
       getIndex: p(`SELECT * FROM runs WHERE run = ?`),
       claim: p(`INSERT INTO start_keys (scope, key, run) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`),
       claimed: p(`SELECT run FROM start_keys WHERE scope = ? AND key = ?`),
@@ -194,34 +229,45 @@ export class SqliteRunStore implements RunStore {
     // Index rows waiting to be written go in this transaction too. They stay written when the append conflicts.
     let conflict: ConflictError | undefined;
     const end = tx(this.db, () => {
-      this.writePending();
       const actual = (this.q.lastSeq!.get(run) as { s: number }).s;
-      if (actual !== expectSeq) {
-        conflict = new ConflictError(run, expectSeq, actual);
-        return actual;
+      if (actual !== expectSeq) conflict = new ConflictError(run, expectSeq, actual);
+      for (const [id, w] of this.pending) {
+        this.writeIndex(w.row, w.seq);
+        // This run's row is about to fall behind again: its mark stays.
+        if (conflict || id !== run) this.q.settle!.run(id, id);
       }
+      if (conflict) return actual;
       for (let i = 0; i < rows.length; i++) this.q.insert!.run(run, expectSeq + 1 + i, rows[i]!);
+      // In the same transaction: the index row is now behind the journal. Its next write, or the next open, mends it.
+      if (rows.length) {
+        if (expectSeq === 0) this.q.markNew!.run(run);
+        this.q.markStale!.run(run);
+      }
       return expectSeq + rows.length;
     });
     this.pending.clear();
+    this.know(run, end);
     if (conflict) throw conflict;
     return end;
   }
 
-  private writeIndex(r: RunIndexRow): void {
+  private know(run: RunId, seq: number): void {
+    if (this.known.size > 50_000) this.known.clear();
+    this.known.set(run, seq);
+  }
+
+  /** Inside a transaction: write a row that stands for the journal up to `seq`. */
+  private writeIndex(r: RunIndexRow, seq: number): void {
     const touched = this.q.touchIndex!.run(
-      r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps,
-      r.run, r.scope, r.workflow, r.graphVersion, r.status, r.startedAt,
+      r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps, seq,
+      r.run, seq, r.scope, r.workflow, r.graphVersion, r.status, r.startedAt,
     );
     if (touched.changes === 1) return;
     this.q.putIndex!.run(
       r.run, r.scope, r.workflow, r.graphVersion, r.status, r.status === "failed" ? 1 : 0,
-      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps,
+      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps, seq,
     );
-  }
-
-  private writePending(): void {
-    for (const r of this.pending.values()) this.writeIndex(r);
+    this.q.indexed!.run(r.run);
   }
 
   /** Write the index rows still in memory (group commit). close() calls it. */
@@ -231,8 +277,50 @@ export class SqliteRunStore implements RunStore {
       this.flushAt = undefined;
     }
     if (!this.pending.size || !this.db.isOpen) return;
-    tx(this.db, () => this.writePending());
+    tx(this.db, () => {
+      for (const [id, w] of this.pending) {
+        this.writeIndex(w.row, w.seq);
+        this.q.settle!.run(id, id);
+      }
+    });
     this.pending.clear();
+  }
+
+  /**
+   * Rebuild, from its journal, every index row an append left behind (a crash between an append and its index
+   * write). openSqlite calls it. A run another process is writing right now is left to that process: a row is
+   * only written if the journal hasn't moved since it was read. Returns how many rows it wrote.
+   */
+  reconcile(): number {
+    let mended = 0;
+    for (const { run } of this.q.behind!.all() as Array<{ run: string }>) {
+      if (this.pending.has(run)) continue;
+      let row: RunIndexRow;
+      let seq = 0;
+      try {
+        let st: ReturnType<typeof apply> | undefined;
+        for (;;) {
+          const page = this.q.read!.all(run, seq, 2000) as Array<{ entry: string }>;
+          if (!page.length) break;
+          for (const r of page) {
+            const e = JSON.parse(r.entry) as JournalEntry;
+            st = apply(st, e);
+            seq = e.seq;
+          }
+        }
+        if (!st) continue;
+        row = indexRowOf(st);
+      } catch {
+        continue; // not a journal this engine can read: nothing to rebuild a row from
+      }
+      mended += tx(this.db, () => {
+        if ((this.q.lastSeq!.get(run) as { s: number }).s !== seq) return 0;
+        this.writeIndex(row, seq);
+        this.q.settle!.run(run, run);
+        return 1;
+      });
+    }
+    return mended;
   }
 
   async read(run: RunId, afterSeq = 0, limit?: number): Promise<JournalEntry[]> {
@@ -243,12 +331,30 @@ export class SqliteRunStore implements RunStore {
   }
 
   async lastSeq(run: RunId): Promise<number> {
-    return (this.q.lastSeq!.get(run) as { s: number }).s;
+    const seq = (this.q.lastSeq!.get(run) as { s: number }).s;
+    this.know(run, seq);
+    return seq;
   }
 
   async putIndex(r: RunIndexRow): Promise<void> {
-    if (!this.group) return this.writeIndex(r);
-    this.pending.set(r.run, { ...r });
+    const seq = this.known.get(r.run) ?? (await this.lastSeq(r.run));
+    const prev = this.last.get(r.run);
+    if (this.last.size > 20_000) this.last.clear();
+    this.last.set(r.run, { ...r });
+    // Only steps and updatedAt moved: it can wait for the next append's transaction. Anything a list filters or
+    // shows a person (a status, an end, a summary), and a run's first row, is in the file before this resolves.
+    const small = this.group && prev !== undefined && prev.status === r.status && prev.endedAt === r.endedAt &&
+      prev.summary === r.summary && prev.scope === r.scope && prev.workflow === r.workflow &&
+      prev.graphVersion === r.graphVersion && prev.startedAt === r.startedAt;
+    if (!small) {
+      this.pending.delete(r.run);
+      tx(this.db, () => {
+        this.writeIndex(r, seq);
+        this.q.settle!.run(r.run, r.run);
+      });
+      return;
+    }
+    this.pending.set(r.run, { row: { ...r }, seq });
     this.flushAt ??= setImmediate(() => {
       this.flushAt = undefined;
       try {
@@ -261,7 +367,7 @@ export class SqliteRunStore implements RunStore {
 
   async getIndex(run: RunId): Promise<RunIndexRow | undefined> {
     const waiting = this.pending.get(run);
-    if (waiting) return { ...waiting };
+    if (waiting) return { ...waiting.row };
     const row = this.q.getIndex!.get(run) as Row | undefined;
     return row && toIndexRow(row);
   }
