@@ -1,0 +1,116 @@
+// `graph-engine dev`: the HTTP API and the runs UI over the runs file, waking runs when they're due.
+import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
+import type { RunId, RunIndexRow } from "@graph-engine/core";
+import { fileExists, openEnv, type Env } from "./env.ts";
+import { hostSpec } from "./hosts.ts";
+import { envOptions, type Io } from "./main.ts";
+import { JournalPrinter } from "./print.ts";
+import { createApiServer } from "./server.ts";
+import { flag, newRunId, UsageError, type Parsed } from "./util.ts";
+
+/** Where the runs UI's build lands. */
+export const UI_DIST = resolve(import.meta.dirname, "../../ui/dist");
+
+export interface DevServer {
+  url: string;
+  env: Env;
+  close(): Promise<void>;
+}
+
+/** Start the dev server (also used by tests). */
+export async function startDev(args: Parsed, io: Io): Promise<DevServer> {
+  const port = Number(flag(args, "port") ?? process.env.PORT ?? 7420);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port ${port} isn't a port`);
+  const given = flag(args, "host");
+  const fallback = hostSpec(given ?? (fileExists("fixtures.json") ? "fixtures.json" : undefined));
+  const env = await openEnv(envOptions(args, fallback));
+  const { engine, hosts } = env;
+
+  /** Teach the run's host its graph before the engine calls it. */
+  const prepare = async (run: RunId) => {
+    const view = await engine.getRun(run);
+    if (view) hosts.prepare(run, view.graph);
+  };
+  const wake = async (run: RunId) => {
+    await prepare(run);
+    await engine.wake(run);
+  };
+
+  // One line per journal entry, prefixed with its run, so the terminal shows what the UI shows.
+  const printers = new Map<RunId, JournalPrinter>();
+  const quiet = !!args.flags.quiet;
+  const stopPrinting = env.onAppend((run, entries) => {
+    if (quiet) return;
+    let p = printers.get(run);
+    if (!p) printers.set(run, (p = new JournalPrinter((line) => io.out(`${run.slice(-6)}  ${line}`), { color: io.color })));
+    for (const e of entries) p.print(e);
+  });
+
+  const server = createApiServer({
+    engine,
+    uiDir: flag(args, "ui") ?? UI_DIST,
+    scope: "local",
+    beforeStart: (graph) => {
+      const id = newRunId(env.clock.now());
+      env.ids.push(id);
+      hosts.prepare(id, graph, fallback);
+    },
+    beforeChange: prepare,
+  });
+  await new Promise<void>((ok, fail) => {
+    server.once("error", fail);
+    server.listen(port, "127.0.0.1", () => ok());
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  // Due wakes come from the runs file's timer: a wake set by any process (a `run` that left) is found here.
+  const stopTimer = env.storedTimer.start(wake);
+
+  // A run left running by a process that died has its step re-sent now, rather than at its attempt's deadline.
+  void (async () => {
+    for (const run of await allRuns(env, "running")) await wake(run.run).catch(() => {});
+  })();
+
+  return {
+    url,
+    env,
+    async close() {
+      stopTimer();
+      stopPrinting();
+      server.closeAllConnections();
+      await new Promise<void>((ok) => server.close(() => ok()));
+      await env.close();
+    },
+  };
+}
+
+async function allRuns(env: Env, status: RunIndexRow["status"]): Promise<RunIndexRow[]> {
+  const out: RunIndexRow[] = [];
+  let cursor: string | undefined;
+  do {
+    const q: Parameters<Env["engine"]["listRuns"]>[0] = { status: [status], limit: 500 };
+    if (cursor) q.cursor = cursor;
+    const page = await env.engine.listRuns(q);
+    out.push(...page.runs);
+    cursor = page.cursor;
+  } while (cursor);
+  return out;
+}
+
+export async function cmdDev(args: Parsed, io: Io): Promise<number> {
+  const dev = await startDev(args, io);
+  const ui = fileExists(resolve(flag(args, "ui") ?? UI_DIST, "index.html")) ? "runs UI" : "placeholder page (runs UI not built)";
+  io.out(`graph-engine dev on ${dev.url}  (${ui}; API at ${dev.url}/v1/runs; runs file ${dev.env.db ?? "memory"})`);
+  io.out("Ctrl-C to stop. Waiting runs wake on time while this runs.");
+  await new Promise<void>((done) => {
+    const stop = () => {
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      void dev.close().then(done);
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+  });
+  return 0;
+}
