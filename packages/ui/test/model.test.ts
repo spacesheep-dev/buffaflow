@@ -18,6 +18,7 @@ import {
   sortRuns,
   stepTitle,
   type Seg,
+  laneItems,
 } from "../src/model.ts";
 
 const S = 1000;
@@ -119,10 +120,11 @@ describe("the timeline", () => {
     const items = rows.filter((r) => r.depth === 1);
     expect(items.flatMap((r) => r.steps)).toHaveLength(12);
     expect(items.length).toBeLessThanOrEqual(5); // 4 lanes of finished items + the failed one
-    // a packed row says how many ran one after another; which ones is in its items, not its label
+    // a packed row names the items it ran one after another, so rows of the same size differ
     const packed = items.filter((r) => r.items && r.items.length > 1);
     expect(packed.length).toBeGreaterThan(0);
-    for (const r of packed) expect(r.label).toBe(`Summarise · ${r.items!.length} items`);
+    for (const r of packed) expect(r.label).toBe(`Summarise · ${laneItems(r.items!)}`);
+    expect(new Set(packed.map((r) => r.label)).size).toBe(packed.length);
     expect(items.flatMap((r) => r.items ?? []).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12]);
     const failed = rows[defaultRow(rows)]!;
     expect(failed.label).toBe("Summarise 7 · 3 tries");
@@ -178,5 +180,14 @@ describe("the timeline", () => {
     const segs = buildSegments(entries, NOW + 500).get("fetch")!;
     expect(segs.filter((g) => g.old).length).toBe(3); // try 1, its backoff, try 2
     expect(segs.at(-1)).toMatchObject({ kind: "run", attempt: 3, open: true });
+  });
+});
+
+describe("a packed lane's label", () => {
+  it("names its items: a run as a range, else a list, cut when long", () => {
+    expect(laneItems([1, 2])).toBe("items 1–2");
+    expect(laneItems([3, 7, 11])).toBe("items 3, 7, 11");
+    expect(laneItems([5, 4, 6, 7])).toBe("items 4–7");
+    expect(laneItems([1, 5, 9, 13, 17, 21, 25])).toBe("items 1, 5, 9, 13… (7)");
   });
 });
