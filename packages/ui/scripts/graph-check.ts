@@ -38,6 +38,24 @@ async function dragWire(page: Page, from: { x: number; y: number }, to: { x: num
   await page.mouse.up();
   await page.waitForTimeout(60);
 }
+/** Is every node inside the canvas? */
+const allInView = (page: Page) =>
+  page.evaluate(() => {
+    const r = document.querySelector(".gc")!.getBoundingClientRect();
+    return [...document.querySelectorAll(".gn")].every((n) => {
+      const b = n.getBoundingClientRect();
+      return b.left >= r.left && b.right <= r.right && b.top >= r.top && b.bottom <= r.bottom;
+    });
+  });
+/** How a graph opens: the size of its port labels, whether the start node is in view, and the zoom. */
+const opened = (page: Page) =>
+  page.evaluate(() => {
+    const r = document.querySelector(".gc")!.getBoundingClientRect();
+    const label = document.querySelector(".gp span")!.getBoundingClientRect().height / 1.45; // line-height
+    const e = (document.querySelector(".gn.k-event") ?? document.querySelector(".gn"))!.getBoundingClientRect();
+    const font = parseFloat(getComputedStyle(document.querySelector(".gp")!).fontSize) * (document.querySelector(".gn")!.getBoundingClientRect().width / 188);
+    return { label, font: Math.round(font * 10) / 10, start: e.left >= r.left && e.right <= r.right && e.top >= r.top && e.bottom <= r.bottom, zoom: (document.querySelector(".gc-zoom .pct") as HTMLElement).innerText };
+  });
 const graphNow = (page: Page) => page.evaluate(() => window.geDemo.graph);
 const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /problem/i }).innerText();
 
@@ -61,6 +79,20 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("view: value wires take their type's colour, one per type", new Set(colours).size === 4, colours.join(" "));
   check("view: no edit controls", (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
 
+  const o = await opened(page);
+  const cols = await page.evaluate(() => new Set([...document.querySelectorAll(".gn:not(.k-state)")].map((n) => (n as HTMLElement).style.left)).size);
+  check("open: port labels are at least 11 px and the whole demo is in view, wrapped onto rows (8 columns unwrapped)", o.font >= 11 && (await allInView(page)) && cols < 8 && cols >= 2, `${JSON.stringify(o)} ${cols} columns`);
+  await open(page, "graph=big&n=500&mode=view&theme=light");
+  const big = await opened(page);
+  check("open: 500 nodes open readable at their start, to be panned, not shrunk", big.font >= 11 && big.start && !(await allInView(page)), JSON.stringify(big));
+  await page.keyboard.press("Tab");
+  await page.locator(".gc").focus();
+  await page.keyboard.press("f");
+  check("open: Fit still shows all 500", await allInView(page), await page.locator(".gc-zoom .pct").innerText());
+  await open(page, "graph=linear&mode=view&theme=light");
+  const small = await opened(page);
+  check("open: a small graph is not wrapped and not blown up past 115%", small.font >= 11 && small.font <= 11.5 * 1.15 + 0.1 && (await allInView(page)) && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn")].map((n) => (n as HTMLElement).style.top)).size)) <= 2, JSON.stringify(small));
+  await open(page, "graph=demo&mode=view&theme=light");
   const t0 = await tf(page);
   await page.mouse.move(700, 250);
   await page.mouse.down();
@@ -82,14 +114,14 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   });
   check("zoom: the + button zooms in", parseInt(under) > parseInt(z1), `${z1} -> ${under}`);
   await page.locator(".gc-zoom .btn", { hasText: "Fit" }).click();
-  check("fit: back to the whole graph", (await tf(page)) === t0 && (await page.locator(".gc-zoom .pct").innerText()) === z0);
+  check("fit: the whole graph is in view again", await allInView(page));
   const mv = await page.locator(".gc-mini-v").boundingBox();
   const mm = await page.locator(".gc-mini").boundingBox();
   check("minimap: shows where the view is", !!mv && !!mm && mv.width > 10 && mv.height > 10);
   await page.mouse.click(mm!.x + 20, mm!.y + mm!.height / 2);
   check("minimap: a click moves the view there", (await tf(page)) !== t0);
   await page.keyboard.press("f");
-  check("keys: F fits", (await tf(page)) === t0);
+  check("keys: F fits", await allInView(page));
   await page.locator('.gn[data-node="merged"]').click();
   await page.keyboard.press("ArrowRight");
   check("keys: in view mode the arrows step from node to node", (await page.locator(".gn.sel").getAttribute("data-node")) === "summary");
@@ -292,17 +324,14 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const page = await ctx.newPage();
   await open(page, "graph=demo&mode=edit&theme=light");
   check("phone: asked to edit, it only shows", (await count(page, ".gc.view")) === 1 && (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
-  const box = await page.evaluate(() => {
-    const r = document.querySelector(".gc")!.getBoundingClientRect();
-    return [...document.querySelectorAll(".gn")].every((n) => {
-      const b = n.getBoundingClientRect();
-      return b.left >= r.left && b.right <= r.right && b.top >= r.top && b.bottom <= r.bottom;
-    });
-  });
-  check("phone: the whole graph fits the screen at first", box);
+  const o = await opened(page);
+  check("phone: opens readable, one column, at its start", o.font >= 11 && o.start && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn:not(.k-state)")].map((n) => (n as HTMLElement).style.left)).size)) === 1, JSON.stringify(o));
+  await page.locator(".gc-zoom .btn", { hasText: "Fit" }).tap();
+  check("phone: Fit shows the whole graph", await allInView(page));
+  await open(page, "graph=demo&mode=edit&theme=light");
   const t0 = await tf(page);
   const cdp = await ctx.newCDPSession(page);
-  const touch = (type: string, pts: { x: number; y: number; id: number }[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts });
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", pts: { x: number; y: number; id: number }[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts });
   await touch("touchStart", [{ x: 200, y: 300, id: 1 }]);
   await touch("touchMove", [{ x: 240, y: 340, id: 1 }]);
   await touch("touchMove", [{ x: 260, y: 380, id: 1 }]);

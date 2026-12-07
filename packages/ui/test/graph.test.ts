@@ -118,6 +118,38 @@ describe("auto-layout", () => {
     expect(a.get("owner")!.x).toBe(a.get("merged")!.x); // nothing reads it: with the start
     expect(a.get("draft")!.x).toBeGreaterThan(a.get("notes")!.x);
   });
+  it("wraps a graph too wide for its room onto rows, and leaves one that fits alone", () => {
+    const g = demoGraph();
+    const b = boxes(g, lookup, false);
+    const rows = (room?: { w: number; h: number }) => {
+      const at = autoLayout(g, b, room);
+      const xs = new Set([...at].filter(([id]) => id !== "state").map(([, p]) => p.x));
+      const width = Math.max(...[...at.values()].map((p) => p.x)) + 188;
+      return { cols: xs.size, width, height: Math.max(...b.map((n) => at.get(n.id)!.y + n.h)) - Math.min(...[...at.values()].map((p) => p.y)) };
+    };
+    expect(rows().cols).toBe(8);
+    expect(rows({ w: 3000, h: 800 }).cols).toBe(8); // it fits: one row
+    const wide = rows({ w: 1300, h: 800 });
+    expect(wide.cols).toBe(4); // two rows of four
+    expect(wide.width).toBeLessThanOrEqual(1300);
+    const phone = rows({ w: 340, h: 700 });
+    expect(phone.cols).toBe(1); // one under another: panned one way only
+    // nothing overlaps after wrapping
+    const at = autoLayout(g, b, { w: 1300, h: 800 });
+    const placed = b.map((n) => ({ ...n, ...at.get(n.id)! }));
+    for (const a of placed) for (const c of placed) if (a.id < c.id) expect(a.x + a.w <= c.x || c.x + c.w <= a.x || a.y + a.h <= c.y || c.y + c.h <= a.y, `${a.id} over ${c.id}`).toBe(true);
+    // 500 nodes, wrapped however it comes out: still nothing overlaps
+    const big = gridGraph(500);
+    const bb = boxes(big, lookup, false);
+    const bat = autoLayout(big, bb, { w: 1300, h: 800 });
+    const bp = bb.map((n) => ({ ...n, ...bat.get(n.id)! }));
+    let over = 0;
+    for (let i = 0; i < bp.length; i++) for (let j = i + 1; j < bp.length; j++) {
+      const a = bp[i]!, c = bp[j]!;
+      if (!(a.x + a.w <= c.x || c.x + c.w <= a.x || a.y + a.h <= c.y || c.y + c.h <= a.y)) over++;
+    }
+    expect(over).toBe(0);
+  });
   it("lays out a graph with a loop instead of hanging", () => {
     const g: Graph = { version: "1", nodes: [{ id: "a", type: "test.action" }, { id: "b", type: "test.action" }], wires: [{ from: { node: "a", port: "then" }, to: { node: "b", port: "run" } }, { from: { node: "b", port: "then" }, to: { node: "a", port: "run" } }] };
     expect(autoLayout(g, boxes(g, lookup, false)).size).toBe(2);

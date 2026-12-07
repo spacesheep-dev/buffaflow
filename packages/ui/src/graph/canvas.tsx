@@ -7,7 +7,7 @@ import { memo } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { stateClass } from "../model.ts";
 import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History } from "./edit.ts";
-import { missingPlaces } from "./layout.ts";
+import { missingPlaces, type Room } from "./layout.ts";
 import { boxes, buildView, hasState, moveView, NODE_W, STATE, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 import { Inspector, type Selected } from "./panel.tsx";
 
@@ -32,6 +32,9 @@ export interface GraphCanvasProps {
   onSave?: (graph: Graph) => Promise<GraphProblem[] | void>;
 }
 
+const EMPTY: View = { nodes: [], byId: new Map(), wires: [], bounds: { x: 0, y: 0, w: 0, h: 0 } };
+/** Port labels are 11.5 px at 100%: the canvas never opens a graph smaller than this, it starts at the start. */
+const READABLE_K = 0.96;
 const MIN_K = 0.08;
 const MAX_K = 2.5;
 const GRID = 20;
@@ -69,20 +72,23 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const edit = mode === "edit";
   const lookup = useMemo(() => typeLookup(p.types), [p.types]);
 
-  // ---- the graph: the prop, with a place for every node, and in edit mode its undo history ----
-  const place = useCallback((g: Graph): Graph => moveNodes(g, missingPlaces(g, boxes(g, lookup, edit))), [lookup, edit]);
-  const [hist, setHist] = useState<History>(() => startHistory(place(p.graph)));
+  // ---- the graph: the prop, and in edit mode its undo history. Nodes without a place get one once the canvas
+  // knows its size (below), written into the graph so that what is saved is what was seen. ----
+  const [room, setRoom] = useState<Room | null>(null);
+  const [hist, setHist] = useState<History>(() => startHistory(p.graph));
   const [savedGraph, setSavedGraph] = useState<Graph>(hist.now);
   const histRef = useRef(hist);
   histRef.current = hist;
   const ours = useRef<Graph>(p.graph); // the prop we last saw, or the change we last sent up
+  const goHome = useRef(true); // show the graph from its start, once it has places
+  const placed = useRef<Graph | null>(null);
   useEffect(() => {
     if (p.graph === ours.current) return;
     ours.current = p.graph;
-    const g = place(p.graph);
-    setHist(startHistory(g));
-    setSavedGraph(g);
+    setHist(startHistory(p.graph));
+    setSavedGraph(p.graph);
     moved.current = false;
+    goHome.current = true;
   }, [p.graph]);
   const graph = hist.now;
 
@@ -110,13 +116,25 @@ export function GraphCanvas(p: GraphCanvasProps) {
   // ---- the picture ----
   const [statePos, setStatePos] = useState<Point | undefined>();
   const [dragAt, setDragAt] = useState<Map<string, Point> | null>(null);
+  useLayoutEffect(() => {
+    if (!room) return;
+    const g = hist.now;
+    const next = moveNodes(g, missingPlaces(g, boxes(g, lookup, edit), room));
+    if (next === g) return void (placed.current = g);
+    const h = { ...histRef.current, now: next };
+    histRef.current = h;
+    setHist(h);
+    if (savedGraph === g) setSavedGraph(next);
+  }, [room, hist.now, lookup, edit]);
   const at = useMemo(() => {
     const m = hasState(graph) ? missingPlaces(graph, boxes(graph, lookup, edit)) : new Map<string, Point>();
+    for (const k of [...m.keys()]) if (k !== STATE) m.delete(k);
     if (statePos) m.set(STATE, statePos);
     return m;
   }, [graph, lookup, edit, statePos]);
   const still = useMemo(() => buildView(graph, lookup, at, edit), [graph, lookup, at, edit]);
-  const view = useMemo(() => (dragAt ? moveView(still, dragAt) : still), [still, dragAt]);
+  const ready = room !== null && graph.nodes.every((n) => n?.at || typeof n?.id !== "string");
+  const view = useMemo(() => (!ready ? EMPTY : dragAt ? moveView(still, dragAt) : still), [still, dragAt, ready]);
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -187,14 +205,47 @@ export function GraphCanvas(p: GraphCanvasProps) {
     moving();
     paint();
   }, []);
+  const padOf = (el: HTMLElement) => (el.clientWidth < 600 ? 24 : 64);
+  const widthOf = (el: HTMLElement) => Math.max(el.clientWidth - (el.classList.contains("has-side") ? 320 : 0), 120);
+  /** The height nodes may use: the strip the zoom buttons and legend sit in is left free. */
+  const heightOf = (el: HTMLElement) => Math.max(el.clientHeight - (el.clientWidth < 600 ? 64 : 48), 120);
+  /** The whole graph in view, however small that makes it: the Fit button and F. */
   const fit = useCallback(() => {
     const el = root.current;
     if (!el || !el.clientWidth) return;
     const b = viewRef.current.bounds;
-    const w = Math.max(el.clientWidth - (el.classList.contains("has-side") ? 320 : 0), 120);
-    const pad = el.clientWidth < 600 ? 28 : 72;
-    const k = clamp(Math.min((w - pad * 2) / Math.max(b.w, 1), (el.clientHeight - pad * 2) / Math.max(b.h, 1)), MIN_K, 1.15);
-    tf.current = { k, x: (w - b.w * k) / 2 - b.x * k, y: (el.clientHeight - b.h * k) / 2 - b.y * k };
+    const w = widthOf(el);
+    const h = heightOf(el);
+    const pad = padOf(el);
+    const k = clamp(Math.min((w - pad * 2) / Math.max(b.w, 1), (h - pad * 2) / Math.max(b.h, 1)), MIN_K, 1.15);
+    tf.current = { k, x: (w - b.w * k) / 2 - b.x * k, y: (h - b.h * k) / 2 - b.y * k };
+    paint();
+  }, []);
+  /**
+   * How a graph opens: as big as fits, but never so small that port labels can't be read. A graph that doesn't
+   * fit at that size fills the width (or the height) if it can, starts at its start (the event node in view),
+   * and is panned, not shrunk.
+   */
+  const home = useCallback(() => {
+    const el = root.current;
+    if (!el || !el.clientWidth) return;
+    const v = viewRef.current;
+    const b = v.bounds;
+    const w = widthOf(el);
+    const h = heightOf(el);
+    const pad = padOf(el);
+    const cap = el.clientWidth < 600 ? 1.5 : 1.15;
+    const kw = (w - pad * 2) / Math.max(b.w, 1);
+    const kh = (h - pad * 2) / Math.max(b.h, 1);
+    let k = Math.min(kw, kh, cap);
+    if (k < READABLE_K) k = kw >= READABLE_K ? Math.min(kw, cap) : kh >= READABLE_K ? Math.min(kh, cap) : READABLE_K;
+    const first = v.nodes.find((n) => n.kind === "event") ?? v.nodes[0];
+    const along = (size: number, room: number, lo: number, at: number) => {
+      if (size * k <= room - pad * 2 + 0.5) return (room - size * k) / 2 - lo * k; // fits: centred
+      // doesn't: the start in view, a third of the way in, without showing empty space before the graph
+      return clamp(room / 3 - at * k, room - pad - (lo + size) * k, pad - lo * k);
+    };
+    tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0), y: along(b.h, h, b.y, first ? first.y + first.h / 2 : 0) };
     paint();
   }, []);
   const centre = (n: VNode) => {
@@ -211,16 +262,30 @@ export function GraphCanvas(p: GraphCanvasProps) {
     return { x: (cx - r.left - t.x) / t.k, y: (cy - r.top - t.y) / t.k };
   };
 
-  // fit when it first has a size, when another graph comes in, and on a resize until the person moves it
+  // the size it has: for the first layout, and to keep the graph in view until the person moves it
   useLayoutEffect(() => {
     const el = root.current!;
-    const ro = new ResizeObserver(() => (moved.current ? paint() : fit()));
+    const measure = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
+      const pad = padOf(el);
+      setRoom((r) => r ?? { w: (widthOf(el) - pad * 2) / READABLE_K, h: (heightOf(el) - pad * 2) / READABLE_K });
+      if (moved.current) paint();
+      else home();
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
+    measure();
     return () => ro.disconnect();
   }, []);
   useLayoutEffect(() => {
-    if (!moved.current) fit();
-  }, [p.graph, side]);
+    if (goHome.current && ready && placed.current === graph) {
+      goHome.current = false;
+      home();
+    }
+  });
+  useLayoutEffect(() => {
+    if (!moved.current && ready) home();
+  }, [side]);
 
   // the minimap: every node as a dot of its colour
   const miniSig = useRef<unknown[]>([]);
@@ -605,7 +670,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
           />
         ))}
       </div>
-      {view.nodes.length === 0 && <div class="gc-empty">{edit ? "Nothing here yet. Add a node to start: every graph begins with one event." : "This graph has no nodes."}</div>}
+      {ready && view.nodes.length === 0 && <div class="gc-empty">{edit ? "Nothing here yet. Add a node to start: every graph begins with one event." : "This graph has no nodes."}</div>}
 
       {edit && (
         <div class="gc-bar">
