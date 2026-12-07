@@ -1,7 +1,7 @@
 // Waiting on you: every waiting step across runs, soonest deadline first. Answer an ask with its choices, send an
 // event or a job's result as JSON, and see when each timer wakes or times out.
 import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@graph-engine/core";
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
 import { fmtDur, isAsking, shortRun, stepTitle } from "./model.ts";
@@ -106,6 +106,21 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
   const on = wait?.on ?? "event";
   const choices = choicesFor(w, types);
   const [open, setOpen] = useState(false);
+  // The JSON form takes focus when it opens and gives it back to what opened it when it closes (Esc or Cancel).
+  const form = useRef<HTMLTextAreaElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const openForm = (e: Event) => {
+    opener.current = e.currentTarget as HTMLElement;
+    setOpen(true);
+  };
+  const closeForm = () => {
+    setOpen(false);
+    requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : article.current?.querySelector<HTMLElement>(".choices .btn"))?.focus());
+  };
+  const article = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (open) form.current?.focus();
+  }, [open]);
   const [name, setName] = useState(wait?.match?.name ?? (on === "job" ? "job.done" : on === "answer" ? "answer" : ""));
   const [payload, setPayload] = useState(JSON.stringify(wait?.match?.where ?? {}, null, 2));
   const [bad, setBad] = useState<string | undefined>();
@@ -151,7 +166,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
           : `Times out in ${fmtDur(left)}`;
 
   return (
-    <article class="card" aria-label={`${title}, ${KIND[on]}`}>
+    <article ref={article} class="card" aria-label={`${title}, ${KIND[on]}`}>
       <div class="card-head">
         <span class={`kind k-${on}`}>{KIND[on]}</span>
         <h2>{title}</h2>
@@ -182,31 +197,42 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
               {c.label}
             </button>
           ))}
-          <button class="btn ghost" onClick={() => setOpen((x) => !x)} aria-expanded={open}>
+          <button class="btn ghost" onClick={(e) => (open ? closeForm() : openForm(e))} aria-expanded={open}>
             {open ? "Hide JSON" : "Send JSON…"}
           </button>
         </div>
       )}
       {choices.length === 0 && !open && (
         <div class="choices">
-          <button class="btn" onClick={() => setOpen(true)}>
+          <button class="btn" onClick={openForm}>
             {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
           </button>
         </div>
       )}
       {open && (
-        <div class="sigform">
+        <div
+          class="sigform"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              closeForm();
+            }
+          }}
+        >
           <label>
             Name
             <input class="mono" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           </label>
           <label>
             Payload (JSON)
-            <textarea value={payload} onInput={(e) => setPayload((e.target as HTMLTextAreaElement).value)} />
+            <textarea ref={form} value={payload} onInput={(e) => setPayload((e.target as HTMLTextAreaElement).value)} />
           </label>
           <div>
             <button class="btn primary" disabled={busy} onClick={sendJson}>
               {busy ? "Sending…" : "Send"}
+            </button>{" "}
+            <button class="btn" onClick={closeForm}>
+              Cancel
             </button>
           </div>
         </div>

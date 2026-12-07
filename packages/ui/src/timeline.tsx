@@ -2,7 +2,7 @@
 import type { RunView } from "@graph-engine/core";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { StepView } from "@graph-engine/core";
-import { busyMs, buildScale, fmtClockS, fmtDur, itemRanges, stateClass, stepTitle, type Row, type Scale, type Seg } from "./model.ts";
+import { busyMs, buildScale, fmtClockS, fmtDur, itemRanges, stateClass, stepTitle, type Row, type Scale, type Seg, statusWord } from "./model.ts";
 
 export interface Selection {
   row: number;
@@ -51,7 +51,7 @@ export function Timeline({ view, rows, segs, sel, onSel, zoom, now, phone }: Pro
   const pct = (x: number) => `${(x * 100).toFixed(3)}%`;
 
   return (
-    <div class="wf" ref={ref}>
+    <div class="wf" ref={ref} tabIndex={0} role="region" aria-label="Timeline: each step over time (↑ ↓ move between steps)">
       <div class="wf-inner" style={phone ? undefined : { width }}>
         <div class="axis">
           <span class="corner">Step</span>
@@ -186,6 +186,7 @@ function Lane({ row, selected, segs, scale, trackPx, name, onPick }: { row: Row;
     <div class={cls} onClick={() => onPick(0)} onMouseEnter={() => setTip(rowTip())} onMouseLeave={() => setTip(null)}>
       <div class="lbl">
         <span class={`dot ${stateClass(row.status)}`} />
+        <span class="sr">{statusWord(row.status)}: </span>
         {row.container ? <b class="t">{row.label}</b> : <span class="t">{row.label}</span>}
         {(row.meta || row.hint) && <span class="k">{row.meta ?? row.hint}</span>}
       </div>

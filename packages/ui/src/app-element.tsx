@@ -5,7 +5,7 @@ import { render } from "preact";
 import { Client } from "./api.ts";
 import { PHONE_MAX } from "./element.tsx";
 import { graphCss } from "./graph-view.ts";
-import { parseRoute, Shell } from "./shell.tsx";
+import { Shell } from "./shell.tsx";
 import css from "./styles.css?inline";
 
 export class GraphEngineApp extends HTMLElement {
@@ -34,14 +34,12 @@ export class GraphEngineApp extends HTMLElement {
     this.ro.observe(this);
     this.phone = this.clientWidth > 0 && this.clientWidth <= PHONE_MAX;
     this.mq?.addEventListener("change", this.onChange);
-    addEventListener("hashchange", this.onChange);
     this.update();
   }
 
   disconnectedCallback(): void {
     this.ro?.disconnect();
     this.mq?.removeEventListener("change", this.onChange);
-    removeEventListener("hashchange", this.onChange);
     if (this.root) render(null, this.root);
   }
 
@@ -50,21 +48,14 @@ export class GraphEngineApp extends HTMLElement {
     if (this.root) this.update();
   }
 
-  private go = (hash: string, replace = false): void => {
-    if (location.hash === hash) return;
-    if (replace) {
-      history.replaceState(null, "", hash);
-      this.update();
-    } else location.hash = hash;
-  };
-
   private update(): void {
     if (!this.root) return;
     const base = this.getAttribute("base-url") ?? location.origin;
     this.client ??= new Client(new URL(base, location.href).href);
     const t = this.getAttribute("theme") ?? "auto";
     const theme = t === "dark" || (t === "auto" && this.mq?.matches) ? "dark" : "light";
-    render(<Shell key={this.client.base} client={this.client} theme={theme} phone={this.phone} route={parseRoute(location.hash)} go={this.go} />, this.root);
+    // The shell follows the hash itself: this renders only when the theme, the width or an attribute changes.
+    render(<Shell key={this.client.base} client={this.client} theme={theme} phone={this.phone} />, this.root);
   }
 }
 

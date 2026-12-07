@@ -5,10 +5,12 @@
 //   with the graphs of scripts/real copied into its workflows folder)
 //   node scripts/smoke-app.ts                                                   (the mock, on a free port)
 import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
+import { axe, describeFindings } from "./axe.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -17,7 +19,13 @@ let base = flag("--base") ?? "";
 const wf = flag("--workflow") ?? "Release notes";
 let mock: ReturnType<typeof spawn> | undefined;
 if (!base) {
-  const port = 8900 + Math.floor(Math.random() * 90);
+  // a port the OS says is free: a random one can land on another server on this machine
+  const port = await new Promise<number>((ok) => {
+    const srv = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => ok(port));
+    });
+  });
   mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
   base = `http://localhost:${port}`;
@@ -25,12 +33,29 @@ if (!base) {
 const CHROME = process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+// --trace <file.zip>: a Playwright trace of the whole pass, kept when a check fails (npx playwright show-trace <file>)
+const traceFile = flag("--trace");
+if (process.env.LOG_NAV) {
+  page.on("console", (m) => m.text().startsWith("NAV") && console.log(m.text().slice(0, 600)));
+  await page.addInitScript(() => {
+    let n = 0;
+    const rs = history.replaceState.bind(history);
+    history.replaceState = (d: unknown, t: string, u?: string | URL | null) => {
+      if (n++ < 6) console.log("NAV replaceState " + u + "\n" + new Error().stack!.split("\n").slice(2, 9).join("\n"));
+      return rs(d, t, u);
+    };
+    addEventListener("hashchange", () => n < 12 && console.log("NAV hashchange " + location.hash));
+  });
+}
+if (traceFile) await page.context().tracing.start({ screenshots: true, snapshots: true });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
 
 let passed = 0;
 const failures: string[] = [];
+const only = flag("--only");
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
+  if (only && !only.split(",").some((o) => name.includes(o))) return;
   try {
     await fn();
     passed++;
@@ -38,6 +63,7 @@ async function check(name: string, fn: () => Promise<void>): Promise<void> {
   } catch (e) {
     failures.push(name);
     console.log(`✕ ${name}: ${(e as Error).message.split("\n")[0]}`);
+    if (traceFile) console.log(`  at ${page.url()}`);
   }
 }
 const q = (sel: string) => page.locator(`graph-engine-app ${sel}`);
@@ -51,11 +77,131 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 15000): Prom
   }
   throw new Error(`timed out waiting for ${what}`);
 }
-const go = async (hash: string) => {
-  await page.goto(`${base}/?theme=light${hash}`);
+const go = async (hash: string, theme = "light") => {
+  await page.goto(`${base}/?theme=${theme}${hash}`);
   await until("the page", async () => (await count(".shell-main > *")) > 0 && (await count(".progress")) === 0);
 };
 const api = async <T>(path: string): Promise<T> => (await (await fetch(`${base}/v1${path}`)).json()) as T;
+/** Whether what has focus (inside the app's shadow root) matches `sel`, and if `inside` is given, sits in a match of it. */
+const focusIs = (sel: string, inside?: string, hasText?: string) =>
+  page.evaluate(
+    ([sel, inside, hasText]) => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      if (!el?.matches(sel)) return false;
+      const box = inside ? el.closest(inside) : el;
+      return !!box && (!hasText || (box.textContent ?? "").includes(hasText));
+    },
+    [sel, inside ?? "", hasText ?? ""] as const,
+  );
+/** Tab (or ⇧Tab) until focus is on `sel`: the keyboard's way to a control. */
+async function tabTo(sel: string, inside?: string, hasText?: string, max = 80): Promise<void> {
+  for (let i = 0; i < max; i++) {
+    if (await focusIs(sel, inside, hasText)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`Tab never reached ${sel}${hasText ? ` in "${hasText}"` : ""}`);
+}
+
+await check("axe finds nothing on any page, light and dark, wide and phone", async () => {
+  const failed = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0]?.run;
+  const views: Array<[string, string, () => Promise<void>]> = [
+    ["runs", "#/runs", async () => {}],
+    ...(failed
+      ? ([
+          ["run", `#/runs/${encodeURIComponent(failed)}`, async () => void (await until("the run", async () => (await count(".head h1")) > 0))],
+          ["run graph", `#/runs/${encodeURIComponent(failed)}`, async () => {
+            await until("the run", async () => (await count(".head h1")) > 0);
+            await page.keyboard.press("g");
+            await until("the graph", async () => (await count(".gn")) > 0);
+          }],
+        ] as Array<[string, string, () => Promise<void>]>)
+      : []),
+    ["workflows", "#/workflows", async () => {}],
+    ["workflow", `#/workflows/${encodeURIComponent(wf)}`, async () => void (await until("the graph", async () => (await count(".gn")) > 0))],
+    ["start", `#/workflows/${encodeURIComponent(wf)}/start`, async () => void (await until("the form", async () => (await count(".dialog")) > 0))],
+    ["waiting", "#/waiting", async () => void (await until("cards", async () => (await count(".card")) > 0))],
+    ["node types", "#/node-types", async () => {}],
+    ["settings", "#/settings", async () => {}],
+  ];
+  const found: string[] = [];
+  let n = 0;
+  for (const [vw, themes] of [[1440, ["light", "dark"]], [390, ["light", "dark"]]] as const) {
+    await page.setViewportSize({ width: vw, height: vw > 500 ? 900 : 844 });
+    for (const theme of themes) {
+      for (const [name, hash, ready] of views) {
+        try {
+          await go(hash, theme);
+          await ready();
+        } catch (e) {
+          throw new Error(`${name} ${theme} ${vw}: ${(e as Error).message}`);
+        }
+        await page.waitForTimeout(250);
+        const v = await axe(page);
+        n += v.reduce((k, x) => k + x.targets.length, 0);
+        for (const line of describeFindings(v)) found.push(`${name} ${theme} ${vw}: ${line}`);
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log(`  axe: ${n} violations over ${views.length * 4} views`);
+  if (found.length) {
+    for (const f of found) console.log(`  ${f}`);
+    throw new Error(`${n} axe violations`);
+  }
+});
+
+/** Tab through the page: what gets focus, in order, and whether it shows that it has it. */
+async function tabWalk(steps = 60): Promise<Array<{ what: string; ring: boolean; top: number; left: number }>> {
+  // from the top of the document: a stand-in control before the app takes focus, then Tab goes into the app
+  await page.evaluate(() => {
+    document.getElementById("tab-start")?.remove();
+    const b = document.createElement("button");
+    b.id = "tab-start";
+    b.textContent = "start";
+    document.body.prepend(b);
+    b.focus();
+  });
+  const out: Array<{ what: string; ring: boolean; top: number; left: number }> = [];
+  for (let i = 0; i < steps; i++) {
+    await page.keyboard.press("Tab");
+    const f = await page.evaluate(() => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      if (!el || el === document.body) return undefined;
+      if (el.id === "tab-start") return { what: 'button "start', ring: true, top: 0, left: 0 };
+      const cs = getComputedStyle(el);
+      const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 1) || (cs.boxShadow !== "none" && cs.boxShadow !== "");
+      const r = el.getBoundingClientRect();
+      const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30);
+      return { what: `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : ""} "${name}"`, ring, top: Math.round(r.top), left: Math.round(r.left) };
+    });
+    if (!f || f.what.startsWith("button \"start")) break;
+    if (out.some((o) => o.what === f.what && o.top === f.top && o.left === f.left)) break; // round the loop
+    out.push(f);
+  }
+  return out;
+}
+
+await check("Tab reaches every control in order, each with a focus ring", async () => {
+  const failedRun = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0]?.run;
+  const pages = ["#/workflows", `#/workflows/${encodeURIComponent(wf)}`, "#/waiting", "#/node-types", "#/settings", ...(failedRun ? [`#/runs/${encodeURIComponent(failedRun)}`] : [])];
+  const bad: string[] = [];
+  for (const hash of pages) {
+    await go(hash);
+    await page.waitForTimeout(300);
+    const positive = await page.evaluate(() => [...document.querySelector("graph-engine-app")!.shadowRoot!.querySelectorAll("[tabindex]")].filter((e) => Number(e.getAttribute("tabindex")) > 0).length);
+    if (positive) bad.push(`${hash}: ${positive} elements with a positive tabindex`);
+    const walk = await tabWalk();
+    if (walk.length < 3) bad.push(`${hash}: Tab reached only ${walk.length} elements`);
+    for (const f of walk) if (!f.ring) bad.push(`${hash}: no focus ring on ${f.what}`);
+    if (process.env.SHOW_TABS) console.log(`  ${hash}\n${walk.map((f) => `    ${f.ring ? " " : "✕"} ${f.top},${f.left} ${f.what}`).join("\n")}`);
+  }
+  if (bad.length) {
+    for (const b of [...new Set(bad)]) console.log(`  ${b}`);
+    throw new Error(`${bad.length} focus problems`);
+  }
+});
 
 await check("Workflows lists every workflow the engine has", async () => {
   const want = (await api<{ workflows: unknown[] }>("/workflows")).workflows.length;
@@ -73,12 +219,34 @@ await check("a workflow's page draws every node of its graph", async () => {
 });
 
 let started = "";
-await check("Start a run: the form starts one and opens it in Runs", async () => {
-  await go(`#/workflows/${encodeURIComponent(wf)}/start`);
+await check("Start a run, keyboard only: focus stays in the form, Esc closes it, Enter starts the run", async () => {
+  await go(`#/workflows/${encodeURIComponent(wf)}`);
+  await tabTo("a.btn.primary", undefined, "Start a run");
+  await page.keyboard.press("Enter");
+  await until("the form", async () => (await count(".dialog")) === 1);
+  if (!(await focusIs("*", ".dialog"))) throw new Error("focus didn't move into the form");
+  const seen: string[] = [];
+  for (const k of [...Array(14).fill("Tab"), ...Array(5).fill("Shift+Tab")]) {
+    await page.keyboard.press(k);
+    const at = await page.evaluate(() => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      return `${el?.tagName.toLowerCase()}${el?.className ? "." + String(el.className).split(" ").join(".") : ""}`;
+    });
+    seen.push(at);
+    if (!(await focusIs("*", ".dialog"))) throw new Error(`${k} took focus out of the form, to ${at} (after ${seen.slice(-4, -1).join(" → ")})`);
+  }
+  await page.keyboard.press("Escape");
+  await until("the form to close", async () => (await count(".dialog")) === 0);
+  if (!(await focusIs("a.btn.primary", undefined, "Start a run"))) throw new Error("focus didn't go back to Start a run");
+  await page.keyboard.press("Enter");
   await until("the form", async () => (await count(".dialog")) === 1);
   const key = `smoke-${Date.now().toString(36)}`;
-  await q(".dialog .keyrow input").fill(key);
-  await q(".dialog .btn.primary").click();
+  await tabTo(".keyrow input", ".dialog");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
+  await page.keyboard.type(key);
+  await tabTo(".btn.primary", ".dialog");
+  await page.keyboard.press("Enter");
   await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
   started = decodeURIComponent(page.url().split("#/runs/")[1]!);
   const runs = await api<{ runs: Array<{ run: string; workflow?: string }> }>(`/runs?workflow=${encodeURIComponent(wf)}&limit=50`);
@@ -128,7 +296,56 @@ await check("Waiting on you shows each waiting step with its timer", async () =>
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
 });
 
-await check("an ask's choice answers it with {choice}, and the run goes on", async () => {
+await check("Waiting on you's JSON form, keyboard only: it takes focus, Esc gives it back", async () => {
+  await go("#/waiting");
+  await until("cards", async () => (await count(".card")) > 0);
+  const opener = () =>
+    page.evaluate(() => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      return !!el?.matches(".choices .btn:not(.ghost)") && /…$/.test((el.textContent ?? "").trim()) ? el.textContent!.trim() : "";
+    });
+  let label = "";
+  for (let i = 0; i < 80 && !(label = await opener()); i++) await page.keyboard.press("Tab");
+  if (!label) throw new Error("Tab never reached a Send… button");
+  await page.keyboard.press("Enter");
+  await until("the form to take focus", async () => focusIs("textarea", ".sigform"), 5000);
+  await page.keyboard.press("Escape");
+  await until("the form to close", async () => (await count(".sigform")) === 0, 5000);
+  await until(`focus back on ${label}`, async () => (await opener()) === label, 5000);
+});
+
+await check("a run's status change is spoken (aria-live)", async () => {
+  // A run waiting on an event (the mock's) or an answer (the seed's approval): open it, wake it, hear it.
+  type V = { index: { status: string }; graph: { nodes: Array<{ id: string; type: string }> }; steps: Array<{ step: string; status: string; waitingOn?: { on: string; match?: { name: string; where?: Record<string, unknown> } } }> };
+  let target: { run: string; name: string; payload: Record<string, unknown> } | undefined;
+  for (const r of (await api<{ runs: Array<{ run: string }> }>("/runs?status=waiting&limit=200")).runs) {
+    const v = await api<V>(`/runs/${encodeURIComponent(r.run)}`);
+    const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.match && (x.waitingOn.on === "event" || (x.waitingOn.on === "answer" && x.waitingOn.match.where?.step === undefined)));
+    if (!s) continue;
+    const where = s.waitingOn!.match!.where ?? {};
+    target = { run: r.run, name: s.waitingOn!.match!.name, payload: s.waitingOn!.on === "answer" ? { ...where, choice: "approve" } : { ...where } };
+    if (s.waitingOn!.on === "event") break;
+  }
+  if (!target) {
+    // an earlier pass woke the seed's: start another approval run, which asks again
+    const wfr = await fetch(`${base}/v1/workflows/approval`);
+    if (!wfr.ok) throw new Error("no run waits on an event or an answer");
+    const { graph } = (await wfr.json()) as { graph: unknown };
+    const { run } = (await (await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: "approval", graph, input: { tag: "v2.4.2" } }) })).json()) as { run: string };
+    await until("the approval run to ask", async () => (await api<V>(`/runs/${encodeURIComponent(run)}`)).steps.some((x) => x.status === "waiting" && x.waitingOn?.on === "answer"));
+    const v = await api<V>(`/runs/${encodeURIComponent(run)}`);
+    const w = v.steps.find((x) => x.status === "waiting")!.waitingOn!.match!;
+    target = { run, name: w.name, payload: { ...(w.where ?? {}), choice: "approve" } };
+  }
+  await go(`#/runs/${encodeURIComponent(target.run)}`);
+  await until("the run", async () => (await count(".head h1")) > 0);
+  await page.waitForTimeout(500);
+  await fetch(`${base}/v1/runs/${encodeURIComponent(target.run)}/signal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: `smoke-${Date.now()}`, name: target.name, payload: target.payload }) });
+  await until("the change to be said", async () => / is now /.test(await text('[role="status"][aria-live="polite"]')), 20000);
+});
+
+await check("an ask's choice, with the keyboard, answers it with {choice}, and the run goes on", async () => {
   // The first step waiting on a person's answer that isn't an unknown outcome (those send {decision}).
   type V = { graph: { nodes: Array<{ id: string; label?: string }> }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
   let found: { run: string; step: string; label: string } | undefined;
@@ -153,7 +370,9 @@ await check("an ask's choice answers it with {choice}, and the run goes on", asy
   const card = q(".card").filter({ hasText: found.label }).first();
   await card.waitFor({ timeout: 10000 });
   const label = (await card.locator(".choices .btn.primary").textContent())!.trim();
-  await card.locator(".choices .btn.primary").click();
+  // with the keyboard: Tab to the card's first choice, Enter
+  await tabTo(".choices .btn.primary", ".card", found.label);
+  await page.keyboard.press("Enter");
   await until(`${found.step} to stop waiting`, async () => {
     const v = await api<V>(`/runs/${encodeURIComponent(found!.run)}`);
     return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";
@@ -187,6 +406,7 @@ await check("1 to 5 move between sections", async () => {
   await until("Runs", async () => /#\/runs/.test(page.url()));
 });
 
+if (traceFile) await page.context().tracing.stop(failures.length ? { path: traceFile } : undefined);
 await browser.close();
 mock?.kill();
 console.log(`\n${passed} of ${passed + failures.length} passed${failures.length ? `; failed: ${failures.join(", ")}` : ""}`);

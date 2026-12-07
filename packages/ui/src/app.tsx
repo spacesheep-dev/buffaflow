@@ -1,6 +1,7 @@
 // The runs inspector: the runs list (rail), a run's timeline and its step panel, the actions, and the four states.
 import type { JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, StepView } from "@graph-engine/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { trapTab, useFocusTrap } from "./focus.ts";
 import { ApiError, OfflineError, type Client, type RunDetail } from "./api.ts";
 import {
   buildRows,
@@ -19,6 +20,7 @@ import {
   sortRuns,
   STATUS_LABEL,
   stateClass,
+  statusWord,
   stepTitle,
   type Chip,
   type ListFilter,
@@ -78,7 +80,18 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     if (tab === "graph" && !givenTypes) client.nodeTypes().then(setLoadedTypes, () => {});
   }, [tab === "graph", !!givenTypes]);
   const [mode, setMode] = useState<Mode>(initialRun ? "run" : "list");
-  const [runId, setRunId] = useState<string | undefined>(initialRun);
+  // In the shell the URL is the one place the open run lives: runId is read from it and opening a run changes it.
+  // Kept in two places (state and URL) synced both ways, a late write from one could pull the other back, and the
+  // screen then swung between two runs, fetching each thousands of times. The standalone element keeps its own.
+  const urlDriven = !!inShell && !!onRoute;
+  const [ownRun, setOwnRun] = useState<string | undefined>(initialRun);
+  const runId = urlDriven ? initialRun : ownRun;
+  const asked = useRef<string | undefined>(initialRun); // the run this screen itself last opened
+  const setRunId = (id: string | undefined) => {
+    asked.current = id;
+    if (urlDriven) onRoute!(id);
+    else setOwnRun(id);
+  };
   const [sel, setSel] = useState<Selection>({ row: -1, member: 0 });
   const [zoom, setZoom] = useState(1);
   const [expanded, setExpanded] = useState(false);
@@ -129,12 +142,12 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     if (!runId && !phone && shown[0]) setRunId(shown[0].run);
   }, [shown, phone]);
 
-  // follow the URL: back and forward, or a link to another run
+  // follow the URL: back and forward, or a link to another run (not a run this screen opened itself)
   useEffect(() => {
-    if (initialRun && initialRun !== runId) {
-      setRunId(initialRun);
-      setMode("run");
-    }
+    if (!initialRun || initialRun === asked.current) return;
+    asked.current = initialRun;
+    if (!urlDriven) setOwnRun(initialRun);
+    setMode("run");
   }, [initialRun]);
 
   // ---------- the open run ----------
@@ -161,11 +174,23 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     setSel({ row: -1, member: 0 });
     setZoom(1);
     loadRun(runId);
-    onRoute?.(runId);
+    if (!urlDriven) onRoute?.(runId);
   }, [runId]);
 
   // live: follow the journal, refetch the view (debounced) as entries come
   const view = detail.data?.view;
+
+  // A screen reader hears the open run's status change (Running → Done), not only sees a dot change colour.
+  const [said, setSaid] = useState("");
+  const heard = useRef<{ run?: string; status?: string }>({});
+  useEffect(() => {
+    const run = view?.index.run;
+    const status = view?.index.status;
+    if (!run || !status) return;
+    const was = heard.current;
+    if (was.run === run && was.status && was.status !== status) setSaid(`${view.index.workflow || shortRun(run)} is now ${statusWord(status).toLowerCase()}`);
+    heard.current = { run, status };
+  }, [view?.index.run, view?.index.status]);
   // a run cut short at MAX_EVENTS follows from its end, so the watch doesn't stream the rest in
   const lastSeq = detail.data?.truncated ? detail.data.view.lastSeq : detail.data?.events.at(-1)?.seq;
   const ended = view && ["done", "failed", "cancelled"].includes(view.index.status);
@@ -328,18 +353,19 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
   const lastAt = Math.min(list.at ?? Infinity, detail.at ?? Infinity);
 
   return (
-    <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} tabIndex={0} ref={rootRef} onKeyDown={onKey}>
-      <div class="top">
+    <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} tabIndex={-1} ref={rootRef} onKeyDown={onKey}>
+      <header class="top">
         {!inShell && <div class="logo">S</div>}
-        <div class="crumbs">
+        <nav class="crumbs" aria-label="Where you are">
           <span class="ws">aurelio</span>
           <span class="sep">/</span>
           <span>{inShell ? "Runs" : "Workflow runs"}</span>
-        </div>
+        </nav>
         <label class="search">
           ⌕
           <input
             ref={searchRef}
+            aria-label="Find a run"
             value={filter.query}
             placeholder="Find a run, workflow or run id"
             onInput={(e) => setFilter((f) => ({ ...f, query: (e.target as HTMLInputElement).value }))}
@@ -350,7 +376,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
         </label>
         {!inShell && <div class="avatar">JB</div>}
         {refreshing && <div class="progress" aria-label="Refreshing" />}
-      </div>
+      </header>
 
       {offline ? (
         <div class="banner" role="status">
@@ -373,7 +399,11 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
         <div />
       )}
 
-      <div class="app" style={phone ? undefined : {}}>
+      <main class="app">
+        {!showMain && <h1 class="sr">Runs</h1>}
+        <div class="sr" role="status" aria-live="polite">
+          {said}
+        </div>
         {showRail && (
           <Rail
             list={list}
@@ -393,7 +423,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           />
         )}
         {showMain && (
-          <main class="main" style={{ "--drawer-h": expanded ? "62%" : "300px" }}>
+          <section class="main" aria-label="The open run" style={{ "--drawer-h": expanded ? "62%" : "300px" }}>
             <RunScreen
               client={client}
               detail={detail}
@@ -417,9 +447,9 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
               onBack={back}
               onRetry={() => runId && loadRun(runId)}
             />
-          </main>
+          </section>
         )}
-      </div>
+      </main>
 
       <Foot mode={mode} live={live && !ended} ended={!!ended} offline={!!offline} refreshing={refreshing} at={detail.at ?? list.at} now={now} />
 
@@ -436,7 +466,9 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           onEvent={(name, payload) => act(`Sent “${name}”`, client.signal(view.index.run, { id: `ui_${Date.now().toString(36)}`, name, ...(payload !== undefined ? { payload: payload as Json } : {}) }))}
         />
       )}
-      {toast && <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>}
+      <div role="status" aria-live="polite">
+        {toast && <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>}
+      </div>
     </div>
   );
 }
@@ -513,8 +545,9 @@ function Rail({ list, shown, counts, workflows, filter, setFilter, runId, now, o
     body = (
       <>
         {shown.map((r) => (
-          <button key={r.run} class={`r ${stateClass(r.status)}${r.run === runId ? " sel" : ""}`} onClick={() => onOpen(r.run)} title={r.summary ? prettySummary(r.summary) : r.run}>
+          <button key={r.run} class={`r ${stateClass(r.status)}${r.run === runId ? " sel" : ""}`} aria-current={r.run === runId ? "true" : undefined} onClick={() => onOpen(r.run)} title={r.summary ? prettySummary(r.summary) : r.run}>
             <span class="dot" />
+            <span class="sr">{STATUS_LABEL[r.status]}: </span>
             <span class="n">{r.workflow || r.run}</span>
             <span class="w">{railTime(r, now)}</span>
             <span class="sum">{r.summary ? prettySummary(r.summary) : `${STATUS_LABEL[r.status]} · ${r.steps} steps`}</span>
@@ -527,10 +560,10 @@ function Rail({ list, shown, counts, workflows, filter, setFilter, runId, now, o
   return (
     <aside class="rail">
       <div class="chips">
-        <button class={`chip${filter.chip === "look" ? " on" : ""}`} onClick={() => setFilter((f) => ({ ...f, chip: "look" }))}>
+        <button class={`chip${filter.chip === "look" ? " on" : ""}`} aria-pressed={filter.chip === "look"} onClick={() => setFilter((f) => ({ ...f, chip: "look" }))}>
           Needs a look {list.data && <b>{counts.look}</b>}
         </button>
-        <button class={`chip${filter.chip === "all" ? " on" : ""}`} onClick={() => setFilter((f) => ({ ...f, chip: "all" }))}>
+        <button class={`chip${filter.chip === "all" ? " on" : ""}`} aria-pressed={filter.chip === "all"} onClick={() => setFilter((f) => ({ ...f, chip: "all" }))}>
           All {list.data && <b>{counts.all}</b>}
         </button>
         <select
@@ -711,6 +744,14 @@ function RunScreen(p: RunScreenProps) {
       </div>
       {p.tab === "graph" ? (
         <div class="canvas-wrap run-graph">
+          {/* the graph's colours in words, for screen readers */}
+          <ul class="sr" aria-label="Each node and how it went">
+            {view.graph.nodes.map((n) => (
+              <li key={n.id}>
+                {n.label ?? n.id}: {statusWord(nodeStates(view.steps)[n.id] ?? "not_run")}
+              </li>
+            ))}
+          </ul>
           <GraphCanvas
             graph={view.graph}
             types={p.types ?? []}
@@ -835,7 +876,7 @@ function Foot({ mode, live, ended, offline, refreshing, at, now }: { mode: Mode;
           ? `Updated ${ago}`
           : "Loading…";
   return (
-    <div class="foot">
+    <footer class="foot">
       {mode === "list" ? (
         <>
           <span>
@@ -874,7 +915,7 @@ function Foot({ mode, live, ended, offline, refreshing, at, now }: { mode: Mode;
         <span class="dot" style={{ background: offline ? "var(--warn)" : refreshing ? "var(--brand)" : live ? "var(--ok)" : "var(--idle)" }} />
         {status}
       </span>
-    </div>
+    </footer>
   );
 }
 
@@ -903,7 +944,8 @@ function DialogView({
     dialog.kind === "event" ? JSON.stringify(asking ? { ...wait?.match?.where, decision: "retry" } : (wait?.match?.where ?? {}), null, 2) : "",
   );
   const [bad, setBad] = useState<string | undefined>();
-  useLayoutEffect(() => first.current?.focus(), []);
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, first);
 
   const submit = () => {
     if (dialog.kind === "cancel") onCancel(text.trim() || "Cancelled from the runs view");
@@ -922,6 +964,7 @@ function DialogView({
   };
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation();
+    trapTab(e, box.current);
     if (e.key === "Escape") onClose();
     else if (e.key === "Enter" && ((e.target as HTMLElement).tagName !== "TEXTAREA" || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -933,10 +976,10 @@ function DialogView({
 
   return (
     <div class="scrim" onClick={onClose} onKeyDown={onKey}>
-      <div class="dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" ref={box} onClick={(e) => e.stopPropagation()}>
         {dialog.kind === "cancel" && (
           <>
-            <h2>Cancel this run?</h2>
+            <h2 id="dlg-title">Cancel this run?</h2>
             <p>Steps still running or waiting stop; jobs it handed off are asked to stop. It can't be resumed.</p>
             <label>
               Reason
@@ -946,7 +989,7 @@ function DialogView({
         )}
         {dialog.kind === "reset" && (
           <>
-            <h2>Reset to {nodeLabel(view.graph.nodes, dialog.step.node)}?</h2>
+            <h2 id="dlg-title">Reset to {nodeLabel(view.graph.nodes, dialog.step.node)}?</h2>
             <p>
               The run goes back to this node and runs from there. {later} step{later === 1 ? "" : "s"} from here on are cleared and run again; their
               earlier tries stay in the history.
@@ -956,7 +999,7 @@ function DialogView({
         )}
         {dialog.kind === "event" && (
           <>
-            <h2>Send an event</h2>
+            <h2 id="dlg-title">Send an event</h2>
             <p>{dialog.step ? `${stepTitle(view, dialog.step)} waits on ${dialog.step.waitingOn?.on ?? "a signal"}: a matching name and payload wake it.` : "A signal goes into the run's journal; a step waiting on its name wakes."}</p>
             <label>
               Name
