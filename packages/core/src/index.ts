@@ -7,6 +7,11 @@ export {
   type MemoryBackend, type Limits,
 } from "./memory.ts";
 export { EngineError, entryLine, isBlobRef, isSecretName, parseDuration, redact, REMOVED } from "./util.ts";
-export { cannedHost, runFixture, testNodeTypes, type CannedHost, type Fixture, type FixtureRun, type HostFile, type ScriptItem } from "./testing.ts";
+export { cannedHost, mutated, randomJson, runFixture, seeded, testNodeTypes, type CannedHost, type Fixture, type FixtureRun, type HostFile, type ScriptItem } from "./testing.ts";
 export { ATTR, METRICS, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, type MetricName, type MetricKind } from "./telemetry.ts";
 export { checkGraph, isExecutionOutput, routePorts, typesFit, wireName, FLOW_PORTS, FLOW_NODE_TYPES } from "./check.ts";
+export {
+  BODY_MAX, JSON_DEPTH_MAX, NAME_MAX, REASON_MAX, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, TooLargeError, TooManyWatchersError, cancelBody, deeperThan,
+  errorAnswer, graphShape, parseBody, pathParts, resetBody, retryBody, signalBody, signalRequest, startRequest, traceContext, wholeNumber,
+  type ErrorAnswer,
+} from "./requests.ts";

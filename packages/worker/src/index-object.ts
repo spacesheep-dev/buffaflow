@@ -151,11 +151,13 @@ function decodeCursor(s: string): Cursor {
     if (typeof f !== "number" || typeof st !== "number" || typeof r !== "string") throw new Error();
     return { f, s: st, r };
   } catch {
-    throw new BadRequest("bad cursor");
+    throw new BadRequest("cursor: isn't one a list of runs gave");
   }
 }
 
 export class BadRequest extends Error {
+  /** Crosses RPC with the error: the HTTP routes answer 400 by it. */
+  code = "invalid";
   constructor(message: string) {
     super(message);
     this.name = "BadRequest";

@@ -3,10 +3,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import {
-  ConflictError, HTTP_PREFIX, type EngineApi, type Graph, type Json, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView,
-  type Signal, type TraceContext, type WorkflowSummary,
+  BODY_MAX, HTTP_PREFIX, TooLargeError, TooManyWatchersError, WATCHERS_PER_RUN_MAX, cancelBody, checkGraph, errorAnswer, graphShape, parseBody, pathParts, resetBody,
+  retryBody, signalBody, startRequest, traceContext, wholeNumber,
+  type EngineApi, type Graph, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView, type Signal, type WorkflowSummary,
 } from "@graph-engine/core";
-import { checkGraph } from "@graph-engine/core";
 import { newSignalId } from "./util.ts";
 import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
@@ -24,6 +24,12 @@ export interface ServeOptions {
   library?: Library;
   /** GET /v1/settings; 404 without it. */
   settings?: () => SettingsView;
+  /**
+   * Answer only this machine's pages (default true): a request whose Origin or Host isn't localhost is refused, so
+   * a web page elsewhere can't start or read runs through the developer's browser. False for a host that checks
+   * access itself.
+   */
+  localOnly?: boolean;
 }
 
 /** Graphs kept in a folder, and the node types they can use. */
@@ -61,15 +67,50 @@ const MIME: Record<string, string> = {
   ".map": "application/json",
 };
 
-export function createApiServer(opts: ServeOptions): Server {
-  return createServer((req, res) => {
-    handle(opts, req, res).catch((e: unknown) => sendError(res, e));
-  });
+/** What one server keeps between requests. */
+interface Serving {
+  /** Open live views, by run. */
+  watching: Map<string, number>;
 }
 
-async function handle(opts: ServeOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  res.setHeader("access-control-allow-origin", "*");
+export function createApiServer(opts: ServeOptions): Server {
+  const serving: Serving = { watching: new Map() };
+  const server = createServer((req, res) => {
+    handle(opts, serving, req, res).catch((e: unknown) => sendError(req, res, e));
+  });
+  // A request's headers and body must arrive in this long: a client that trickles bytes doesn't hold a socket open.
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 60_000;
+  return server;
+}
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Is this Origin ("http://localhost:5173") or Host ("127.0.0.1:7420") header this machine's? */
+function isLocal(header: string, isOrigin: boolean): boolean {
+  try {
+    return LOCAL_HOSTS.has(new URL(isOrigin ? header : `http://${header}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
+async function handle(opts: ServeOptions, serving: Serving, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  let url: URL;
+  try {
+    url = new URL(req.url ?? "/", "http://localhost");
+  } catch {
+    throw new HttpError(400, "invalid", "path: isn't a URL path");
+  }
+  const origin = req.headers.origin;
+  if (opts.localOnly !== false) {
+    // A page on another site (or a name pointed at 127.0.0.1) must not reach a server that starts runs.
+    if (origin !== undefined && !isLocal(origin, true)) throw new HttpError(403, "forbidden", "origin: this server answers only pages on this machine");
+    if (req.headers.host !== undefined && !isLocal(req.headers.host, false)) throw new HttpError(403, "forbidden", "host: this server answers only to localhost");
+    if (origin !== undefined) {
+      res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("vary", "origin");
+    }
+  } else res.setHeader("access-control-allow-origin", "*");
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
@@ -79,16 +120,16 @@ async function handle(opts: ServeOptions, req: IncomingMessage, res: ServerRespo
     return;
   }
   if (url.pathname === HTTP_PREFIX || url.pathname.startsWith(HTTP_PREFIX + "/")) {
-    await api(opts, req, res, url);
+    await api(opts, serving, req, res, url);
     return;
   }
   if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(404, "not_found", `no ${req.method} ${url.pathname}`);
   serveStatic(opts.uiDir, url.pathname, res);
 }
 
-async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const { engine } = opts;
-  const parts = url.pathname.slice(HTTP_PREFIX.length).split("/").filter(Boolean).map(decodeURIComponent);
+  const parts = pathParts(url.pathname.slice(HTTP_PREFIX.length));
   const method = req.method ?? "GET";
   const param = (p: string, i: number) =>
     i === 1 && parts[0] === "runs" ? ":run" : i === 1 && parts[0] === "workflows" ? ":id" : i === 3 && parts[2] === "payload" ? ":seq" : p;
@@ -107,20 +148,25 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       if (status) {
         const list = status.split(",").filter(Boolean);
         const bad = list.find((s) => !STATUSES.includes(s as RunStatus));
-        if (bad) throw new HttpError(400, "invalid", `status "${bad}" isn't one of ${STATUSES.join(", ")}`);
+        if (bad) throw new HttpError(400, "invalid", `status: ${JSON.stringify(bad.slice(0, 40))} isn't one of ${STATUSES.join(", ")}`);
         query.status = list as RunStatus[];
       }
-      if (q.has("before")) query.before = int(q.get("before"), "before");
-      if (q.has("limit")) query.limit = int(q.get("limit"), "limit");
+      const before = wholeNumber(q.get("before"), "before");
+      if (before !== undefined) query.before = before;
+      const limit = wholeNumber(q.get("limit"), "limit", 1);
+      if (limit !== undefined) query.limit = limit;
       if (q.get("failedFirst") === "1" || q.get("failedFirst") === "true") query.failedFirst = true;
       return sendJson(res, 200, await engine.listRuns(query));
     }
     case "POST /runs": {
-      const body = (await readJson(req)) as { scope?: string; workflow?: string; graph?: Graph; input?: Json; startKey?: string; actor?: Json; trace?: TraceContext };
-      if (!body.graph || !Array.isArray(body.graph.nodes)) throw new HttpError(400, "invalid", "body needs a graph");
-      opts.beforeStart?.(body.graph);
-      const started = await engine.start({ ...body, scope: body.scope ?? opts.scope ?? "local", graph: body.graph, ...traceOf(req, body) });
-      return sendJson(res, 200, started);
+      const start = startRequest(await readBody(req, BODY_MAX.start), opts.scope ?? "local");
+      // The caller's W3C trace context, from the body or the traceparent header (a malformed header is ignored).
+      if (!start.trace) {
+        const trace = traceContext(req.headers.traceparent, req.headers.tracestate);
+        if (trace) start.trace = trace;
+      }
+      opts.beforeStart?.(start.graph);
+      return sendJson(res, 200, await engine.start(start));
     }
     case "GET /runs/:run": {
       const view = await engine.getRun(run);
@@ -129,17 +175,21 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
     }
     case "GET /runs/:run/events": {
       await mustExist(engine, run);
-      const after = q.has("after") ? int(q.get("after"), "after") : undefined;
-      const limit = q.has("limit") ? int(q.get("limit"), "limit") : undefined;
-      return sendJson(res, 200, { events: await engine.listRunEvents(run, after, limit) });
+      return sendJson(res, 200, { events: await engine.listRunEvents(run, wholeNumber(q.get("after"), "after"), wholeNumber(q.get("limit"), "limit", 1)) });
     }
     case "GET /runs/:run/payload/:seq": {
       await mustExist(engine, run);
-      return sendJson(res, 200, await engine.getPayload(run, int(parts[3] ?? "", "seq")));
+      const seq = wholeNumber(parts[3], "seq", 1);
+      if (seq === undefined) throw new HttpError(400, "invalid", "seq: is required");
+      return sendJson(res, 200, await engine.getPayload(run, seq));
     }
-    case "GET /runs/:run/watch":
+    case "GET /runs/:run/watch": {
       await mustExist(engine, run);
-      return watch(engine, run, q.has("after") ? int(q.get("after"), "after") : undefined, req, res);
+      // A reconnecting EventSource sends the last id it saw; one that isn't a number is ignored.
+      const lastId = req.headers["last-event-id"];
+      const after = typeof lastId === "string" && /^\d{1,15}$/.test(lastId) ? Number(lastId) : wholeNumber(q.get("after"), "after");
+      return watch(engine, serving, run, after, req, res);
+    }
     case "GET /runs/:run/journal": {
       await mustExist(engine, run);
       // A page at a time, each once the socket took the one before: a long journal is never held whole.
@@ -158,31 +208,28 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       return;
     }
     case "POST /runs/:run/signal": {
+      // The body first: a body that is too big or malformed is refused before the run is looked at.
+      const body = signalBody(await readBody(req, BODY_MAX.signal));
       await changing(opts, run);
-      const body = (await readJson(req)) as Partial<Signal>;
-      if (!body.name) throw new HttpError(400, "invalid", "a signal needs a name");
-      const signal: Signal = { id: body.id ?? newSignalId(), name: body.name };
-      if (body.payload !== undefined) signal.payload = body.payload;
+      const signal: Signal = { ...body, id: body.id ?? newSignalId() };
       await engine.signal(run, signal);
       return sendJson(res, 200, { ok: true, id: signal.id });
     }
     case "POST /runs/:run/cancel": {
+      const body = cancelBody(await readBody(req, BODY_MAX.change));
       await changing(opts, run);
-      const body = (await readJson(req)) as { reason?: string; actor?: Json };
       await engine.cancel(run, body.reason ?? "cancelled", body.actor);
       return sendJson(res, 200, { ok: true });
     }
     case "POST /runs/:run/retry": {
+      const body = retryBody(await readBody(req, BODY_MAX.change));
       await changing(opts, run);
-      const body = (await readJson(req)) as { step?: string; actor?: Json };
-      if (!body.step) throw new HttpError(400, "invalid", "retry needs a step");
       await engine.retryStep(run, body.step, body.actor);
       return sendJson(res, 200, { ok: true });
     }
     case "POST /runs/:run/reset": {
+      const body = resetBody(await readBody(req, BODY_MAX.change));
       await changing(opts, run);
-      const body = (await readJson(req)) as { node?: string; actor?: Json };
-      if (!body.node) throw new HttpError(400, "invalid", "reset needs a node");
       await engine.resetToNode(run, body.node, body.actor);
       return sendJson(res, 200, { ok: true });
     }
@@ -218,13 +265,13 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
     case "PUT /workflows/:id": {
       const lib = library(opts, route);
       const id = workflowId(run);
-      const graph = graphIn(await readJson(req));
+      const graph = graphIn(await readBody(req, BODY_MAX.graph));
       const updatedAt = lib.workflows.write(id, graph);
       return sendJson(res, 200, { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph)) });
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);
-      const graph = graphIn(await readJson(req));
+      const graph = graphIn(await readBody(req, BODY_MAX.graph));
       return sendJson(res, 200, { problems: checkGraph(graph, lib.typesFor(graph)) });
     }
     case "GET /settings":
@@ -235,29 +282,57 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
   }
 }
 
-async function watch(engine: EngineApi, run: string, after: number | undefined, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  res.writeHead(200, {
-    "content-type": "text/event-stream",
-    "cache-control": "no-cache",
-    connection: "keep-alive",
-  });
-  res.write(": watching " + run + "\n\n");
+/**
+ * A run's entries as Server-Sent Events. Pulled, not pushed: the next entry is read from the engine only once the
+ * socket took the one before, so a slow reader costs its own socket's buffer and nothing more. The engine's
+ * watchRun reads the store outside the run's lock, so a reader that stops holds up no step.
+ */
+async function watch(engine: EngineApi, serving: Serving, run: string, after: number | undefined, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const open = serving.watching.get(run) ?? 0;
+  if (open >= WATCHERS_PER_RUN_MAX) throw new TooManyWatchersError(run);
+  serving.watching.set(run, open + 1);
   const iterator = engine.watchRun(run, after)[Symbol.asyncIterator]();
   let closed = false;
-  const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
-  req.on("close", () => {
+  let ping: ReturnType<typeof setInterval> | undefined;
+  const close = (): void => {
+    if (closed) return;
     closed = true;
     clearInterval(ping);
+    const left = (serving.watching.get(run) ?? 1) - 1;
+    if (left > 0) serving.watching.set(run, left);
+    else serving.watching.delete(run);
     void iterator.return?.();
-  });
+  };
+  res.on("close", close);
+  /** Write, and wait for the socket when it is full (or gone). */
+  const write = (text: string): Promise<void> | undefined =>
+    res.write(text) ? undefined : new Promise<void>((go) => {
+      const done = (): void => {
+        res.off("drain", done);
+        res.off("close", done);
+        go();
+      };
+      res.once("drain", done);
+      res.once("close", done);
+    });
   try {
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+    });
+    await write(": watching " + run + "\n\n");
+    // A ping only when the socket has room: a reader that stopped gets nothing more queued for it.
+    ping = setInterval(() => {
+      if (!res.writableNeedDrain && !closed) res.write(": ping\n\n");
+    }, 15_000);
     while (!closed) {
       const next = await iterator.next();
       if (next.done || closed) break;
-      res.write(`id: ${next.value.seq}\ndata: ${JSON.stringify(next.value)}\n\n`);
+      await write(`id: ${next.value.seq}\ndata: ${JSON.stringify(next.value)}\n\n`);
     }
   } finally {
-    clearInterval(ping);
+    close();
     if (!res.writableEnded) res.end();
   }
 }
@@ -265,7 +340,7 @@ async function watch(engine: EngineApi, run: string, after: number | undefined, 
 function serveStatic(uiDir: string | undefined, pathname: string, res: ServerResponse): void {
   const root = uiDir ? resolve(uiDir) : undefined;
   if (root && existsSync(join(root, "index.html"))) {
-    const wanted = normalize(join(root, decodeURIComponent(pathname)));
+    const wanted = normalize(join(root, pathParts(pathname).join(sep)));
     const inside = wanted === root || wanted.startsWith(root + sep);
     let file = inside && existsSync(wanted) && statSync(wanted).isFile() ? wanted : undefined;
     // A path the UI routes itself (/runs/run_…) gets its index.html; a missing asset is a 404.
@@ -319,36 +394,56 @@ function workflowId(id: string): string {
   return id;
 }
 
-/** A body's graph: any object is saved and checked (its problems say what's wrong); anything else is a 400. */
-function graphIn(body: unknown): Graph {
-  const graph = (body as { graph?: unknown } | null)?.graph;
-  if (!graph || typeof graph !== "object" || Array.isArray(graph)) throw new HttpError(400, "invalid", "body needs a graph");
-  return graph as Graph;
+/**
+ * A body's graph. One with the right shape is saved and checked whatever is in it (its problems say what's wrong);
+ * one the engine couldn't even read (a node that isn't an object, wires that aren't a list) is a 400 naming the place.
+ */
+function graphIn(body: Record<string, unknown>): Graph {
+  return graphShape(body.graph, "graph");
 }
 
 const notFound = (run: string) => new HttpError(404, "not_found", `no run ${run}`);
 
-function int(text: string | null, name: string): number {
-  const n = Number(text);
-  if (text === null || text === "" || !Number.isInteger(n)) throw new HttpError(400, "invalid", `${name} must be a whole number`);
-  return n;
-}
-
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > 10 * 1024 * 1024) throw new HttpError(400, "invalid", "body over 10 MB");
-    chunks.push(chunk as Buffer);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (!text.trim()) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new HttpError(400, "invalid", "body isn't JSON");
-  }
+/**
+ * The body's JSON object, read up to `limit` bytes. Past it the answer is 413 and no more is read: a declared
+ * length over the limit is refused before a byte is read, and a body sent in chunks as soon as it passes.
+ */
+function readBody(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
+  if (Number(req.headers["content-length"] ?? "") > limit) return Promise.reject(new TooLargeError(limit));
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const stop = (): void => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onGone);
+      req.off("close", onGone);
+    };
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length;
+      if (size > limit) {
+        stop();
+        req.pause();
+        reject(new TooLargeError(limit));
+      } else chunks.push(chunk);
+    };
+    const onEnd = (): void => {
+      stop();
+      try {
+        resolve(parseBody(Buffer.concat(chunks)));
+      } catch (e) {
+        reject(e as Error);
+      }
+    };
+    const onGone = (): void => {
+      stop();
+      reject(new HttpError(400, "invalid", "body: the request was cut off"));
+    };
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onGone);
+    req.on("close", onGone);
+  });
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -356,35 +451,38 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-/** Engine errors to HTTP: a status and code the error carries, a ConflictError is 409, anything else 500. */
-export function toHttpError(e: unknown): HttpError {
-  if (e instanceof HttpError) return e;
-  if (e instanceof ConflictError) return new HttpError(409, "conflict", e.message);
-  const err = e as { status?: unknown; code?: unknown; message?: unknown };
-  const message = typeof err?.message === "string" ? err.message : String(e);
-  if (typeof err?.status === "number" && [400, 404, 409].includes(err.status)) {
-    return new HttpError(err.status, typeof err.code === "string" ? err.code : "error", message);
-  }
-  const byCode: Record<string, number> = { not_found: 404, invalid: 400, invalid_argument: 400, conflict: 409, failed_precondition: 409 };
-  if (typeof err?.code === "string" && byCode[err.code]) return new HttpError(byCode[err.code]!, err.code, message);
-  return new HttpError(500, "internal", message);
-}
-
-function sendError(res: ServerResponse, e: unknown): void {
-  const err = toHttpError(e);
-  if (err.status === 500) console.error(e);
+/** Any error as {error: {code, message}}: never a stack trace. A 500 goes to the console too. */
+function sendError(req: IncomingMessage, res: ServerResponse, e: unknown): void {
+  const err = errorAnswer(e);
+  if (err.status >= 500) console.error(e);
   if (res.headersSent) {
-    res.end();
+    // Part of an answer is out already (a stream): cut it, so the reader doesn't take it for a whole one.
+    res.destroy();
     return;
   }
-  sendJson(res, err.status, { error: { code: err.code, message: err.message } });
-}
-
-/** The caller's W3C trace context, from the body or the traceparent header: the run's trace becomes a child of it. */
-function traceOf(req: IncomingMessage, body: { trace?: TraceContext }): { trace?: TraceContext } {
-  if (body.trace) return { trace: body.trace };
-  const traceparent = req.headers.traceparent;
-  if (typeof traceparent !== "string") return {};
-  const tracestate = req.headers.tracestate;
-  return { trace: typeof tracestate === "string" ? { traceparent, tracestate } : { traceparent } };
+  const answer = (): void => sendJson(res, err.status, { error: { code: err.code, message: err.message } });
+  if (req.complete) return answer();
+  // The request's body is still coming (too big, or refused before it was read). A client in the middle of sending
+  // reads no answer until it has finished, and gets a broken pipe if the socket closes under it. So what is left
+  // is thrown away as it arrives, 16 MB and 5 s at most, then the answer goes out and the connection closes.
+  res.setHeader("connection", "close");
+  let thrown = 0;
+  let answered = false;
+  const finish = (whole: boolean): void => {
+    if (answered) return;
+    answered = true;
+    clearTimeout(timer);
+    req.off("data", onData);
+    if (!whole) res.once("finish", () => req.destroy());
+    if (!res.destroyed) answer();
+  };
+  const onData = (c: Buffer): void => {
+    thrown += c.length;
+    if (thrown > 16 * 1024 * 1024) finish(false);
+  };
+  const timer = setTimeout(() => finish(false), 5_000);
+  req.on("data", onData);
+  req.once("end", () => finish(true));
+  req.once("close", () => finish(false));
+  req.resume();
 }
