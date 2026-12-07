@@ -1,6 +1,7 @@
 // The engine, wired for a laptop: a SQLite file (or memory), the CLI's hosts, a real clock.
 import { existsSync } from "node:fs";
 import type { Clock, EngineApi, EngineOptions, Ids, JournalEntry, Lock, RunId, RunStore, Timer } from "@graph-engine/core";
+import { openSqlite } from "@graph-engine/store-sqlite";
 import { memoryRunHosts, RoutingHost, sqliteRunHosts, type RunHosts } from "./hosts.ts";
 import { LocalTimer } from "./timer.ts";
 import { newRunId } from "./util.ts";
@@ -58,17 +59,9 @@ export class QueuedIds implements Ids {
 export class NotReadyError extends Error {}
 
 type CreateEngine = (opts: EngineOptions) => EngineApi & { settled?: (run: RunId) => Promise<void> };
-interface SqliteParts {
-  store: RunStore;
-  timer: StoredTimer;
-  lock: Lock;
-  limiter?: EngineOptions["limiter"];
-  close(): Promise<void> | void;
-}
 
-// Specifiers in variables, so this compiles before those packages land.
+// A specifier in a variable, so this compiles before createEngine lands.
 const CORE = "@graph-engine/core";
-const SQLITE = "@graph-engine/store-sqlite";
 
 async function loadEngine(): Promise<{ createEngine: CreateEngine; memory: () => { store: RunStore; lock?: Lock } }> {
   const core = (await import(CORE)) as Record<string, unknown>;
@@ -84,18 +77,6 @@ async function loadEngine(): Promise<{ createEngine: CreateEngine; memory: () =>
     }
   };
   return { createEngine, memory };
-}
-
-async function loadSqlite(path: string, clock: Clock): Promise<SqliteParts> {
-  let mod: Record<string, unknown>;
-  try {
-    mod = (await import(SQLITE)) as Record<string, unknown>;
-  } catch {
-    throw new NotReadyError("the SQLite store isn't built yet: use --memory meanwhile");
-  }
-  const open = mod.openSqlite as ((path: string, opts: { clock: Clock }) => SqliteParts) | undefined;
-  if (typeof open !== "function") throw new NotReadyError("@graph-engine/store-sqlite has no openSqlite");
-  return open(path, { clock });
 }
 
 /** One writer per run inside this process. */
@@ -129,7 +110,7 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
   let runHosts: RunHosts;
   let closeStore: () => Promise<void> | void = () => {};
   if (opts.db) {
-    const parts = await loadSqlite(opts.db, clock);
+    const parts = openSqlite(opts.db, { clock });
     ({ store, lock, limiter } = parts);
     storedTimer = parts.timer;
     closeStore = () => parts.close();
