@@ -88,7 +88,7 @@ kbd{font-family:var(--font);font-size:11px;font-weight:600;color:var(--text-subt
 .chip b{font-weight:600;color:var(--text-subtle)}
 .chip.on{background:var(--text);color:var(--bg);border-color:var(--text)}
 .chip.on b{color:var(--bg);opacity:.7}
-select.chip{appearance:none;width:auto;max-width:112px;text-overflow:ellipsis;padding-right:22px;background-image:linear-gradient(45deg,transparent 50%,var(--text-subtle) 50%),linear-gradient(135deg,var(--text-subtle) 50%,transparent 50%);background-position:calc(100% - 12px) 11px,calc(100% - 8px) 11px;background-size:4px 4px;background-repeat:no-repeat;font:inherit;font-size:12px;font-weight:600}
+select.chip{appearance:none;width:auto;max-width:112px;text-overflow:ellipsis;padding-right:22px;background-image:linear-gradient(45deg,transparent 50%,var(--text-subtle) 50%),linear-gradient(135deg,var(--text-subtle) 50%,transparent 50%);background-position:calc(100% - 12px) calc(50% - 1px),calc(100% - 8px) calc(50% - 1px);background-size:4px 4px;background-repeat:no-repeat;font:inherit;font-size:12px;font-weight:600}
 select.chip.on{background-image:linear-gradient(45deg,transparent 50%,var(--bg) 50%),linear-gradient(135deg,var(--bg) 50%,transparent 50%)}
 
 .section-label{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-subtle)}
@@ -245,3 +245,12 @@ select.chip.on{background-image:linear-gradient(45deg,transparent 50%,var(--bg) 
 .ge.phone .code{white-space:pre-wrap;word-break:break-word}
 /* motion only explains (live, loading): none for people who ask for less */
 @media (prefers-reduced-motion:reduce){.progress::after,.b.run,.skel{animation:none}}
+/* Fitts's law: every tap target on a phone is at least 44 px tall */
+.ge.phone .btn{height:44px;padding:0 16px;border-radius:9px;font-size:14px}
+.ge.phone .head .back{padding:0 10px}
+.ge.phone .chip{height:44px;padding:0 14px;font-size:13px}
+.ge.phone .chips{gap:8px}
+.ge.phone select.chip{max-width:128px;padding-right:28px}
+.ge.phone .search{height:44px}
+.ge.phone .top{height:60px}
+.ge.phone{grid-template-rows:60px auto 1fr 0}
