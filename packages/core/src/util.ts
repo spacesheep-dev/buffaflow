@@ -102,13 +102,13 @@ function roughChars(v: Json, stop: number): number {
   let n = 2;
   if (Array.isArray(v)) {
     for (let i = 0; i < v.length; i++) {
-      n += roughChars(v[i]!, stop - n) + 1;
+      n += roughChars(v[i]!, stop - n);
       if (n > stop) return n;
     }
     return n;
   }
   for (const k in v) {
-    n += k.length + 4 + roughChars(v[k]!, stop - n);
+    n += k.length + 3 + roughChars(v[k]!, stop - n);
     if (n > stop) return n;
   }
   return n;

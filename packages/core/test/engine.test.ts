@@ -481,7 +481,7 @@ describe("retryStep and resetToNode", () => {
     await t.engine.resetToNode(run, "f");
     await t.engine.settled();
     expect(t.host.calls.map((c) => c.key.slice(run.length + 1))).toEqual(["a", "f[0].w", "f[1].w", "z", "f[0].w#1", "f[1].w#1", "z#1"]);
-    expect((await t.b.store.getIndex(run))!).toMatchObject({ status: "done", steps: 12 });
+    expect((await t.b.store.getIndex(run))!).toMatchObject({ status: "done", steps: 11 });
     const view = (await t.engine.getRun(run))!;
     expect(view.steps.filter((s) => s.step === "z")).toHaveLength(1);
     expect(view.steps.find((s) => s.step === "z")).toMatchObject({ attempts: 2, status: "done" });
