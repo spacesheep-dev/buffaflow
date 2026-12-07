@@ -225,12 +225,16 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.waitForTimeout(60);
   check("undo: ⇧⌘Z removes it again", JSON.stringify(await graphNow(page)) === JSON.stringify(n1));
   await page.keyboard.press(`${MOD}+z`);
+  await page.waitForTimeout(80); // the panel closes and the view settles before the wire is looked up
   // select and delete a wire
+  // a point on wire 0 that no other wire crosses
   const mid = await page.evaluate(() => {
     const path = document.querySelector('.gw-hit[data-wire="0"]') as SVGPathElement;
-    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
-    const e = document.elementFromPoint(p.x, p.y)!;
-    return { x: p.x, y: p.y, on: `${e.tagName}.${e.getAttribute("class")}` };
+    for (let f = 0.1; f < 0.95; f += 0.05) {
+      const p = path.getPointAtLength(path.getTotalLength() * f).matrixTransform(path.getScreenCTM()!);
+      if (document.elementFromPoint(p.x, p.y) === path) return { x: p.x, y: p.y };
+    }
+    return { x: 0, y: 0 };
   });
   await page.mouse.click(mid.x, mid.y);
   await page.waitForTimeout(60);
