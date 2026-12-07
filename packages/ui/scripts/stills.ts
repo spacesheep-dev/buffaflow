@@ -103,7 +103,7 @@ for (const w of widths) {
         await new Promise((r) => setTimeout(r, 8000));
         await route.continue().catch(() => {});
       });
-      await open(page, base, theme, `#/runs/${failed}`, false);
+      await page.reload({ waitUntil: "domcontentloaded" }); // the same URL: goto would only change the hash
       await page.waitForTimeout(700);
       await shot(page, `state-loading-${tag}`);
       await page.unrouteAll({ behavior: "ignoreErrors" });
