@@ -4,7 +4,7 @@ import type { LimiterObject } from "./limiter-object.ts";
 import type { RunObject } from "./run-object.ts";
 
 /**
- * The host, as the engine sees it over the HOST service binding: Spacesheep's `Steps` entrypoint.
+ * The host, as the engine sees it over the HOST service binding: Spacesheep's `GraphSteps` entrypoint (service `spacesheep-app`).
  * `run` does one non-flow step. `nodeTypes` is the registry: the engine needs a node type synchronously while it
  * walks, so a run fetches the types its graph uses before each engine call and keeps them in its SQLite.
  */

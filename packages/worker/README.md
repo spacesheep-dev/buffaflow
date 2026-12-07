@@ -20,7 +20,7 @@ Spacesheep → engine, over a service binding to the `Engine` entrypoint:
 - `fetch(request)`: the runs UI's HTTP routes (`/v1/...`), which Spacesheep proxies after its access check.
   `GET /v1/runs/:run/watch` is server-sent events, `id:` = seq, so a reconnect sends `Last-Event-ID`.
 
-Engine → Spacesheep, over the `HOST` service binding to Spacesheep's `Steps` entrypoint:
+Engine → Spacesheep, over the `HOST` service binding to Spacesheep's `GraphSteps` entrypoint (service `spacesheep-app`):
 
 ```ts
 interface Steps {
