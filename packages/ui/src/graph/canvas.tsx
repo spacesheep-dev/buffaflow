@@ -39,6 +39,8 @@ const MIN_K = 0.08;
 const MAX_K = 2.5;
 const GRID = 20;
 const SNAP_PX = 26;
+/** The grid's layer is this much bigger than the canvas each way: more than its largest cell. */
+const GRID_PAD = 64;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const portKey = (p: VPort) => `${p.side}|${p.add ? "+add" : p.name}`;
 
@@ -175,25 +177,32 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const phoneRef = useRef(p.phone);
   phoneRef.current = p.phone;
   const tf = useRef({ x: 0, y: 0, k: 1 });
+  const grid = useRef<HTMLDivElement>(null);
+  const scaled = useRef<HTMLDivElement>(null);
+  const wrote = useRef({ k: 0, g: 0, pct: "", mini: "" }); // what paint() last wrote, so it writes only what changed
   const moved = useRef(false); // has the person panned or zoomed: then a resize leaves the view alone
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const paint = useCallback(() => {
     const t = tf.current;
     const el = root.current;
-    if (!el || !world.current) return;
-    world.current.style.transform = `translate3d(${t.x}px,${t.y}px,0) scale(${t.k})`;
+    if (!el || !world.current || !scaled.current) return;
+    // A pan must change the world's place and nothing else, or Chromium paints every node again and sorts them all
+    // into layers again: 19 ms a frame with 500 nodes in view (scripts/graph-trace.ts shows it).
+    // - The zoom is on a box inside the world. On the world itself, Chromium measures how far the view has moved
+    //   in the graph's own pixels: zoomed out to 11%, a 55 px pan counts as 500, "far enough" to paint again.
+    // - The grid is a layer of its own that slides by one cell, and the rest is written only when it changes.
+    const w = wrote.current;
+    world.current.style.transform = `translate3d(${t.x}px,${t.y}px,0)`;
+    if (t.k !== w.k) scaled.current.style.transform = `scale(${(w.k = t.k)})`;
     const g = GRID * t.k * (t.k < 0.5 ? 4 : 1);
-    el.style.backgroundSize = `${g}px ${g}px`;
-    el.style.backgroundPosition = `${t.x}px ${t.y}px`;
-    if (pct.current) pct.current.textContent = `${Math.round(t.k * 100)}%`;
-    const v = miniV.current;
-    if (v) {
-      const m = miniMap.current;
-      v.style.transform = `translate(${(-t.x / t.k - m.ox) * m.s}px,${(-t.y / t.k - m.oy) * m.s}px)`;
-      v.style.width = `${(el.clientWidth / t.k) * m.s}px`;
-      v.style.height = `${(el.clientHeight / t.k) * m.s}px`;
+    if (grid.current) {
+      if (g !== w.g) grid.current.style.backgroundSize = `${(w.g = g)}px ${g}px`;
+      const mod = (v: number) => (((v + GRID_PAD) % g) + g) % g;
+      grid.current.style.transform = `translate3d(${mod(t.x)}px,${mod(t.y)}px,0)`;
     }
+    const zoom = `${Math.round(t.k * 100)}%`;
+    if (pct.current && zoom !== w.pct) pct.current.textContent = w.pct = zoom;
     // the map is for finding your way: with the whole graph in view it only covers nodes
     const b = viewRef.current.bounds;
     const allIn = b.x * t.k + t.x >= 0 && b.y * t.k + t.y >= 0 && (b.x + b.w) * t.k + t.x <= el.clientWidth && (b.y + b.h) * t.k + t.y <= el.clientHeight;
@@ -211,8 +220,16 @@ export function GraphCanvas(p: GraphCanvasProps) {
         }
       }
     if (covers !== el.classList.contains("covers")) el.classList.toggle("covers", covers);
-    const open = String(mapRef.current ?? (!phoneRef.current && !covers));
-    if (mapBtn.current && mapBtn.current.getAttribute("aria-pressed") !== open) mapBtn.current.setAttribute("aria-pressed", open);
+    const open = mapRef.current ?? (!phoneRef.current && !covers);
+    if (mapBtn.current && mapBtn.current.getAttribute("aria-pressed") !== String(open)) mapBtn.current.setAttribute("aria-pressed", String(open));
+    // where the view is on the map: only while the map shows
+    const v = miniV.current;
+    if (v && open && !allIn) {
+      const m = miniMap.current;
+      v.style.transform = `translate(${(-t.x / t.k - m.ox) * m.s}px,${(-t.y / t.k - m.oy) * m.s}px)`;
+      const size = `${(el.clientWidth / t.k) * m.s}px|${(el.clientHeight / t.k) * m.s}px`;
+      if (size !== w.mini) [v.style.width, v.style.height] = (w.mini = size).split("|") as [string, string];
+    }
   }, []);
   /**
    * A layer of its own while it moves (no repaint per frame), given back after, so text is sharp at any zoom.
@@ -695,7 +712,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
       onPointerCancel={onUp}
       onKeyDown={onKey}
     >
+      <div class="gc-grid" ref={grid} />
       <div class="gc-world" ref={world}>
+        <div class="gc-scale" ref={scaled}>
         <Wires view={view} sel={sel.wire} edit={edit} byWire={byWire} states={mode === "run" ? p.states : undefined} />
         {link && (
           <svg class="gc-wires">
@@ -714,6 +733,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
             snap={link?.snap?.startsWith(n.id + "|") ? link.snap : undefined}
           />
         ))}
+        </div>
       </div>
       {ready && view.nodes.length === 0 && <div class="gc-empty">{edit ? "Nothing here yet. Add a node to start: every graph begins with one event." : "This graph has no nodes."}</div>}
 
@@ -869,6 +889,20 @@ interface NodeBoxProps {
   snap: string | undefined;
 }
 
+/**
+ * At most how wide a text is drawn, in px: a guess from its letters that errs on the wide side. A label is only
+ * clipped (and ends in …) when it may not fit: a clip on every label of 500 nodes is 3,500 clips for Chromium to
+ * sort on each frame of a pan, 9 ms of the 20 it took (scripts/graph-trace.ts).
+ */
+const textWidth = (text: string, px: number, mono = false) => {
+  let em = 0;
+  for (const ch of text) em += mono ? 0.62 : ch > "\u024f" ? 1.1 : /[MW@%mw]/.test(ch) ? 1 : /[A-Z0-9_#&]/.test(ch) ? 0.75 : 0.62;
+  return em * px;
+};
+/** Room for a port's name (.gp is at most 60% of the node, less its padding) and for a header's title and id. */
+const PORT_ROOM = NODE_W * 0.6 - 11;
+const HEAD_ROOM = NODE_W - 2 - 20 - 16 - 7;
+
 const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: NodeBoxProps) {
   const port = (q: VPort) => {
     const key = portKey(q);
@@ -879,17 +913,18 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
     return (
       <div key={key} class={cls} data-port={key} style={{ top: `${q.dy - 11}px` }} title={title}>
         <i class="pin" />
-        <span>{q.add ? "+" : q.name}</span>
+        <span class={!q.add && textWidth(q.name, 11.5) + (q.required ? 10 : 0) > PORT_ROOM ? "cut" : undefined}>{q.add ? "+" : q.name}</span>
       </div>
     );
   };
+  const cut = textWidth(n.title, 13) + (n.kind !== "state" ? textWidth(n.id, 10.5, true) : 0) > HEAD_ROOM ? "cut" : undefined;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
   return (
     <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text}>
       <div class="gn-h">
         {status ? <span class="dot" /> : <i class="gn-k" />}
-        <b>{n.title}</b>
-        {n.kind !== "state" && <span class="gn-id">{n.id}</span>}
+        <b class={cut}>{n.title}</b>
+        {n.kind !== "state" && <span class={cut ? "gn-id cut" : "gn-id"}>{n.id}</span>}
       </div>
       {n.ins.map(port)}
       {n.outs.map(port)}
