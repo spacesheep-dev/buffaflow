@@ -1,0 +1,22 @@
+{
+  "name": "@graph-engine/conformance",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The tests every RunStore, Timer, Lock and Limiter must pass, and their benchmarks.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bench": "./src/bench.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@graph-engine/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "vitest": "*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2"
+  }
+}

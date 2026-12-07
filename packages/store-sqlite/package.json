@@ -1,0 +1,10 @@
+{
+  "name": "@graph-engine/store-sqlite",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "RunStore, Timer, Lock and Limiter on node:sqlite (Node 22.5+), no native dependencies.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "@graph-engine/core": "workspace:*" },
+  "devDependencies": { "@graph-engine/conformance": "workspace:*" }
+}
