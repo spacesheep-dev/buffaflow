@@ -138,8 +138,7 @@ entry that made it ready.
 
 **Wait.** `until` (ms, or an RFC 3339 text) or `duration`: `step_waiting {wait: {on: "time", until}, deadline: until}`,
 and at the first wake at or after it, `step_done {port: "then"}`. With `event`: `step_waiting {wait: {on: "event",
-match: {name: event, where}, timeout}}`; a matching signal gives `step_done {outputs: {payload, signal: id}}`; the
-deadline gives `step_timed_out` (below). `timeout` is required with `event`.
+match: {name: event, where}, timeout}}`; a matching signal or the deadline closes it (section 5). `timeout` is required with `event`.
 
 ## 5. Host steps, waits and signals
 
@@ -151,13 +150,16 @@ deadline gives `step_timed_out` (below). `timeout` is required with `event`.
   wait other than `time` with no `timeout` fails the step (not retried). No `match`: `answer` waits on
   `{name: "answer", where: {step}}`, `job` on `{name: "job.done", where: {job}}`; `event` needs a `match`.
 - A signal **matches** when its `name` is equal and its payload (an object) has every key of `where` with a deeply
-  equal value. The parked step then closes in the same append: `signal_taken`, then `step_done` with outputs = the
-  payload (`{value: payload}` when it isn't an object) and port = `payload.port` when that is an execution output of
-  the node type, else `then`. A payload with a text `error` fails the attempt instead (`retryable` as given, default
-  false).
-- **Deadline passed** (seen at any wake or transaction at or after it): `step_timed_out {port: "timeout", next}` when
-  a wire leaves the node's `timeout` port; else `step_timed_out {port: null, next: []}` followed by a final
-  `step_failed {message: "timed out waiting on <on>"}` (section 6, no retry).
+  equal value. The append is `signal_received`, `signal_taken`; the step is running again, and the host is called with
+  `resume: {signal}`: same key, same attempt, same input, a new `deadline` (the take's time + the timeout). Its answer
+  is handled like any answer: `done`, `wait` again, or `failed`.
+- **Deadline passed** (seen at any wake or transaction at or after it): `step_timed_out {port: null, next: []}`, and
+  the host is called with `resume: {timedOut: true}` in the same way; its answer closes the step (a `done` with the
+  port it picks, usually `timeout`). A retry of a resumed step carries the same `resume`.
+- The engine's own `flow.wait` never goes back to the host. A matching signal: `signal_taken`, `step_done {outputs:
+  {payload, signal: id}}`. Its deadline: `step_timed_out {port: "timeout", next}` when a wire leaves its `timeout`
+  port; else `step_timed_out {port: null, next: []}` followed by a final `step_failed {message: "timed out waiting on
+  event"}` (section 6, no retry).
 
 **Signals.** `signal` writes `signal_received` unless that `id` is already in the journal (then nothing is written).
 It goes to the first waiting step, in start order, that it matches. If none does it stays in the journal, and each
@@ -173,7 +175,8 @@ An attempt fails when the host answers `failed`, `runStep` throws (retryable), o
 (`"timed out after <timeout>"`, retryable; a late answer is dropped). Then, in order:
 
 1. `unknownOutcome`: never retried. `step_failed {then: {ask: true}}` and `step_waiting {wait: {on: "answer", match:
-   {name: "answer", where: {step, kind: "unknown_outcome"}}, timeout: "7d"}}`. The answer's `decision` decides:
+   {name: "answer", where: {step}}, timeout: "7d"}}`. The engine acts on the answer itself (no host call): its
+   payload is `{step, decision}`, and `decision` decides:
    `retry` (a new attempt, same key), `skip` (`step_done`, outputs = the answer's `outputs` or `{}`, port `then`), or
    `fail` (rule 3). Any other decision doesn't match. No answer in 7 days is `fail`.
 2. Retryable and `attempt < retry.maxAttempts`: `step_failed {then: {retryAt}}`, with `retryAt` = now +
