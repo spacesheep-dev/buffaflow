@@ -1,4 +1,5 @@
-// Stills of every screen and state, at 1440 and 390 wide, light and dark: the evidence for review.
+// Stills of every screen and state of <graph-runs> (runs.html), at 1440 and 390 wide, light and dark: the evidence
+// for review. The whole app's screens are scripts/stills-app.ts.
 //
 //   node scripts/stills.ts [outDir] [--base http://localhost:8787]   (builds nothing: run `pnpm build` first)
 //
@@ -43,7 +44,7 @@ async function shot(page: Page, name: string): Promise<void> {
 
 /** Open the app at `engine` (the base-url), optionally on a run, and wait for it to settle. */
 async function open(page: Page, engine: string, theme: string, hash = "", settle = true): Promise<void> {
-  await page.goto(`${base}/?theme=${theme}&base=${encodeURIComponent(engine)}${hash}`);
+  await page.goto(`${base}/runs.html?theme=${theme}&base=${encodeURIComponent(engine)}${hash}`);
   if (settle) {
     await page.waitForFunction(() => {
       const r = document.querySelector("graph-runs")?.shadowRoot;

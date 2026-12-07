@@ -53,7 +53,7 @@ const runOf = async (workflow: string, status?: string) => {
   return r.runs[0]!.run;
 };
 
-await page.goto(`${base}/?theme=light`);
+await page.goto(`${base}/runs.html?theme=light`);
 await until(page, ".r.sel .n", /\w/);
 
 await check("/ searches, Return opens the match", async () => {
@@ -74,7 +74,7 @@ await check("Esc clears the search, ↓ moves down the list", async () => {
   if (before === after) throw new Error(`still on ${before}`);
 });
 
-await page.goto(`${base}/?theme=light#/runs/${await runOf("Release notes", "failed")}`);
+await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf("Release notes", "failed")}`);
 await until(page, ".lane.sel .lbl", "Summarise 7");
 await check("R retries the failed step and the run goes on, live", async () => {
   await page.keyboard.press("r");
@@ -89,7 +89,7 @@ await check("E sends the event the waiting step wants, and the run finishes", as
   await until(page, ".head .pill", "Done", 20000);
 });
 
-await page.goto(`${base}/?theme=light#/runs/${await runOf("Invoice totals")}`);
+await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf("Invoice totals")}`);
 await until(page, ".lane.sel .lbl", "Fetch invoices");
 await check("⇧R resets to the selected node and runs from there", async () => {
   await page.keyboard.press("Shift+R");
@@ -99,7 +99,7 @@ await check("⇧R resets to the selected node and runs from there", async () => 
   await until(page, ".head .pill", "Done", 20000);
 });
 
-await page.goto(`${base}/?theme=light#/runs/${await runOf("Triage new issue", "running")}`);
+await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf("Triage new issue", "running")}`);
 await until(page, ".head .pill", "Running");
 await check("C cancels a running run", async () => {
   await page.keyboard.press("c");
