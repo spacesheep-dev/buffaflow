@@ -61,6 +61,26 @@ abort for each `restart`) on a test clock, and compares the journal with `testda
 arrive one by one and are journaled in arrival order, which is right but not the golden's order.
 `ALLOW_TEST_CLOCK = "1"` (test config only) turns on these hooks; without it they refuse.
 
+## How big a run can get
+
+A run object keeps the run's state in memory (rebuilt from the journal when it wakes) and has 128 MB. Measured with
+`bench/big.long.ts` in workerd (a For each over 10,000 items, small payloads) and `bench/state-size.ts` at the repo root (the same
+state in Node, same V8: workerd has no heap reading for one object, and local workerd doesn't enforce the 128 MB):
+
+| journal entries | run | SQLite | state in memory | resume after abort | `getRun` | `listRunEvents` no limit | `exportJournal` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100,007 | 10,000 items x 4 steps | 17 MB | ~22 MB | 163 ms | 88 ms, 7 MB | 337 ms | 205 ms, 14 MB |
+| 220,007 | 10,000 items x 10 steps | 38 MB | ~48 MB | 338 ms | 205 ms, 16 MB | 690 ms | 352 ms, 31 MB |
+| 440,015 | 2 x 10,000 items x 10 steps | 84 MB | ~100 MB | 828 ms | 403 ms, 34 MB | fails | fails |
+
+- State is about 227 bytes an entry, so the state alone reaches 128 MB near 560,000 entries; `getRun` builds its
+  answer (another ~70 bytes an entry as JSON) on top. **Keep a run under about 200,000 entries** on the Worker.
+- An answer between Workers is at most 32 MiB. `listRunEvents` with no limit and `exportJournal` fail past about
+  225,000 small entries ("Serialized RPC arguments or return values are limited to 32MiB"); with a `limit` a page
+  of 1,000 takes 4 ms at any size. Bigger payloads reach 32 MiB sooner: page.
+- One For each takes at most 10,000 items, so one loop of 10 steps an item just fits. Nested loops, or a longer
+  body, can pass it: nothing stops a run at a size today.
+
 ## Not done here
 
 - Blobs live in the run's SQLite, in 1 MB parts; a single journal entry (a run's pinned graph) must stay under 2 MB.
