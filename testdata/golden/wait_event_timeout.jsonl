@@ -1,0 +1,10 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"wait_event_timeout","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"pause","type":"flow.wait","values":{"event":"github.pr.merged","timeout":"2d"}},{"id":"merged","type":"test.action"},{"id":"gave_up","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"pause","port":"run"}},{"from":{"node":"ev","port":"pr"},"to":{"node":"pause","port":"where"}},{"from":{"node":"pause","port":"then"},"to":{"node":"merged","port":"run"}},{"from":{"node":"pause","port":"payload"},"to":{"node":"merged","port":"pr"}},{"from":{"node":"pause","port":"timeout"},"to":{"node":"gave_up","port":"run"}}],"version":"1"},"input":{"pr":{"number":7}},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{"pr":{"number":7}},"port":"then","next":["pause"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"pause","node":"pause","input":{"event":"github.pr.merged","timeout":"2d","where":{"number":7}},"key":"run_00000000000000000000000001/pause","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_waiting","step":"pause","wait":{"on":"event","match":{"name":"github.pr.merged","where":{"number":7}},"timeout":"2d"},"deadline":1767398400000}
+{"seq":6,"at":1767398400000,"type":"step_timed_out","step":"pause","port":"timeout","next":["gave_up"]}
+{"seq":7,"at":1767398400000,"type":"step_started","step":"gave_up","node":"gave_up","input":{},"key":"run_00000000000000000000000001/gave_up","attempt":1}
+{"seq":8,"at":1767398400000,"type":"step_done","step":"gave_up","outputs":{},"port":"then","next":[]}
+{"seq":9,"at":1767398400000,"type":"run_ended","status":"done"}

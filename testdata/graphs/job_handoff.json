@@ -1,0 +1,49 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "build",
+   "type": "test.action"
+  },
+  {
+   "id": "deploy",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "build",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "build",
+    "port": "then"
+   },
+   "to": {
+    "node": "deploy",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "build",
+    "port": "artifact"
+   },
+   "to": {
+    "node": "deploy",
+    "port": "artifact"
+   }
+  }
+ ],
+ "version": "1"
+}

@@ -1,0 +1,77 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "ask",
+   "type": "test.approval"
+  },
+  {
+   "id": "ship",
+   "type": "test.action"
+  },
+  {
+   "id": "drop",
+   "type": "test.action"
+  },
+  {
+   "id": "stale",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "ask",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "yes"
+   },
+   "to": {
+    "node": "ship",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "no"
+   },
+   "to": {
+    "node": "drop",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "timeout"
+   },
+   "to": {
+    "node": "stale",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "by"
+   },
+   "to": {
+    "node": "ship",
+    "port": "approver"
+   }
+  }
+ ],
+ "version": "1"
+}

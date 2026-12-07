@@ -1,0 +1,14 @@
+{
+  "version": "crash-recovery-v1",
+  "nodes": [
+    { "id": "trigger", "type": "test.crash.trigger" },
+    { "id": "first", "type": "test.crash.effect" },
+    { "id": "await_answer", "type": "test.crash.wait" },
+    { "id": "last", "type": "test.crash.effect" }
+  ],
+  "wires": [
+    { "from": { "node": "trigger", "port": "then" }, "to": { "node": "first", "port": "run" } },
+    { "from": { "node": "first", "port": "then" }, "to": { "node": "await_answer", "port": "run" } },
+    { "from": { "node": "await_answer", "port": "then" }, "to": { "node": "last", "port": "run" } }
+  ]
+}

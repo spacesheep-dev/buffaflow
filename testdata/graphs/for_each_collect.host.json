@@ -1,0 +1,34 @@
+{
+ "input": {
+  "items": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ "steps": {
+  "work": [
+   {
+    "done": {
+     "outputs": {
+      "out": "A"
+     }
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "out": "B"
+     }
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "out": "C"
+     }
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,115 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "fan",
+   "type": "flow.parallel"
+  },
+  {
+   "id": "box",
+   "type": "test.action"
+  },
+  {
+   "id": "laptop",
+   "type": "test.action"
+  },
+  {
+   "id": "quick",
+   "type": "test.action"
+  },
+  {
+   "id": "all",
+   "type": "flow.join"
+  },
+  {
+   "id": "end",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "fan",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fan",
+    "port": "a"
+   },
+   "to": {
+    "node": "box",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fan",
+    "port": "b"
+   },
+   "to": {
+    "node": "laptop",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fan",
+    "port": "c"
+   },
+   "to": {
+    "node": "quick",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "box",
+    "port": "then"
+   },
+   "to": {
+    "node": "all",
+    "port": "a"
+   }
+  },
+  {
+   "from": {
+    "node": "laptop",
+    "port": "then"
+   },
+   "to": {
+    "node": "all",
+    "port": "b"
+   }
+  },
+  {
+   "from": {
+    "node": "quick",
+    "port": "then"
+   },
+   "to": {
+    "node": "all",
+    "port": "c"
+   }
+  },
+  {
+   "from": {
+    "node": "all",
+    "port": "then"
+   },
+   "to": {
+    "node": "end",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

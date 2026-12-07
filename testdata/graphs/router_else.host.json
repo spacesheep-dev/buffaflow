@@ -1,0 +1,8 @@
+{
+ "input": {
+  "order": {
+   "amount": 5,
+   "country": "US"
+  }
+ }
+}

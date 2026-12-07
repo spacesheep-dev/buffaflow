@@ -1,0 +1,169 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "rate",
+   "type": "test.value"
+  },
+  {
+   "id": "price",
+   "type": "test.value"
+  },
+  {
+   "id": "quote",
+   "type": "test.action"
+  },
+  {
+   "id": "invoice",
+   "type": "test.action"
+  },
+  {
+   "id": "each",
+   "type": "flow.for_each"
+  },
+  {
+   "id": "line",
+   "type": "test.value"
+  },
+  {
+   "id": "add",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "quote",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "quote",
+    "port": "then"
+   },
+   "to": {
+    "node": "invoice",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "invoice",
+    "port": "then"
+   },
+   "to": {
+    "node": "each",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "items"
+   },
+   "to": {
+    "node": "each",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "each"
+   },
+   "to": {
+    "node": "add",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "currency"
+   },
+   "to": {
+    "node": "rate",
+    "port": "currency"
+   }
+  },
+  {
+   "from": {
+    "node": "rate",
+    "port": "rate"
+   },
+   "to": {
+    "node": "price",
+    "port": "rate"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "amount"
+   },
+   "to": {
+    "node": "price",
+    "port": "amount"
+   }
+  },
+  {
+   "from": {
+    "node": "price",
+    "port": "total"
+   },
+   "to": {
+    "node": "quote",
+    "port": "total"
+   }
+  },
+  {
+   "from": {
+    "node": "price",
+    "port": "total"
+   },
+   "to": {
+    "node": "invoice",
+    "port": "total"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "item"
+   },
+   "to": {
+    "node": "line",
+    "port": "item"
+   }
+  },
+  {
+   "from": {
+    "node": "rate",
+    "port": "rate"
+   },
+   "to": {
+    "node": "line",
+    "port": "rate"
+   }
+  },
+  {
+   "from": {
+    "node": "line",
+    "port": "item"
+   },
+   "to": {
+    "node": "add",
+    "port": "text"
+   }
+  }
+ ],
+ "version": "1"
+}

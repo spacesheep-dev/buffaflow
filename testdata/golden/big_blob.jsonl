@@ -1,0 +1,9 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"big_blob","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"make","type":"test.action"},{"id":"use","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"make","port":"run"}},{"from":{"node":"make","port":"then"},"to":{"node":"use","port":"run"}},{"from":{"node":"make","port":"doc"},"to":{"node":"use","port":"doc"}},{"from":{"node":"ev","port":"token"},"to":{"node":"use","port":"api_token"}}],"version":"1"},"input":{"blob":"sha256:8d49aa3d5d54116fe147083dd5882b468fdad1cffc57e7c24915c19d478daedc","bytes":20033},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{"blob":"sha256:8d49aa3d5d54116fe147083dd5882b468fdad1cffc57e7c24915c19d478daedc","bytes":20033},"port":"then","next":["make"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"make","node":"make","input":{},"key":"run_00000000000000000000000001/make","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_done","step":"make","outputs":{"blob":"sha256:6fa78b77db6a629f51788bcfbf0a0a05be7faea5bd160db632d716d39978ca91","bytes":20047},"port":"then","next":["use"]}
+{"seq":6,"at":1767225600000,"type":"step_started","step":"use","node":"use","input":{"blob":"sha256:c7919b3d1d4b7ac8a20a96396b6ae447d4db29ef2d295b8647a2ee1d245b0bd6","bytes":20037},"key":"run_00000000000000000000000001/use","attempt":1}
+{"seq":7,"at":1767225600000,"type":"step_done","step":"use","outputs":{"blob":"sha256:c7919b3d1d4b7ac8a20a96396b6ae447d4db29ef2d295b8647a2ee1d245b0bd6","bytes":20037},"port":"then","next":[]}
+{"seq":8,"at":1767225600000,"type":"run_ended","status":"done"}

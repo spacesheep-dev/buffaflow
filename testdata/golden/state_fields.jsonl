@@ -1,0 +1,27 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"state_fields","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"count","type":"test.action"},{"id":"each","type":"flow.for_each"},{"id":"work","type":"test.action"},{"id":"gather","type":"flow.collect"},{"id":"report","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"count","port":"run"}},{"from":{"node":"state","port":"runs"},"to":{"node":"count","port":"before"}},{"from":{"node":"count","port":"runs"},"to":{"node":"state","port":"set runs"}},{"from":{"node":"count","port":"then"},"to":{"node":"each","port":"run"}},{"from":{"node":"ev","port":"items"},"to":{"node":"each","port":"items"}},{"from":{"node":"each","port":"each"},"to":{"node":"work","port":"run"}},{"from":{"node":"each","port":"item"},"to":{"node":"work","port":"item"}},{"from":{"node":"work","port":"then"},"to":{"node":"gather","port":"run"}},{"from":{"node":"work","port":"item"},"to":{"node":"gather","port":"value"}},{"from":{"node":"gather","port":"list"},"to":{"node":"state","port":"set seen"}},{"from":{"node":"gather","port":"then"},"to":{"node":"report","port":"run"}},{"from":{"node":"state","port":"seen"},"to":{"node":"report","port":"seen"}},{"from":{"node":"state","port":"runs"},"to":{"node":"report","port":"runs"}},{"from":{"node":"state","port":"note"},"to":{"node":"report","port":"note"}}],"version":"1","state":[{"name":"runs","type":"number","default":0,"scope":"GRAPH_STATE_SCOPE_EVERY_RUN"},{"name":"seen","type":"list<number>"},{"name":"note","type":"text","default":"none"}]},"input":{"items":[1,2]},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{"items":[1,2]},"port":"then","next":["count"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"count","node":"count","input":{"before":0},"key":"run_00000000000000000000000001/count","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_done","step":"count","outputs":{"runs":1},"port":"then","next":["each"]}
+{"seq":6,"at":1767225600000,"type":"state_set","field":"runs","value":1}
+{"seq":7,"at":1767225600000,"type":"step_started","step":"each","node":"each","input":{"items":[1,2]},"key":"run_00000000000000000000000001/each","attempt":1}
+{"seq":8,"at":1767225600000,"type":"step_started","step":"each[0]","node":"each","input":{"index":0},"key":"run_00000000000000000000000001/each[0]","attempt":1}
+{"seq":9,"at":1767225600000,"type":"step_done","step":"each[0]","outputs":{"item":1,"index":0},"port":"each","next":["each[0].work"]}
+{"seq":10,"at":1767225600000,"type":"step_started","step":"each[0].work","node":"work","input":{"item":1},"key":"run_00000000000000000000000001/each[0].work","attempt":1}
+{"seq":11,"at":1767225600000,"type":"step_done","step":"each[0].work","outputs":{"item":1},"port":"then","next":["each[0].gather"]}
+{"seq":12,"at":1767225600000,"type":"step_started","step":"each[0].gather","node":"gather","input":{"value":1},"key":"run_00000000000000000000000001/each[0].gather","attempt":1}
+{"seq":13,"at":1767225600000,"type":"step_done","step":"each[0].gather","outputs":{"value":1},"port":"","next":[]}
+{"seq":14,"at":1767225600000,"type":"step_started","step":"each[1]","node":"each","input":{"index":1},"key":"run_00000000000000000000000001/each[1]","attempt":1}
+{"seq":15,"at":1767225600000,"type":"step_done","step":"each[1]","outputs":{"item":2,"index":1},"port":"each","next":["each[1].work"]}
+{"seq":16,"at":1767225600000,"type":"step_started","step":"each[1].work","node":"work","input":{"item":2},"key":"run_00000000000000000000000001/each[1].work","attempt":1}
+{"seq":17,"at":1767225600000,"type":"step_done","step":"each[1].work","outputs":{"item":2},"port":"then","next":["each[1].gather"]}
+{"seq":18,"at":1767225600000,"type":"step_started","step":"each[1].gather","node":"gather","input":{"value":2},"key":"run_00000000000000000000000001/each[1].gather","attempt":1}
+{"seq":19,"at":1767225600000,"type":"step_done","step":"each[1].gather","outputs":{"value":2},"port":"","next":[]}
+{"seq":20,"at":1767225600000,"type":"step_done","step":"each","outputs":{"count":2},"port":"done","next":["gather"]}
+{"seq":21,"at":1767225600000,"type":"step_started","step":"gather","node":"gather","input":{},"key":"run_00000000000000000000000001/gather","attempt":1}
+{"seq":22,"at":1767225600000,"type":"step_done","step":"gather","outputs":{"list":[1,2],"count":2},"port":"then","next":["report"]}
+{"seq":23,"at":1767225600000,"type":"state_set","field":"seen","value":[1,2]}
+{"seq":24,"at":1767225600000,"type":"step_started","step":"report","node":"report","input":{"seen":[1,2],"runs":1,"note":"none"},"key":"run_00000000000000000000000001/report","attempt":1}
+{"seq":25,"at":1767225600000,"type":"step_done","step":"report","outputs":{},"port":"then","next":[]}
+{"seq":26,"at":1767225600000,"type":"run_ended","status":"done","outputs":{"runs":1,"seen":[1,2],"note":"none"}}

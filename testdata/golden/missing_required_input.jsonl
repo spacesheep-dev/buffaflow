@@ -1,0 +1,8 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"missing_required_input","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"a","type":"test.strict"},{"id":"b","type":"test.action"},{"id":"oops","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"a","port":"run"}},{"from":{"node":"a","port":"then"},"to":{"node":"b","port":"run"}},{"from":{"node":"a","port":"failed"},"to":{"node":"oops","port":"run"}},{"from":{"node":"a","port":"error"},"to":{"node":"oops","port":"error"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.strict":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["a"]}
+{"seq":4,"at":1767225600000,"type":"step_failed","step":"a","attempt":0,"message":"missing input to","then":{"port":"failed","next":["oops"]}}
+{"seq":5,"at":1767225600000,"type":"step_started","step":"oops","node":"oops","input":{"error":"missing input to"},"key":"run_00000000000000000000000001/oops","attempt":1}
+{"seq":6,"at":1767225600000,"type":"step_done","step":"oops","outputs":{},"port":"then","next":[]}
+{"seq":7,"at":1767225600000,"type":"run_ended","status":"done"}

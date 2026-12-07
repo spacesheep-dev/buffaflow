@@ -1,0 +1,9 @@
+{
+ "steps": {
+  "flaky": {
+   "failed": {
+    "message": "boom"
+   }
+  }
+ }
+}

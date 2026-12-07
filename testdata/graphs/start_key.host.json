@@ -1,0 +1,7 @@
+{
+ "startKey": "webhook-42",
+ "actor": {
+  "user": "u_1"
+ },
+ "input": "a plain text input"
+}

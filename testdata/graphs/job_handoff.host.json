@@ -1,0 +1,28 @@
+{
+ "steps": {
+  "build": [
+   {
+    "wait": {
+     "on": "job",
+     "job": "job_9",
+     "timeout": "2h"
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "advance": "20m"
+  },
+  {
+   "signal": {
+    "id": "j1",
+    "name": "job.done",
+    "payload": {
+     "job": "job_9",
+     "artifact": "app.tgz"
+    }
+   }
+  }
+ ]
+}

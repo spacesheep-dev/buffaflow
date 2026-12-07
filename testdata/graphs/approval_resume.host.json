@@ -1,0 +1,35 @@
+{
+ "steps": {
+  "ask": [
+   {
+    "wait": {
+     "on": "answer",
+     "timeout": "3d"
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "by": "james"
+     },
+     "port": "yes"
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "advance": "1d"
+  },
+  {
+   "signal": {
+    "id": "a1",
+    "name": "answer",
+    "payload": {
+     "step": "ask",
+     "choice": "approve"
+    }
+   }
+  }
+ ]
+}
