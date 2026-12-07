@@ -216,15 +216,13 @@ export function GraphCanvas(p: GraphCanvasProps) {
   }, []);
   /**
    * A layer of its own while it moves (no repaint per frame), given back after, so text is sharp at any zoom.
-   * Past a few hundred wires they are drawn plain until it stops, as while a node is dragged.
    */
   const moving = useCallback(() => {
     const el = root.current;
     if (!el) return;
     el.classList.add("moving");
-    if (viewRef.current.wires.length > 200) el.classList.add("plain");
     clearTimeout(settle.current);
-    settle.current = setTimeout(() => el.classList.remove("moving", "plain"), 180);
+    settle.current = setTimeout(() => el.classList.remove("moving"), 180);
   }, []);
   const zoomAt = useCallback((px: number, py: number, k: number) => {
     const t = tf.current;

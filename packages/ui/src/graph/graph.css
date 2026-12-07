@@ -21,8 +21,8 @@
 .gw.temp.no{opacity:.45}
 .gw-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer}
 .gw-hit:hover+.gw{stroke-width:2.75}
-/* a node being dragged in a large graph, or a large graph being panned: see canvas.tsx */
-.gc.dragging .gc-wires,.gc.plain .gc-wires{shape-rendering:optimizeSpeed}
+/* a node being dragged in a large graph: see canvas.tsx */
+.gc.dragging .gc-wires{shape-rendering:optimizeSpeed}
 
 /* nodes */
 .gn{position:absolute;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;box-shadow:0 1px 2px rgba(20,16,70,.06);cursor:pointer;contain:layout style}
