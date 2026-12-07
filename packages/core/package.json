@@ -3,5 +3,5 @@
   "version": "0.0.0",
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "scripts": { "build": "tsc -p ." }
+  "scripts": { "build": "tsc -p .", "typecheck": "tsc --noEmit -p ." }
 }

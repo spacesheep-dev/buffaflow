@@ -21,5 +21,6 @@ journals in `testdata/golden`: a port of the core to another language passes whe
 ## Working here (helpers)
 
 - Your own worktree and branch: `git worktree add ../graph-engine-wt/<you> -b <you>`. Commit small and often.
+- Node runs the .ts sources directly: relative imports end in `.ts` (`./contract.ts`), and only erasable TypeScript (no enums, no parameter properties, no namespaces). Each package has a `typecheck` script (`tsc --noEmit -p .`).
 - `pnpm test` and `pnpm typecheck` green before you report. Never edit a test to make it pass.
 - Need a change in `contract.ts`? Ask the lead in the build thread; don't change it yourself.

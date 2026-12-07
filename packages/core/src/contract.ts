@@ -215,8 +215,14 @@ type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> :
 // ---------- storage, time, locks ----------
 
 export class ConflictError extends Error {
-  constructor(public run: RunId, public expected: number, public actual: number) {
+  run: RunId;
+  expected: number;
+  actual: number;
+  constructor(run: RunId, expected: number, actual: number) {
     super(`journal of ${run} is at ${actual}, not ${expected}`);
+    this.run = run;
+    this.expected = expected;
+    this.actual = actual;
   }
 }
 

@@ -8,9 +8,9 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
-    "typecheck": "tsc -b",
+    "typecheck": "pnpm -r --if-present typecheck",
     "golden": "vitest run packages/core/test/golden.test.ts",
-    "bench": "node --experimental-strip-types bench/run.ts"
+    "bench": "node bench/run.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
