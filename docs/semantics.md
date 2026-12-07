@@ -309,3 +309,37 @@ and resume always get the same answer, as a real host must. The clock starts at 
 the engine's memory and wakes the run from its journal. After the script, timers are run until the run ends or nothing
 is scheduled. Run ids count up: `run_00000000000000000000000001`. `testdata/golden/<name>.jsonl` is `exportJournal`'s
 output.
+
+## 10. HTTP: limits, shapes and errors
+
+The Worker's `/v1` and the dev server (`ge dev`) check a request the same way, with `packages/core/src/requests.ts`,
+before the engine sees it.
+
+- **Body limits.** `POST /runs` and a graph (`PUT /workflows/:name`, `POST /graphs/check`): 10 MB. `POST .../signal`:
+  1 MB. `cancel`, `retry`, `reset`: 64 KB. Over it: 413 `too_large`, by the declared length when there is one, else
+  as soon as the bytes read pass it. JSON nested deeper than 100 levels is refused (400).
+- **Shapes.** A body must be a JSON object (an empty body is `{}`). A wrong field answers 400 `invalid` with the field
+  first: `graph.nodes[0].id: must be a string`, `id: is required`, `limit: must be a whole number`. A graph's shape
+  is checked here (`graphShape`); what it means is still `compile`'s to check, which also answers 400. Names (`scope`,
+  `workflow`, `startKey`, a signal's `id` and `name`, `step`, `node`) are non-empty strings of at most 256
+  characters; a `reason` at most 2,000. A malformed `traceparent` header is ignored; a malformed `trace` in the body
+  is refused. The Worker's RPC `start` and `signal` make the same checks.
+- **Errors.** Every error is `{"error": {"code", "message"}}` and nothing else:
+
+  | status | code | when |
+  | --- | --- | --- |
+  | 400 | `invalid` | the body, a field, a number or the path is wrong |
+  | 403 | `forbidden` | dev server only: the page or the Host isn't this machine |
+  | 404 | `not_found` | no such run, step, node, entry or route |
+  | 409 | `conflict` | the call doesn't fit the run's state |
+  | 413 | `too_large` | the body is over its limit |
+  | 429 | `too_many_watchers` | the run has 32 live views open |
+  | 500 | `internal` | a bug. The message is `internal error`; the real one goes to the log |
+
+- **Live views** (`GET /runs/:run/watch`, SSE). At most 32 open a run (`WATCHERS_PER_RUN_MAX`). A view never slows a
+  run: the dev server reads the journal a page at a time only when the socket has room; the Worker sends each new
+  entry without waiting, and closes a view with over 1 MB unread (`WATCH_BUFFER_MAX`). A closed view reconnects with
+  `Last-Event-ID` or `?after=<seq>` and loses nothing. A run that doesn't exist answers 404.
+- **The dev server answers this machine only.** It binds 127.0.0.1, refuses a request whose `Origin` or `Host` is
+  not localhost (403), and sends `access-control-allow-origin` for a local origin only: a web page elsewhere can't
+  start or read runs through the developer's browser. `serve({localOnly: false})` turns the check off.

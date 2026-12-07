@@ -300,7 +300,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
       return send(res, 200, {});
     }
     if (what === "signal") {
-      if (typeof b.name !== "string" || !b.name) return fail(res, 400, "bad_request", "a signal needs a name");
+      if (typeof b.name !== "string" || !b.name) return fail(res, 400, "invalid", "a signal needs a name");
       if (ended(id)) return fail(res, 409, "ended", `run ${id} has ended`);
       signal(id, { id: String(b.id ?? `sig_${Date.now()}`), name: b.name, ...(b.payload !== undefined ? { payload: b.payload as Json } : {}) });
       return send(res, 200, {});
@@ -311,7 +311,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
 
 function staticFile(res: ServerResponse, path: string): void {
   let file = normalize(join(DIST, path));
-  if (!file.startsWith(DIST)) return fail(res, 400, "bad_request", "bad path");
+  if (!file.startsWith(DIST)) return fail(res, 400, "invalid", "bad path");
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html");
   if (!existsSync(file)) {
     res.writeHead(404, { "content-type": "text/plain" });

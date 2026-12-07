@@ -112,10 +112,15 @@ export abstract class LocalHost implements Host {
   }
 }
 
-function mergeInfo(a: NodeTypeInfo, b: NodeTypeInfo): NodeTypeInfo {
+/** a's kind and settings with b's ports added: a port a has keeps a's spec, taking b's type when a has none. */
+export function mergeInfo(a: NodeTypeInfo, b: NodeTypeInfo): NodeTypeInfo {
   const ports = (x: NodeTypeInfo["inputs"], y: NodeTypeInfo["inputs"]) => {
     const names = new Set(x.map((p) => p.name));
-    return [...x, ...y.filter((p) => !names.has(p.name))];
+    const typed = x.map((p) => {
+      const q = p.type === undefined ? y.find((o) => o.name === p.name && o.type !== undefined) : undefined;
+      return q ? { ...p, type: q.type } : p;
+    });
+    return [...typed, ...y.filter((p) => !names.has(p.name))];
   };
   return { ...a, inputs: ports(a.inputs, b.inputs), outputs: ports(a.outputs, b.outputs) };
 }
@@ -151,13 +156,28 @@ export class FixtureHost extends LocalHost {
     return [...ports];
   }
 
-  /** The core's test types (test.event, test.action, …) and the file's own, before what the graph shows. */
+  /** Data ports the answers show (an event's from `input`, an action's from its `done.outputs`), per type. */
+  private described = new Map<string, NodeTypeInfo>();
+
+  /** As any stand-in learns, plus the data ports the fixtures show, so a palette and a start form can list them. */
+  override learn(graph: Graph): void {
+    super.learn(graph);
+    for (const info of describedPorts(graph, this.fixtures, (name) => this.nodeType(name)?.kind)) {
+      const have = this.described.get(info.name);
+      this.described.set(info.name, have ? mergeInfo(have, info) : info);
+    }
+  }
+
+  /** The core's test types (test.event, test.action, …) as they are; else the file's own and what the graph shows. */
   override nodeType(name: string): NodeTypeInfo | undefined {
     if (!this.fixtures.nodeTypes?.[name]) {
       const builtIn = testNodeTypes()(name);
       if (builtIn) return builtIn;
     }
-    return super.nodeType(name);
+    const base = super.nodeType(name);
+    // A type the file declares is as declared.
+    const more = this.fixtures.nodeTypes?.[name] ? undefined : this.described.get(name);
+    return base && more ? mergeInfo(base, more) : base;
   }
 
   /** As the core's canned host (testing.ts) answers, so test graphs run here as they do in the goldens. */
@@ -183,6 +203,50 @@ export class FixtureHost extends LocalHost {
     if ("hang" in result) return new Promise<StepResult>(() => {});
     return fill(result, req) as StepResult;
   }
+}
+
+/** A JSON value's port type, as the contract names them. */
+function jsonType(v: unknown): string | undefined {
+  if (typeof v === "string") return /\{\{/.test(v) ? undefined : "string";
+  if (typeof v === "number") return "number";
+  if (typeof v === "boolean") return "boolean";
+  if (Array.isArray(v)) return "list";
+  if (v && typeof v === "object") return "object";
+  return undefined;
+}
+
+const dataPorts = (values: unknown): NodeTypeInfo["outputs"] =>
+  values && typeof values === "object" && !Array.isArray(values)
+    ? Object.entries(values).map(([name, v]) => {
+        const type = jsonType(v);
+        return type ? { name, type } : { name };
+      })
+    : [];
+
+/**
+ * The data outputs a fixtures file shows for a graph's types: an event's are the keys of the run's `input` (the
+ * input becomes the event node's outputs), an action's the keys its canned `done` answers give.
+ */
+export function describedPorts(graph: Graph, fixtures: Fixtures, kindOf: (type: string) => string | undefined): NodeTypeInfo[] {
+  const out = new Map<string, NodeTypeInfo>();
+  const add = (type: string, kind: NodeTypeInfo["kind"], outputs: NodeTypeInfo["outputs"]) => {
+    if (!outputs.length) return;
+    const have = out.get(type);
+    out.set(type, have ? mergeInfo(have, { name: type, kind, inputs: [], outputs }) : { name: type, kind, inputs: [], outputs });
+  };
+  const steps = fixtures.steps ?? {};
+  for (const node of graph.nodes) {
+    if (typeof node?.type !== "string" || node.type.startsWith("flow.")) continue;
+    const kind = kindOf(node.type);
+    if (kind === "event") add(node.type, kind, dataPorts(fixtures.input));
+    if (kind !== "action") continue;
+    for (const found of [steps[node.id], steps[node.type]]) {
+      for (const a of found === undefined ? [] : Array.isArray(found) ? found : [found]) {
+        if ("done" in a) add(node.type, kind, dataPorts(a.done.outputs));
+      }
+    }
+  }
+  return [...out.values()];
 }
 
 /** A woken wait with no answer of its own: done with the signal's payload (its `port` if it names one), or the timeout port. */

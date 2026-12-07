@@ -30,6 +30,13 @@ export class WorkflowFolder {
       .sort();
   }
 
+  /** `<id>.fixtures.json` beside the graph, when there is one: the stand-in answers for that workflow's runs. */
+  fixtures(id: string | undefined): string | undefined {
+    if (!id || !WORKFLOW_ID.test(id)) return undefined;
+    const file = join(this.dir, `${id}.fixtures.json`);
+    return existsSync(file) ? file : undefined;
+  }
+
   /** The workflow, or undefined when there's no such file. A file that isn't JSON throws. */
   read(id: string): StoredWorkflow | undefined {
     const file = this.file(id);

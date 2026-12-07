@@ -131,7 +131,8 @@ export function compile(graph: Graph, nodeType: (name: string) => NodeTypeInfo |
     if (typeof node?.id !== "string" || !/^[a-z][a-z0-9_]{0,31}$/.test(node.id)) return fail(`bad node id: ${String(node?.id)}`);
     if (node.id === STATE_NODE) return fail(`node id "${STATE_NODE}" is reserved for state fields`);
     if (plan.nodes.has(node.id)) return fail(`two nodes are called ${node.id}`);
-    const flow = FLOW_TYPES[node.type];
+    // Own keys only: a node whose type is "constructor" is an unknown type, not Object's constructor.
+    const flow = Object.prototype.hasOwnProperty.call(FLOW_TYPES, node.type) ? FLOW_TYPES[node.type] : undefined;
     let type: NodeTypeInfo | undefined;
     if (flow) type = flowType(node.type, flow.kind);
     else if (typeof node.type === "string" && node.type.startsWith("flow.")) return fail(`unknown node type: ${node.type}`);

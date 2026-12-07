@@ -125,6 +125,11 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
     err("graph needs nodes and wires");
     return problems;
   }
+  const notObject = [...graph.nodes, ...graph.wires].findIndex((x) => !isObject(x));
+  if (notObject >= 0) {
+    err(notObject < graph.nodes.length ? `graph.nodes[${notObject}]: must be an object` : `graph.wires[${notObject - graph.nodes.length}]: must be an object`);
+    return problems;
+  }
   const fields = new Map<string, { type: string | undefined }>();
   for (const f of graph.state ?? []) fields.set(f.name, { type: f.type });
 

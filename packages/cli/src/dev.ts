@@ -1,9 +1,9 @@
 // `graph-engine dev`: the HTTP API and the runs UI over the runs file, waking runs when they're due.
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
-import type { Graph, LimitConfig, RunId, RunIndexRow } from "@graph-engine/core";
+import type { Graph, LimitConfig, NodeTypeInfo, RunId, RunIndexRow } from "@graph-engine/core";
 import { fileExists, openEnv, type Env } from "./env.ts";
-import { FixtureHost, type Fixtures } from "./host.ts";
+import { FixtureHost, mergeInfo, type Fixtures } from "./host.ts";
 import { hostSpec } from "./hosts.ts";
 import { envOptions, readJsonFile, type Io } from "./main.ts";
 import { JournalPrinter } from "./print.ts";
@@ -35,6 +35,8 @@ export async function startDev(args: Parsed, io: Io): Promise<DevServer> {
   const env = await openEnv(envOpts);
   const { engine, hosts } = env;
   const library = devLibrary(env, fallback, new WorkflowFolder(resolve(flag(args, "workflows") ?? "workflows")));
+  /** A run of a workflow with `<id>.fixtures.json` beside it uses those answers; any other, the --host one. */
+  const hostFor = (workflow?: string) => library.workflows.fixtures(workflow) ?? fallback;
 
   /** Teach the run's host its graph before the engine calls it. */
   const prepare = async (run: RunId) => {
@@ -60,10 +62,10 @@ export async function startDev(args: Parsed, io: Io): Promise<DevServer> {
     engine,
     uiDir: flag(args, "ui") ?? UI_DIST,
     scope: "local",
-    beforeStart: (graph) => {
+    beforeStart: (graph, workflow) => {
       const id = newRunId(env.clock.now());
       env.ids.push(id);
-      hosts.prepare(id, graph, fallback);
+      hosts.prepare(id, graph, hostFor(workflow));
     },
     beforeChange: prepare,
     library,
@@ -100,9 +102,20 @@ export async function startDev(args: Parsed, io: Io): Promise<DevServer> {
 /**
  * Workflows in a folder, checked against the host new runs use: a stand-in host knows a type once it has seen
  * a graph that uses it, so the palette lists the types the saved graphs (and the fixtures' nodeTypes) name.
+ * A workflow with `<id>.fixtures.json` beside it is learned by that file's host, whose answers show its data ports.
  */
 export function devLibrary(env: Env, spec: string, workflows: WorkflowFolder): Library {
-  const host = () => env.hosts.open(spec);
+  const host = (id?: string) => env.hosts.open(workflows.fixtures(id) ?? spec);
+  /** A type as every host that knows it describes it, ports merged: the first one's kind and settings. */
+  const typeIn = (hs: Iterable<ReturnType<typeof host>>, name: string): NodeTypeInfo | undefined => {
+    let info: NodeTypeInfo | undefined;
+    for (const h of hs) {
+      const more = h.nodeType(name);
+      if (!more) continue;
+      info = info ? mergeInfo(info, more) : more;
+    }
+    return info;
+  };
   // A graph being edited may be half-made: what can't be read teaches nothing, and the check says why.
   const learn = (h: ReturnType<typeof host>, graph: Graph) => {
     try {
@@ -112,8 +125,8 @@ export function devLibrary(env: Env, spec: string, workflows: WorkflowFolder): L
   return {
     workflows,
     nodeTypes() {
-      const h = host();
-      const names = new Set<string>(h instanceof FixtureHost ? Object.keys(h.fixtures.nodeTypes ?? {}) : []);
+      const hs = new Set([host()]);
+      const names = new Set<string>();
       for (const id of workflows.ids()) {
         let graph: Graph | undefined;
         try {
@@ -122,13 +135,16 @@ export function devLibrary(env: Env, spec: string, workflows: WorkflowFolder): L
           continue;
         }
         if (!graph || !Array.isArray(graph.nodes)) continue;
+        const h = host(id);
+        hs.add(h);
         learn(h, graph);
         for (const node of graph.nodes) if (typeof node?.type === "string") names.add(node.type);
       }
-      return listNodeTypes(names, (name) => h.nodeType(name));
+      for (const h of hs) if (h instanceof FixtureHost) for (const name of Object.keys(h.fixtures.nodeTypes ?? {})) names.add(name);
+      return listNodeTypes(names, (name) => typeIn(hs, name));
     },
-    typesFor(graph) {
-      const h = host();
+    typesFor(graph, workflow) {
+      const h = host(workflow);
       learn(h, graph);
       return (name) => h.nodeType(name);
     },

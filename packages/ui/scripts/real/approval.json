@@ -1,0 +1,98 @@
+{
+ "nodes": [
+  {
+   "id": "tagged",
+   "type": "github.tag_pushed",
+   "label": "Tag pushed"
+  },
+  {
+   "id": "build",
+   "type": "ci.build",
+   "label": "Build"
+  },
+  {
+   "id": "ask",
+   "type": "ask",
+   "label": "Approve the deploy?",
+   "values": {
+    "choices": [
+     "approve",
+     "reject"
+    ]
+   }
+  },
+  {
+   "id": "ship",
+   "type": "deploy",
+   "label": "Deploy"
+  },
+  {
+   "id": "tell",
+   "type": "post",
+   "label": "Post to #releases"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "tagged",
+    "port": "then"
+   },
+   "to": {
+    "node": "build",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "tagged",
+    "port": "tag"
+   },
+   "to": {
+    "node": "build",
+    "port": "tag"
+   }
+  },
+  {
+   "from": {
+    "node": "build",
+    "port": "then"
+   },
+   "to": {
+    "node": "ask",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "approve"
+   },
+   "to": {
+    "node": "ship",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "build",
+    "port": "artifact"
+   },
+   "to": {
+    "node": "ship",
+    "port": "artifact"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "reject"
+   },
+   "to": {
+    "node": "tell",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

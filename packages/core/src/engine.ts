@@ -1473,35 +1473,51 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       return redact(isBlobRef(v) ? await getJson(v) : v);
     },
 
-    async *watchRun(run, afterSeq) {
+    watchRun(run, afterSeq) {
       const rt = runtime(run);
-      let seq = afterSeq ?? 0;
-      let ended = false;
-      let woken = false;
       let wake: (() => void) | undefined;
-      const onAppended = (): void => {
-        woken = true;
+      let left = false;
+      const entries = (async function* (): AsyncGenerator<JournalEntry, void, undefined> {
+        let seq = afterSeq ?? 0;
+        let ended = false;
+        let woken = false;
+        const onAppended = (): void => {
+          woken = true;
+          wake?.();
+        };
+        rt.watchers.add(onAppended);
+        try {
+          while (!left) {
+            woken = false;
+            const page = await store.read(run, seq, 500);
+            for (const e of page) {
+              seq = e.seq;
+              if (e.type === "run_ended") ended = true;
+              else if (e.type === "step_reset") ended = false;
+              yield e;
+            }
+            if (page.length) continue;
+            if (ended || seq === 0) return;
+            if (!woken && !left) await new Promise<void>((resolve) => (wake = resolve));
+            wake = undefined;
+          }
+        } finally {
+          rt.watchers.delete(onAppended);
+        }
+      })();
+      // A reader that leaves while the run is quiet: a generator parked on its wait would never see the return, and
+      // its place among the run's watchers would be held for good. Leaving wakes it, so it ends and gives it up.
+      const leave = (): void => {
+        left = true;
         wake?.();
       };
-      rt.watchers.add(onAppended);
-      try {
-        for (;;) {
-          woken = false;
-          const page = await store.read(run, seq, 500);
-          for (const e of page) {
-            seq = e.seq;
-            if (e.type === "run_ended") ended = true;
-            else if (e.type === "step_reset") ended = false;
-            yield e;
-          }
-          if (page.length) continue;
-          if (ended || seq === 0) return;
-          if (!woken) await new Promise<void>((resolve) => (wake = resolve));
-          wake = undefined;
-        }
-      } finally {
-        rt.watchers.delete(onAppended);
-      }
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: () => entries.next(),
+          return: (value?: unknown) => (leave(), entries.return(value as undefined)),
+          throw: (err?: unknown) => (leave(), entries.throw(err)),
+        }),
+      };
     },
 
     async exportJournal(run) {

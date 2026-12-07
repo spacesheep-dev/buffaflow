@@ -1,5 +1,5 @@
 {
- "workflow": "Release notes",
+ "workflow": "release",
  "input": {
   "pr": 2342
  },

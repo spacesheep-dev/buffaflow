@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { ConflictError, EngineError, JOURNAL_FORMAT, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@graph-engine/core";
+import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@graph-engine/core";
 import type {
   CannedHost,
   EngineApi,
@@ -41,6 +41,13 @@ const enc = new TextEncoder();
  */
 const testHosts = new Map<RunId, CannedHost>();
 
+/** A live view's writer, and the bytes written to it that its reader hasn't taken yet. */
+interface Watcher {
+  writer: WritableStreamDefaultWriter<Uint8Array>;
+  waiting: number;
+  left?: boolean;
+}
+
 /**
  * One run: its journal on this object's SQLite, its timer on this object's alarm, and this object as its lock.
  *
@@ -59,7 +66,10 @@ export class RunObject extends DurableObject<Env> {
   private engine: EngineApi & { settled?(run: RunId): Promise<void> };
   private run: RunId | undefined;
   private types = new Map<string, NodeTypeInfo>();
-  private watchers = new Set<WritableStreamDefaultWriter<Uint8Array>>();
+  /** Live views that have caught up: each gets new entries as they're written. */
+  private watchers = new Set<Watcher>();
+  /** Live views open, catching up or caught up: capped at WATCHERS_PER_RUN_MAX. */
+  private watching = 0;
   private lockTail: Promise<unknown> = Promise.resolve();
   private working = 0;
   private lastProgress = 0;
@@ -152,29 +162,31 @@ export class RunObject extends DurableObject<Env> {
    * run_ended. Dies with this object (a deploy, a crash): the reader reconnects with the last seq it saw.
    */
   watch(run: RunId, afterSeq = 0): ReadableStream<Uint8Array> {
+    if (this.run !== run || this.db.lastSeq() === 0) throw new EngineError("not_found", `no run ${run}`);
+    if (this.watching >= WATCHERS_PER_RUN_MAX) throw new TooManyWatchersError(run);
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    const writer = writable.getWriter();
-    const send = (entries: JournalEntry[]) => {
-      if (entries.length === 0) return;
-      writer.write(enc.encode(entries.map((e) => JSON.stringify(e) + "\n").join(""))).catch(() => this.watchers.delete(writer));
+    const w: Watcher = { writer: writable.getWriter(), waiting: 0 };
+    this.watching++;
+    const gone = () => {
+      if (w.left) return;
+      w.left = true;
+      this.watchers.delete(w);
+      this.watching--;
     };
+    w.writer.closed.then(gone, gone);
     // What's already written goes out a page at a time, each once the reader took the one before: a long journal
     // is never held whole. The SQLite read is synchronous, so no append can land between the page that comes back
     // empty and joining the watchers.
     void (async () => {
       try {
-        for (let seq = afterSeq; this.run === run; ) {
+        for (let seq = afterSeq; ; ) {
           const page = this.db.read(seq, 2000);
           if (page.length === 0) break;
           seq = page[page.length - 1]!.seq;
-          await writer.write(enc.encode(page.map((e) => JSON.stringify(e) + "\n").join("")));
+          await w.writer.write(enc.encode(page.map((e) => JSON.stringify(e) + "\n").join("")));
         }
-        if (this.run === run && this.ended()) {
-          await writer.close();
-        } else {
-          this.watchers.add(writer);
-          writer.closed.catch(() => this.watchers.delete(writer));
-        }
+        if (this.ended()) await w.writer.close();
+        else if (!w.left) this.watchers.add(w);
       } catch {
         // the reader went away
       }
@@ -627,14 +639,27 @@ export class RunObject extends DurableObject<Env> {
     };
   }
 
+  /**
+   * New entries to every live view. Never waited for: a reader that is slow holds up nothing here, and only its own
+   * bytes pile up. Past WATCH_BUFFER_MAX waiting it is dropped; it reconnects from the last seq it saw.
+   */
   private notify(entries: JournalEntry[]): void {
     if (this.watchers.size === 0) return;
     const bytes = enc.encode(entries.map((e) => JSON.stringify(e) + "\n").join(""));
     const ended = entries.some((e) => e.type === "run_ended");
     for (const w of this.watchers) {
-      w.write(bytes).catch(() => this.watchers.delete(w));
+      if (w.waiting + bytes.byteLength > WATCH_BUFFER_MAX) {
+        this.watchers.delete(w);
+        w.writer.abort(new Error("the reader is too slow: reconnect from the last seq")).catch(() => {});
+        continue;
+      }
+      w.waiting += bytes.byteLength;
+      w.writer.write(bytes).then(
+        () => void (w.waiting -= bytes.byteLength),
+        () => void this.watchers.delete(w),
+      );
       if (ended) {
-        w.close().catch(() => {});
+        w.writer.close().catch(() => {});
         this.watchers.delete(w);
       }
     }

@@ -61,7 +61,7 @@ async function open(page: Page, engine: string, theme: string, hash: string, wai
 const j = async <T>(path: string): Promise<T> => (await (await fetch(`${base}/v1${path}`)).json()) as T;
 const failedRun = async () => {
   const r = await j<{ runs: Array<{ run: string; workflow?: string }> }>("/runs?status=failed&limit=50");
-  return (r.runs.find((x) => x.workflow === "Release notes") ?? r.runs[0]!).run;
+  return (r.runs.find((x) => x.workflow === "Release notes" || x.workflow === decodeURIComponent(WF)) ?? r.runs[0]!).run;
 };
 
 const PAGES: Array<[string, string]> = [

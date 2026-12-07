@@ -222,10 +222,20 @@ describe("HTTP API", () => {
     }
   });
 
-  it("answers CORS preflights", async () => {
+  it("answers CORS preflights from this machine's pages, and refuses any other origin or host", async () => {
     const s = await serve();
-    const res = await fetch(s.base + "/v1/runs", { method: "OPTIONS" });
+    const res = await fetch(s.base + "/v1/runs", { method: "OPTIONS", headers: { origin: "http://localhost:5173" } });
     expect(res.status).toBe(204);
-    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+    // No Origin (curl, the CLI): answered, with no CORS header to widen it.
+    expect((await fetch(s.base + "/v1/runs", { method: "OPTIONS" })).headers.get("access-control-allow-origin")).toBeNull();
+    // A page on another site can't start a run or read one through the developer's browser.
+    for (const origin of ["https://evil.example", "http://localhost.evil.example", "null"]) {
+      const post = await fetch(s.base + "/v1/runs", { method: "POST", body: "{}", headers: { origin, "content-type": "text/plain" } });
+      expect(post.status).toBe(403);
+      expect(post.headers.get("access-control-allow-origin")).toBeNull();
+      expect(((await post.json()) as { error: { code: string } }).error.code).toBe("forbidden");
+      expect((await fetch(s.base + "/v1/runs", { headers: { origin } })).status).toBe(403);
+    }
   });
 });
