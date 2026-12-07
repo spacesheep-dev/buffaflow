@@ -21,8 +21,8 @@
 .gw.temp.no{opacity:.45}
 .gw-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer}
 .gw-hit:hover+.gw{stroke-width:2.75}
-/* a node being dragged in a large graph: see canvas.tsx */
-.gc.dragging .gc-wires{shape-rendering:optimizeSpeed}
+/* a node being dragged in a large graph, or a large graph being panned: see canvas.tsx */
+.gc.dragging .gc-wires,.gc.plain .gc-wires{shape-rendering:optimizeSpeed}
 
 /* nodes */
 .gn{position:absolute;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;box-shadow:0 1px 2px rgba(20,16,70,.06);cursor:pointer;contain:layout style}
@@ -103,7 +103,7 @@
 .gc-mini canvas{width:100%;height:100%;display:block}
 .gc-mini-v{position:absolute;border:1.5px solid var(--brand);background:var(--brand-tint);opacity:.55;border-radius:2px;pointer-events:none;left:0;top:0}
 .gc.has-side .gc-mini{right:330px}
-.gc.all-in .gc-mini,.gc.no-map .gc-mini{visibility:hidden}
+.gc.all-in .gc-mini,.gc.no-map .gc-mini,.gc.covers:not(.map-on) .gc-mini{visibility:hidden}
 .gc-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--text-subtle);pointer-events:none;text-align:center;padding:20px}
 
 /* the add-node list and the problems list */
@@ -144,7 +144,7 @@
 
 /* phone: look, don't edit */
 .gc.phone .gc-mini{width:112px;height:72px;bottom:74px}
-.gc.phone .gc-zoom .map[aria-pressed="true"]{background:var(--brand-tint);color:var(--brand-text)}
+.gc-zoom .map[aria-pressed="true"]{background:var(--brand-tint);color:var(--brand-text)}
 .gc-zoom .map{border-left:1px solid var(--border-soft)}
 .gc.phone .gc-legend{display:none}
 .gc.phone .gc-zoom .btn{height:44px;min-width:44px}
