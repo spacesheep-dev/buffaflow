@@ -1,0 +1,35 @@
+# Bench-only config: the real Worker with a host on the same Worker that answers every step at once (BenchSteps).
+# LIMITS is the Worker's default except perMinute, which would hold a 1,000-step run to 300 steps a minute.
+name = "graph-engine-bench"
+main = "bench-worker.ts"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "HOST"
+service = "graph-engine-bench"
+entrypoint = "BenchSteps"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine-bench"
+entrypoint = "Engine"
+
+[[durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
+
+[vars]
+LIMITS = '{"*": {"concurrent": 20}}'
+RESUME_AFTER_MS = "10000"

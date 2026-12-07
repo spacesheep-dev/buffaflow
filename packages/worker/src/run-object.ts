@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { ConflictError, apply, cannedHost, createEngine, indexRowOf } from "@graph-engine/core";
+import { ConflictError, apply, cannedHost, compile, createEngine, indexRowOf } from "@graph-engine/core";
 import type {
   CannedHost,
   EngineApi,
@@ -22,13 +22,14 @@ import type {
 } from "@graph-engine/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import type { LimiterObject } from "./limiter-object.ts";
+import { parseLimits, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
 
 /** A node type fetched from the host is fetched again after this long, so a long-lived run sees new versions. */
 const NODE_TYPE_TTL_MS = 5 * 60_000;
 /** Index rows that didn't reach the IndexObject are pushed again after this long (then longer, up to a minute). */
 const INDEX_RETRY_MS = 1000;
+const INDEX_PUSH_EVERY_MS = 250;
 const INDEX_RETRY_MAX_MS = 60_000;
 
 const enc = new TextEncoder();
@@ -67,12 +68,25 @@ export class RunObject extends DurableObject<Env> {
   private testCut: string | undefined;
   private testDropPushes = 0;
   private testStoreApi: RunStore | undefined;
+  /** Limiter slots to give back, per scope, and whether a send is on its way. */
+  private owed = new Map<string, string[]>();
+  private owedSoon = false;
+  private testDropOwed = 0;
+  /** Per node type: the longest timeout a step of that type has in this run's graph. */
+  private holds: Map<string, number> | undefined;
+  private limits = parseLimits(undefined);
+  /** The index row as last sent for, and a send waiting for its turn. */
+  private pushedShape: string | undefined;
+  private pushSoon = false;
+  /** Where this instance's time went, for status(): calls out of the object, and ms waited for their answers. */
+  private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, index: 0, indexCalls: 0 };
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.db = new RunSql(ctx.storage);
     this.run = this.db.get("run");
     this.resumeAfterMs = Number(env.RESUME_AFTER_MS ?? 10_000) || 10_000;
+    this.limits = parseLimits(env.LIMITS);
     this.testClock = env.ALLOW_TEST_CLOCK === "1" && this.db.getNum("test_now") !== undefined;
     for (const [name, t] of this.db.nodeTypes()) this.types.set(name, t.info as unknown as NodeTypeInfo);
     this.engine = createEngine(this.options());
@@ -147,7 +161,7 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; alarmAt: number | null; bytes: number } {
+  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number } {
     return {
       bytes: this.ctx.storage.sql.databaseSize,
       ...(this.run ? { run: this.run } : {}),
@@ -157,6 +171,8 @@ export class RunObject extends DurableObject<Env> {
       indexPending: this.db.unpushed() !== undefined,
       ...(this.db.indexBehind() !== undefined ? { indexBehind: this.db.indexBehind() } : {}),
       indexRebuilds: this.db.getNum("index_rebuilds") ?? 0,
+      ...(this.run && this.db.getIndex(this.run) ? { runStatus: this.db.getIndex(this.run)!.status } : {}),
+      spent: { ...this.spent },
       alarmAt: this.db.getNum("alarm_at") ?? null,
     };
   }
@@ -215,6 +231,12 @@ export class RunObject extends DurableObject<Env> {
   testCutAfterAppendOf(type: string): void {
     if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
     this.testCut = type;
+  }
+
+  /** The next `n` limiter slots this run gives back are never told to the limiter. */
+  testDropGiveBacks(n: number): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
+    this.testDropOwed = n;
   }
 
   /** The next `n` pushes of the index row to the IndexObject fail before they are sent. */
@@ -504,13 +526,33 @@ export class RunObject extends DurableObject<Env> {
       },
     };
 
+    // A slot given back is told to the limiter with the next acquire (one call a step, and in that order), or by
+    // itself when the tick ends with no acquire. Lost with a crash: the slot's lease runs out, as for any dead holder.
     const limiter: Limiter = {
       async acquire(scope, nodeType) {
+        // No limit for this type, and none for "*": nothing to ask. (Tests set limits on the limiter object itself.)
+        if (!self.limited(nodeType)) return { ok: true, release: async () => {} };
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
-        const got = await stub.acquire(nodeType, self.now());
+        const owed = self.owed.get(scope);
+        if (owed) self.owed.delete(scope);
+        const t0 = Date.now();
+        let got: Awaited<ReturnType<typeof stub.acquire>>;
+        try {
+          got = await stub.acquire(nodeType, self.now(), owed, self.holdMs(nodeType));
+        } catch (err) {
+          if (owed) self.owe(scope, owed); // not told: tell it again
+          throw err;
+        }
+        self.spent.limiter += Date.now() - t0;
+        self.spent.limiterCalls++;
         if (!got.ok) return { ok: false, retryAt: got.retryAt };
         const lease = got.lease;
-        return { ok: true, release: async () => void (await stub.release(lease)) };
+        return {
+          ok: true,
+          release: async () => {
+            if (lease) self.owe(scope, [lease]);
+          },
+        };
       },
     };
 
@@ -527,7 +569,18 @@ export class RunObject extends DurableObject<Env> {
         },
       },
       host: {
-        runStep: (req) => (testHosts.get(req.run) ?? { runStep: (r: typeof req) => this.env.HOST.run(r) }).runStep(req),
+        runStep: (req) => {
+          const test = testHosts.get(req.run);
+          if (test) return test.runStep(req);
+          const t0 = Date.now();
+          const count = () => {
+            this.spent.host += Date.now() - t0;
+            this.spent.hostCalls++;
+          };
+          const answer = this.env.HOST.run(req);
+          answer.then(count, count);
+          return answer;
+        },
         // Best effort: a host without cancelJob (an RPC stub rejects an unknown method) just isn't told.
         cancelJob: async (req) => {
           const test = testHosts.get(req.run);
@@ -556,13 +609,82 @@ export class RunObject extends DurableObject<Env> {
     }
   }
 
-  /** Push the index row now, in the background; the alarm retries if it doesn't land. */
+  private limited(nodeType: string): boolean {
+    if (this.env.ALLOW_TEST_CLOCK === "1") return true;
+    return (this.limits.byType[nodeType] ?? this.limits.byType["*"]) !== undefined;
+  }
+
+  /**
+   * How long a slot for this node type is held at most: the longest timeout of this run's steps of that type. The
+   * limiter lets the slot run out a little after that, whatever becomes of this object.
+   */
+  private holdMs(nodeType: string): number | undefined {
+    if (!this.holds) {
+      const first = this.db.first();
+      if (first?.type !== "run_started") return undefined;
+      const holds = new Map<string, number>();
+      for (const p of compile(first.graph, (name) => this.types.get(name)).nodes.values()) {
+        holds.set(p.type.name, Math.max(holds.get(p.type.name) ?? 0, p.timeoutMs));
+      }
+      this.holds = holds;
+    }
+    return this.holds.get(nodeType);
+  }
+
+  /** Slots to give back: with the next acquire, or by themselves once this tick is over. */
+  private owe(scope: string, leases: string[]): void {
+    if (this.testDropOwed > 0) {
+      this.testDropOwed--;
+      return;
+    }
+    const list = this.owed.get(scope);
+    if (list) list.push(...leases);
+    else this.owed.set(scope, [...leases]);
+    if (this.owedSoon) return;
+    this.owedSoon = true;
+    this.ctx.waitUntil(
+      new Promise<void>((resolve) => setTimeout(resolve, 0)).then(async () => {
+        this.owedSoon = false;
+        for (const [sc, owed] of [...this.owed]) {
+          this.owed.delete(sc);
+          try {
+            const t0 = Date.now();
+            await (this.env.LIMITER.getByName(sc) as unknown as Remote<LimiterObject>).releaseAll(owed);
+            this.spent.limiter += Date.now() - t0;
+            this.spent.limiterCalls++;
+          } catch (err) {
+            console.error(`limiter slots of ${this.run} not given back; their leases will run out`, err);
+          }
+        }
+      }),
+    );
+  }
+
+  /**
+   * Send the index row to the scope's IndexObject, in the background; the alarm retries if it doesn't land.
+   * A row that differs from the last one sent only in steps and updatedAt waits up to INDEX_PUSH_EVERY_MS, so a
+   * run stepping fast sends a few rows a second, not one a step. Anything a list shows or filters goes at once.
+   */
   private pushIndexSoon(): void {
     if (this.db.getNum("index_retry_at") === undefined) {
       this.db.set("index_retry_at", this.now() + INDEX_RETRY_MS);
       void this.schedule();
     }
-    this.ctx.waitUntil(this.pushIndex());
+    const row = this.run ? this.db.getIndex(this.run) : undefined;
+    const shape = row ? JSON.stringify([row.status, row.summary ?? null, row.endedAt ?? null, row.workflow, row.startedAt]) : "";
+    if (this.testClock || shape !== this.pushedShape) {
+      this.pushedShape = shape;
+      this.ctx.waitUntil(this.pushIndex());
+      return;
+    }
+    if (this.pushSoon) return;
+    this.pushSoon = true;
+    this.ctx.waitUntil(
+      new Promise<void>((resolve) => setTimeout(resolve, INDEX_PUSH_EVERY_MS)).then(() => {
+        this.pushSoon = false;
+        return this.pushIndex();
+      }),
+    );
   }
 
   private pushIndex(): Promise<void> {
@@ -583,7 +705,10 @@ export class RunObject extends DurableObject<Env> {
           this.testDropPushes--;
           throw new Error("test: the index object is away");
         }
+        const t0 = Date.now();
         await (this.env.INDEX.getByName(pending.row.scope) as unknown as Remote<IndexObject>).putRow(pending.row, pending.rev);
+        this.spent.index += Date.now() - t0;
+        this.spent.indexCalls++;
         this.db.markPushed(pending.row.run, pending.rev);
         this.db.del("index_tries");
       } catch (err) {

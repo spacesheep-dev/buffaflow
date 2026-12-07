@@ -1,0 +1,52 @@
+{
+  "at": "2026-12-07T15:11:20.706Z",
+  "commit": "dbb3ddc",
+  "label": "before any Worker speed work",
+  "rows": [
+    {
+      "name": "linear 1,000",
+      "hostSteps": 1000,
+      "reps": 5,
+      "ms": 1214,
+      "stepsPerSec": 824,
+      "usPerStep": 1214,
+      "hostUs": 350,
+      "limiterUs": 730,
+      "indexUs": 507,
+      "hostCalls": 1000,
+      "limiterCalls": 2000,
+      "indexCalls": 1001,
+      "entries": 2004
+    },
+    {
+      "name": "for_each 1,000",
+      "hostSteps": 1000,
+      "reps": 5,
+      "ms": 1264,
+      "stepsPerSec": 791,
+      "usPerStep": 1264,
+      "hostUs": 367,
+      "limiterUs": 755,
+      "indexUs": 521,
+      "hostCalls": 1000,
+      "limiterCalls": 2000,
+      "indexCalls": 1001,
+      "entries": 4006
+    },
+    {
+      "name": "for_each 1,000, concurrency 20",
+      "hostSteps": 1000,
+      "reps": 5,
+      "ms": 631,
+      "stepsPerSec": 1585,
+      "usPerStep": 631,
+      "hostUs": 1525,
+      "limiterUs": 580,
+      "indexUs": 149,
+      "hostCalls": 1000,
+      "limiterCalls": 2000,
+      "indexCalls": 101,
+      "entries": 4006
+    }
+  ]
+}

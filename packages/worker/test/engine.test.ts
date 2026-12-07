@@ -149,3 +149,36 @@ describe("the index row after a cut", () => {
     expect((await runObject(run).status()).indexPending).toBe(false);
   });
 });
+
+describe("limiter slots", () => {
+  it("a slot whose give-back was lost comes back when its lease runs out", async () => {
+    const scope = "space_lease";
+    const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string): Promise<void>; held(type: string): Promise<number> };
+    // One at a time; a slot runs out 300 ms after its step's timeout (1 s here), not after the default 15 minutes.
+    await limiter.testSetLimits(JSON.stringify({ "test.limited": { concurrent: 1 }, graceMs: 300 }));
+    const wire = (from: string, to: string) => ({ from: { node: from, port: "then" }, to: { node: to, port: "run" } });
+    const graph = {
+      version: "v1",
+      nodes: [
+        { id: "ev", type: "test.start" },
+        { id: "gate", type: "test.slow", values: { value: 0 }, timeout: "30s" },
+        { id: "l0", type: "test.limited", values: { value: 1 }, timeout: "1s" },
+        { id: "l1", type: "test.limited", values: { value: 2 }, timeout: "1s" },
+      ],
+      wires: [wire("ev", "gate"), wire("gate", "l0"), wire("l0", "l1")],
+    } as never;
+    const { run } = await start(graph, {}, scope);
+    const gate = await until(async () => (await ledger().calls(run)).find((c) => c.step === "gate"), 5000, "the gate step");
+    await runObject(run).testDropGiveBacks(1); // l0's slot is never given back
+    await ledger().open(gate.key);
+
+    const view = await untilStatus(run, ["done", "failed"], 20_000);
+    expect(view.index.status).toBe("done");
+    const calls = await ledger().calls(run);
+    const at = (step: string) => calls.find((c) => c.step === step)!.at;
+    expect(calls.filter((c) => c.step === "l1")).toHaveLength(1);
+    // l1 could not start while l0's lost slot was held, and did start once its lease (1 s + 300 ms) ran out.
+    expect(at("l1") - at("l0")).toBeGreaterThanOrEqual(1200);
+    expect(at("l1") - at("l0")).toBeLessThan(10_000);
+  });
+});
