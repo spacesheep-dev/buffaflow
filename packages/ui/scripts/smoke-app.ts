@@ -67,8 +67,8 @@ await check("Workflows lists every workflow the engine has", async () => {
 await check("a workflow's page draws every node of its graph", async () => {
   const g = await api<{ graph: { nodes: unknown[] } }>(`/workflows/${encodeURIComponent(wf)}`);
   await go(`#/workflows/${encodeURIComponent(wf)}`);
-  await until(`${g.graph.nodes.length} nodes`, async () => (await count(".gnode")) === g.graph.nodes.length);
-  await q(".gnode").first().click();
+  await until(`${g.graph.nodes.length} nodes`, async () => (await count(".gn")) === g.graph.nodes.length);
+  await q(".gn").first().click();
   await until("the node's detail", async () => (await text(".side h2")).length > 0);
 });
 
@@ -107,10 +107,10 @@ await check("a failed run's Graph tab colours its nodes; a node click opens its 
   await go(`#/runs/${encodeURIComponent(failed.run)}`);
   await until("the run", async () => (await count(".head h1")) > 0);
   await page.keyboard.press("g");
-  await until("a failed node", async () => (await count(".gnode.s-failed")) > 0);
-  if ((await count(".gnode.s-done")) === 0) throw new Error("no done node");
-  const node = q(".gnode.s-done").first();
-  const label = (await node.locator(".gh b").textContent())!;
+  await until("a failed node", async () => (await count(".gn.s-failed")) > 0);
+  if ((await count(".gn.s-done")) === 0) throw new Error("no done node");
+  const node = q(".gn.s-done").first();
+  const label = (await node.locator(".gn-h b").textContent())!;
   await node.click();
   await until(`the panel on ${label}`, async () => (await text(".drawer h2")).includes(label));
 });
