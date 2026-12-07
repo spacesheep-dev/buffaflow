@@ -1,6 +1,6 @@
 export * from "./contract.ts";
 export { createEngine, routeMatches, type CoreOptions, type Engine } from "./engine.ts";
-export { apply, replay, runStatus, nextWake, type RunState, type Step, type Phase, type NodeTypes } from "./state.ts";
+export { apply, replay, runStatus, nextWake, indexRowOf, type RunState, type Step, type Phase, type NodeTypes } from "./state.ts";
 export { compile, downstream, type Plan, type NodePlan } from "./plan.ts";
 export {
   createMemoryBackend, MemoryStore, MemoryTimer, MemoryLock, MemoryLimiter, FakeClock, countingIds, ulidIds, T0,

@@ -44,8 +44,15 @@ export class IndexObject extends DurableObject<Env> {
    * Returns whether it was kept.
    */
   putRow(row: RunIndexRow, rev: number): boolean {
-    const old = this.sql.exec<{ rev: number }>("SELECT rev FROM runs WHERE run = ?", row.run).toArray()[0];
+    const old = this.sql
+      .exec<{ rev: number; workflow: string; started_at: number }>("SELECT rev, workflow, started_at FROM runs WHERE run = ?", row.run)
+      .toArray()[0];
     if (old && old.rev >= rev) return false;
+    if (old && old.workflow === row.workflow && old.started_at === row.startedAt) {
+      // No indexed column changed (the usual case: a step went by): the two indexes are left alone.
+      this.sql.exec("UPDATE runs SET status = ?, rev = ?, row = ? WHERE run = ?", row.status, rev, JSON.stringify(row), row.run);
+      return true;
+    }
     this.sql.exec(
       `INSERT INTO runs (run, workflow, status, started_at, rev, row) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (run) DO UPDATE SET workflow = excluded.workflow, status = excluded.status,

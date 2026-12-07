@@ -267,6 +267,14 @@ export class PgRunStore implements RunStore {
   }
 
   async putIndex(x: RunIndexRow): Promise<void> {
+    // The usual change (a step went by) touches no indexed column: say so, and the five indexes are left alone.
+    const touched = await this.db.query(
+      `UPDATE ${this.s}.runs SET updated_at = $1, ended_at = $2, summary = $3, steps = $4
+       WHERE run = $5 AND scope = $6 AND workflow = $7 AND graph_version = $8 AND status = $9 AND started_at = $10
+       RETURNING run`,
+      [x.updatedAt, x.endedAt ?? null, x.summary ?? null, x.steps, x.run, x.scope, x.workflow, x.graphVersion, x.status, x.startedAt],
+    );
+    if (touched.rows.length) return;
     await this.db.query(
       `INSERT INTO ${this.s}.runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)

@@ -279,7 +279,9 @@ export class MemoryLock implements Lock {
 
   withRun<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
     const tail = this.tails.get(run);
-    const result = tail ? tail.then(fn, fn) : fn();
+    // fn may throw before it returns a promise: that is a rejection too, and the next writer still gets in.
+    const go = async (): Promise<T> => fn();
+    const result = tail ? tail.then(go, go) : go();
     const settled = result.then(noop, noop);
     this.tails.set(run, settled);
     void settled.then(() => {

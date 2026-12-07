@@ -1,12 +1,12 @@
 // The engine: it walks a graph, writes one journal per run, and never does a step's real work (the host does).
 // Rules: docs/semantics.md. State and replay: state.ts. Everything here either reads the state or emits an entry.
 import type {
-  BlobRef, EngineApi, EngineOptions, JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest,
+  BlobRef, EngineApi, EngineOptions, JournalEntry, Json, Limiter, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest,
   StepId, StepRequest, StepResult, StepView, WaitSpec,
 } from "./contract.ts";
 import { ConflictError, JOURNAL_FORMAT, STORE_INLINE_LIMIT } from "./contract.ts";
 import { MAX_ITEMS, targets, type DataWire, type NodePlan } from "./plan.ts";
-import { apply, countsIn, depthOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
+import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
 import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
 
 export interface CoreOptions {
@@ -176,6 +176,18 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   // ---------- loading ----------
 
+  /** Apply the journal after `after` to `st`, a page at a time: a long journal is never held whole. */
+  async function applyFrom(run: RunId, st: RunState | undefined, after: number, last: number): Promise<RunState | undefined> {
+    let seq = after;
+    while (seq < last) {
+      const page = await store.read(run, seq, 2000);
+      if (!page.length) break;
+      for (let i = 0; i < page.length; i++) st = apply(st, page[i]!, nodeTypes);
+      seq = page[page.length - 1]!.seq;
+    }
+    return st;
+  }
+
   async function readAll(run: RunId, after: number, last: number): Promise<JournalEntry[]> {
     const all: JournalEntry[] = [];
     let seq = after;
@@ -196,7 +208,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       if (rt.st.seq === last) return rt.st;
       if (rt.st.seq < last) {
         try {
-          for (const e of await readAll(rt.run, rt.st.seq, last)) apply(rt.st, e, nodeTypes);
+          await applyFrom(rt.run, rt.st, rt.st.seq, last);
           rt.timerAt = null;
           return rt.st;
         } catch {
@@ -206,8 +218,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       rt.st = undefined;
     }
     if (last === 0) return undefined;
-    let st: RunState | undefined;
-    for (const e of await readAll(rt.run, 0, last)) st = apply(st, e, nodeTypes);
+    const st = await applyFrom(rt.run, undefined, 0, last);
     rt.st = st;
     rt.timerAt = null;
     const row = await store.getIndex(rt.run);
@@ -234,7 +245,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     let failure: unknown;
     try {
       if (ctx.out.length || rt.indexStale) {
-        await store.putIndex(indexRow(st));
+        await store.putIndex(indexRowOf(st));
         rt.indexStale = false;
         for (const [field, value] of ctx.shared) await store.setSharedState(st.scope, st.workflow, field, value);
       }
@@ -403,7 +414,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         await startReady(ctx, step);
         if (st.ended) return;
       }
-      await settle(ctx);
+      if (ctx.closers.length) await settle(ctx);
       if (st.ended) return;
       if (!ctx.progress && !ctx.dueNow) break;
     }
@@ -481,7 +492,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     }
     let slot: Release | undefined;
     if (!plan.flow) {
-      const got = await acquire(ctx, plan);
+      const asked = acquire(ctx, plan);
+      const got = asked === true ? true : await asked;
       if (!got) return;
       slot = got === true ? undefined : got;
     }
@@ -503,8 +515,10 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return true;
   }
 
-  async function acquire(ctx: Ctx, plan: NodePlan): Promise<Release | boolean> {
-    if (!limiter) return true;
+  function acquire(ctx: Ctx, plan: NodePlan): Promise<Release | boolean> | true {
+    return limiter ? acquireSlot(ctx, limiter, plan) : true;
+  }
+  async function acquireSlot(ctx: Ctx, limiter: Limiter, plan: NodePlan): Promise<Release | boolean> {
     const type = plan.type.name;
     if (ctx.refused?.has(type)) return false;
     const r = await limiter.acquire(ctx.st.scope, type);
@@ -662,9 +676,33 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return next ?? EMPTY;
   }
 
-  async function closeDone(ctx: Ctx, step: Step, outputs: Record<string, Json>, port: string, next?: StepId[]): Promise<void> {
+  /** Close a step as done. Nothing to wait for unless a value is big enough to be a blob. */
+  function closeDone(ctx: Ctx, step: Step, outputs: Record<string, Json>, port: string, next?: StepId[]): Promise<void> | undefined {
+    if (needsBlob(outputs)) return closeDoneStored(ctx, step, outputs, undefined, port, next);
+    const sets = step.plan.stateSets;
+    if (sets.length && port !== "") {
+      for (const s of sets) {
+        if (Object.prototype.hasOwnProperty.call(outputs, s.port) && needsBlob(outputs[s.port]!)) return closeDoneStored(ctx, step, outputs, outputs, port, next);
+      }
+    }
     const { st } = ctx;
-    const stored: Stored = needsBlob(outputs) ? await putJson(outputs) : outputs;
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_done", step: step.id, outputs, port, next: next ?? nextOf(st, step, port) });
+    ctx.closers.push(step);
+    ctx.progress = true;
+    if (sets.length && port !== "") {
+      for (const s of sets) {
+        if (!Object.prototype.hasOwnProperty.call(outputs, s.port)) continue;
+        const value = outputs[s.port]!;
+        emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "state_set", field: s.field, value });
+        if (s.shared) ctx.shared.set(s.field, value);
+      }
+    }
+    return undefined;
+  }
+
+  async function closeDoneStored(ctx: Ctx, step: Step, outputs: Record<string, Json>, inline: Stored | undefined, port: string, next?: StepId[]): Promise<void> {
+    const { st } = ctx;
+    const stored: Stored = inline ?? (await putJson(outputs));
     emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_done", step: step.id, outputs: stored, port, next: next ?? nextOf(st, step, port) });
     ctx.closers.push(step);
     ctx.progress = true;
@@ -752,7 +790,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       if (at >= ctx.closers.length) break;
       const until = ctx.closers.length;
       for (; at < until; at++) {
-        await walkUp(ctx, ctx.closers[at]!);
+        const up = walkUp(ctx, ctx.closers[at]!);
+        if (up) await up;
         if (st.ended) return;
       }
     }
@@ -774,18 +813,23 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   }
 
   /** `closer` just closed: did that finish its iteration? Then start the next one, or finish the For each. */
-  async function walkUp(ctx: Ctx, closer: Step): Promise<void> {
-    if (closer.pulled) return;
+  function walkUp(ctx: Ctx, closer: Step): Promise<void> | undefined {
+    if (closer.pulled) return undefined;
     const { st } = ctx;
     const scope = closer.iter ? closer.id : closer.scope;
-    if (scope === "") return;
-    if (closer.side !== undefined && scope.length <= closer.side.length) return;
-    if (st.openMain.has(scope) || ctx.finished?.has(scope)) return;
+    if (scope === "") return undefined;
+    if (closer.side !== undefined && scope.length <= closer.side.length) return undefined;
+    if (st.openMain.has(scope) || ctx.finished?.has(scope)) return undefined;
     const inst = scope.slice(0, scope.lastIndexOf("["));
     const fe = st.steps.get(inst);
-    if (!fe || fe.phase !== "running") return;
+    if (!fe || fe.phase !== "running") return undefined;
     (ctx.finished ??= new Set()).add(scope);
-    const items = await itemsOf(fe);
+    return iterationDone(ctx, fe, inst);
+  }
+
+  async function iterationDone(ctx: Ctx, fe: Step, inst: string): Promise<void> {
+    const { st } = ctx;
+    const items = fe.items ?? (await itemsOf(fe));
     if (fe.iterStarted < items.length) await startIteration(ctx, fe, fe.iterStarted, items);
     else if (!st.openMain.has(inst)) await finishForEach(ctx, fe, items.length);
   }
@@ -1002,30 +1046,6 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   // ---------- index and views ----------
 
-  function indexRow(st: RunState): RunIndexRow {
-    const status = runStatus(st);
-    const row: RunIndexRow = {
-      run: st.run,
-      scope: st.scope,
-      workflow: st.workflow,
-      graphVersion: st.graph.version ?? "",
-      status,
-      startedAt: st.startedAt,
-      updatedAt: st.updatedAt,
-      steps: st.stepsDone,
-    };
-    if (st.ended) {
-      row.endedAt = st.ended.at;
-      if (st.ended.reason !== undefined) row.summary = st.ended.reason;
-    } else if (status === "waiting") {
-      for (const step of st.waiting) {
-        row.summary = `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
-        break;
-      }
-    }
-    return row;
-  }
-
   function stepView(st: RunState, step: Step): StepView {
     let status: StepView["status"];
     switch (step.phase) {
@@ -1218,7 +1238,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
             if (!seen.has(p.id)) steps.push({ step: p.id, node: p.id, status: "not_run", attempts: 0 });
           }
           const view: RunView = {
-            index: (await store.getIndex(run)) ?? indexRow(st),
+            index: (await store.getIndex(run)) ?? indexRowOf(st),
             graph: st.graph,
             input: isBlobRef(st.input) ? await getJson(st.input) : st.input,
             steps,
