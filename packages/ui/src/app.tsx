@@ -23,7 +23,6 @@ import {
   type Chip,
   type ListFilter,
 } from "./model.ts";
-import { GraphLegend } from "./graph-legend.tsx";
 import { GraphCanvas, nodeStates } from "./graph-view.ts";
 import { Panel } from "./panel.tsx";
 import { Legend, Timeline, type Selection } from "./timeline.tsx";
@@ -725,7 +724,6 @@ function RunScreen(p: RunScreenProps) {
               if (i >= 0) p.setSel({ row: i, member: 0 });
             }}
           />
-          <GraphLegend run />
         </div>
       ) : view.steps.length === 0 ? (
         <div class="state">

@@ -1,5 +1,5 @@
 {
- "workflow": "Onboard new member",
+ "workflow": "onboard",
  "input": {
   "member": "Ada"
  },

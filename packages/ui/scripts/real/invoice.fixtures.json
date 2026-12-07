@@ -1,5 +1,5 @@
 {
- "workflow": "Invoice totals",
+ "workflow": "invoice",
  "input": {},
  "steps": {
   "fetch": [

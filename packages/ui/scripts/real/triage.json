@@ -2,7 +2,7 @@
  "nodes": [
   {
    "id": "opened",
-   "type": "test.event",
+   "type": "github.issue_opened",
    "label": "Issue opened"
   },
   {
