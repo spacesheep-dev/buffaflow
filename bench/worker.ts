@@ -31,6 +31,19 @@ try {
   // not a checkout
 }
 const n = (v: number) => v.toLocaleString("en");
+// The numbers to compare with: worker.baseline.json, a copy of an earlier worker.json (the first measurement).
+const baseFile = join(here, "worker.baseline.json");
+const base = existsSync(baseFile) ? (JSON.parse(readFileSync(baseFile, "utf8")) as { commit: string; label: string; rows: Row[] }) : undefined;
+const baseLines = base
+  ? [
+      "",
+      `Baseline at \`${base.commit}\`${base.label ? ` (${base.label})` : ""}:`,
+      "",
+      "| Run | run time (ms) | host steps/s | per step (µs) | waiting on HOST (µs) | waiting on the limiter (µs) | index pushes (µs) | host / limiter / index calls |",
+      "|---|--:|--:|--:|--:|--:|--:|---|",
+      ...base.rows.map((r) => `| ${r.name} | ${n(r.ms)} | ${n(r.stepsPerSec)} | ${n(r.usPerStep)} | ${n(r.hostUs)} | ${n(r.limiterUs)} | ${n(r.indexUs)} | ${n(r.hostCalls)} / ${n(r.limiterCalls)} / ${n(r.indexCalls)} |`),
+    ]
+  : [];
 const lines = [
   WORKER_START,
   "## Worker (Durable Objects, in workerd)",
@@ -40,6 +53,7 @@ const lines = [
   "| Run | run time (ms) | host steps/s | per step (µs) | waiting on HOST (µs) | waiting on the limiter (µs) | index pushes (µs) | host / limiter / index calls |",
   "|---|--:|--:|--:|--:|--:|--:|---|",
   ...rows.map((r) => `| ${r.name} | ${n(r.ms)} | ${n(r.stepsPerSec)} | ${n(r.usPerStep)} | ${n(r.hostUs)} | ${n(r.limiterUs)} | ${n(r.indexUs)} | ${n(r.hostCalls)} / ${n(r.limiterCalls)} / ${n(r.indexCalls)} |`),
+  ...baseLines,
   "",
   "- The real Worker in Miniflare, with a host on the same Worker that answers every step at once, so the HOST column is one service-binding call and back. `LIMITS` is the Worker's default without `perMinute` (300 a minute would hold these runs back).",
   "- Each column is time the run object spent waiting for that call, summed and divided by the host steps. Calls overlap (an index push runs beside the next step, and so do the steps of a For each with concurrency), so the columns can add up to more than the time per step. What is left of a step after HOST and the limiter is the run object itself: the engine, its SQLite and its alarm.",
