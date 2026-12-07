@@ -14,7 +14,8 @@ import { chromium, type Browser, type Page } from "playwright-core";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
 const flag = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
-const out = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? join(homedir(), "Documents/message-board/output/proj-54-build/full");
+const VALUED = ["--base", "--workflow", "--only"];
+const out = args.find((a, i) => !a.startsWith("--") && !VALUED.includes(args[i - 1] ?? "")) ?? join(homedir(), "Documents/message-board/output/proj-54-build/full");
 const only = flag("--only") ?? "";
 const noStates = args.includes("--no-states");
 /** The workflow to show: the mock's "Release notes", or the real seed's "release". */
