@@ -1,0 +1,139 @@
+// Stills of every screen and state, at 1440 and 390 wide, light and dark: the evidence for review.
+//
+//   node scripts/stills.ts [outDir] [--base http://localhost:8787]   (builds nothing: run `pnpm build` first)
+//
+// Without --base it starts the mock server on a free port. The states come from the mock's /x/<flags>/ paths,
+// "offline" from cutting the browser's network after a first visit filled the cache.
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Page } from "playwright-core";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const args = process.argv.slice(2);
+const baseArg = args.indexOf("--base");
+const out = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--base") ?? join(homedir(), "Documents/message-board/output/proj-54-build");
+const only = args.includes("--only") ? args[args.indexOf("--only") + 1]! : "";
+mkdirSync(out, { recursive: true });
+
+const CHROME =
+  process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
+
+let base = baseArg > 0 ? args[baseArg + 1]! : "";
+let mock: ReturnType<typeof spawn> | undefined;
+if (!base) {
+  const port = 8900 + Math.floor(Math.random() * 90);
+  mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
+  base = `http://localhost:${port}`;
+}
+
+const browser = await chromium.launch({ executablePath: CHROME });
+const widths = [1440, 390];
+const themes = ["light", "dark"] as const;
+const shots: string[] = [];
+
+async function shot(page: Page, name: string): Promise<void> {
+  const file = join(out, `${name}.png`);
+  await page.screenshot({ path: file });
+  shots.push(file);
+}
+
+/** Open the app at `engine` (the base-url), optionally on a run, and wait for it to settle. */
+async function open(page: Page, engine: string, theme: string, hash = "", settle = true): Promise<void> {
+  await page.goto(`${base}/?theme=${theme}&base=${encodeURIComponent(engine)}${hash}`);
+  if (settle) {
+    await page.waitForFunction(() => {
+      const r = document.querySelector("graph-runs")?.shadowRoot;
+      return !!r && !r.querySelector(".progress") && !r.querySelector(".skel");
+    }, undefined, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(300);
+  }
+}
+
+const failedRunId = async (): Promise<string> => {
+  const r = (await (await fetch(`${base}/v1/runs?failedFirst=1&limit=1`)).json()) as { runs: Array<{ run: string }> };
+  return r.runs[0]!.run;
+};
+const runOf = async (workflow: string): Promise<string> => {
+  const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}&limit=1`)).json()) as { runs: Array<{ run: string }> };
+  return r.runs[0]!.run;
+};
+
+for (const w of widths) {
+  for (const theme of themes) {
+    const tag = `${w}-${theme}`;
+    const ctx = await browser.newContext({ viewport: { width: w, height: w > 600 ? 900 : 844 }, deviceScaleFactor: 2, colorScheme: theme });
+    const page = await ctx.newPage();
+    const want = (n: string) => !only || n.includes(only);
+
+    // the list (on a phone, the list screen; wide, the list with the first run)
+    if (want("list")) {
+      await open(page, base, theme);
+      await shot(page, `list-${tag}`);
+    }
+    // a failed run
+    const failed = await failedRunId();
+    if (want("failed")) {
+      await open(page, base, theme, `#/runs/${failed}`);
+      await shot(page, `run-failed-${tag}`);
+    }
+    // a run with waits of days, squashed
+    if (want("waits")) {
+      await open(page, base, theme, `#/runs/${await runOf("Onboard new member")}`);
+      await shot(page, `run-waits-${tag}`);
+    }
+    // a live run
+    if (want("live")) {
+      await open(page, base, theme, `#/runs/${await runOf("Triage new issue")}`);
+      await page.waitForTimeout(1500);
+      await shot(page, `run-live-${tag}`);
+    }
+    // loading: last data shown at once, refreshing underneath (cache filled by the visits above; the engine is slow)
+    if (want("loading")) {
+      await open(page, base, theme, `#/runs/${failed}`);
+      await open(page, `${base}/x/slow-8000`, theme, `#/runs/${failed}`, false);
+      await page.waitForTimeout(700);
+      await shot(page, `state-loading-${tag}`);
+      // and with nothing cached: skeletons
+      const fresh = await browser.newContext({ viewport: { width: w, height: w > 600 ? 900 : 844 }, deviceScaleFactor: 2, colorScheme: theme });
+      const p2 = await fresh.newPage();
+      await open(p2, `${base}/x/slow-8000`, theme, w > 600 ? `#/runs/${failed}` : "", false);
+      await p2.waitForTimeout(700);
+      await shot(p2, `state-loading-cold-${tag}`);
+      await fresh.close();
+    }
+    // empty
+    if (want("empty")) {
+      await open(page, `${base}/x/empty`, theme, "");
+      await shot(page, `state-empty-${tag}`);
+    }
+    // error: the run fails to load, with where and Retry
+    if (want("error")) {
+      const fresh = await browser.newContext({ viewport: { width: w, height: w > 600 ? 900 : 844 }, deviceScaleFactor: 2, colorScheme: theme });
+      const p2 = await fresh.newPage();
+      await open(p2, `${base}/x/fail-run`, theme, `#/runs/${failed}`);
+      await shot(p2, `state-error-${tag}`);
+      await fresh.close();
+    }
+    // offline: the network goes, the last data stays
+    if (want("offline")) {
+      await open(page, base, theme, `#/runs/${failed}`);
+      await ctx.setOffline(true);
+      // the next request finds no network: step to the next run and back, which reloads this one
+      await page.keyboard.press("j");
+      await page.waitForTimeout(300);
+      await page.keyboard.press("k");
+      await page.waitForTimeout(1200);
+      await shot(page, `state-offline-${tag}`);
+      await ctx.setOffline(false);
+    }
+    await ctx.close();
+  }
+}
+
+await browser.close();
+mock?.kill();
+console.log(shots.join("\n"));
