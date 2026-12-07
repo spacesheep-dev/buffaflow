@@ -33,7 +33,17 @@ graph-engine run hello/graph.json --input hello/input.json
 ```
 
 ```
-TRANSCRIPT-RUN
+22:45:26.773  run run_01M98FEZKM841NQ7X6N1K56BQ0 started: 5 nodes, graph 1
+22:45:26.773  ▶ start          started
+22:45:26.773  ✓ start          done  0ms  {"name":"Ada"}
+22:45:26.773  ▶ greet          started
+22:45:27.081  ✓ greet          done  308ms  {"greeting":"Hello, Ada!"}
+22:45:27.081  ▶ approve        started
+22:45:27.081  ⏸ approve        waits on answer "answer" {"step":"approve"}, gives up 2026-12-08 22:45:27.081
+
+run_01M98FEZKM841NQ7X6N1K56BQ0 is waiting: approve: waiting on answer
+  send it:   graph-engine signal run_01M98FEZKM841NQ7X6N1K56BQ0 answer '{"step":"approve"}'
+  carry on:  graph-engine resume run_01M98FEZKM841NQ7X6N1K56BQ0   (or keep graph-engine dev running)
 ```
 
 **3. Answer it.** Copy the `signal` line it printed and add your answer. The run carries on: the router takes the
@@ -44,7 +54,16 @@ graph-engine signal <run> answer '{"step":"approve","ok":true}'
 ```
 
 ```
-TRANSCRIPT-SIGNAL
+22:45:31.463  ↘ signal         answer {"step":"approve","ok":true}
+22:45:31.463  ↪ approve        takes the signal
+22:45:31.466  ✓ approve        done  {"step":"approve","ok":true}
+22:45:31.466  ▶ route          started
+22:45:31.466  ✓ route          done → yes  0ms  {"value":true,"route":"yes"}
+22:45:31.466  ▶ send           started
+22:45:31.670  ✗ send           failed (attempt 1): rate limited; retry at 22:45:32.670
+22:45:32.673  ▶ send           started (attempt 2)
+22:45:32.874  ✓ send           done  201ms  {"sent":true,"text":"Hello, Ada!"}
+22:45:32.874  ■ run done
 ```
 
 **4. Look back.** Every run is a journal in `runs.sqlite`, here in this folder.
@@ -55,10 +74,11 @@ graph-engine show <run>         # each step: status, attempts, how long
 graph-engine history <run>      # the journal, one line per entry
 ```
 
-**5. Open the runs UI.**
+**5. Open the runs UI.** Build it once, then serve it:
 
 ```sh
-graph-engine dev                # http://127.0.0.1:7420
+pnpm --filter @graph-engine/ui build
+graph-engine dev                # open http://127.0.0.1:7420
 ```
 
 It serves the runs UI and the HTTP API (`/v1/runs`, the same calls the Worker answers) over `runs.sqlite`, and wakes
@@ -78,7 +98,7 @@ That's it. The rest of this page is what to reach for next.
 | `show <run>` | The run and one row per step. |
 | `history <run>` | The journal. `--json` gives the entries as they're stored. |
 | `export <run> > run.jsonl` | The journal as a file: from here, from the Worker's `/journal`, or from Spacesheep. |
-| `replay run.jsonl` | Rebuilds the run in memory from the journal and checks the engine writes the same one. |
+| `replay run.jsonl` | Rebuilds the run in memory from the journal and checks the engine writes the same one. `--db` reads big values (blobs) from the runs file the journal came from; `--host` gives a test graph's node types and limits. |
 | `new <name>` | A graph, its fixtures and an input to start from. |
 | `dev [--port 7420]` | The HTTP API, the runs UI, and a timer loop. |
 
@@ -118,7 +138,7 @@ fixtures, so `resume`, `signal` and `dev` use the same ones.
   finishes it with the signal's payload as outputs, and a timeout takes the `timeout` port.
 - **Node types** come from the graph: a node's ports are the ones its wires and values use, and a port wired into
   `run` (or named `then`, `failed`, `timeout`, or a port an answer takes) is an execution port. `nodeTypes` adds what
-  the graph can't show.
+  the graph can't show. So locally any type name runs: a misspelt type is caught by the real host, not here.
 
 This is the same format as the core's test graphs (`testdata/graphs/<name>.host.json`), so any of them runs as is:
 `graph-engine run testdata/graphs/<name>.json --host testdata/graphs/<name>.host.json`.
