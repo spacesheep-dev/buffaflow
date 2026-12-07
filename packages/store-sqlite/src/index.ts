@@ -1,0 +1,534 @@
+// RunStore, Timer, Lock and Limiter on one SQLite file, through node:sqlite (Node 22.5+: no native dependencies).
+// Several processes may open the same file: appends, start keys, wakes, locks and limits stay correct across them.
+import { createHash, randomUUID } from "node:crypto";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import {
+  ConflictError,
+  type BlobRef,
+  type Clock,
+  type JournalEntry,
+  type Json,
+  type Limiter,
+  type ListRunsQuery,
+  type Lock,
+  type NewEntry,
+  type RunId,
+  type RunIndexRow,
+  type RunStatus,
+  type RunStore,
+  type Timer,
+} from "@graph-engine/core";
+
+/** Limits per node type, per scope. "*" covers types not named; a type with neither is unlimited. */
+export type LimitConfig = Record<string, { concurrent?: number; perMinute?: number }>;
+
+export interface SqliteOptions {
+  /** The engine's clock: wake times and the limiter's minute use it. Default: Date.now. */
+  clock?: Clock;
+  limits?: LimitConfig;
+  /** How long a lock outlives a holder that died (ms). Held locks renew every leaseMs / 3. Default 10s. */
+  leaseMs?: number;
+  /** "normal" (default) survives a process crash; "full" also survives power loss, slower per append. */
+  durability?: "normal" | "full";
+  /** A wake whose handler threw, or whose process died, comes again after this long (ms). Default 30s. */
+  redeliverMs?: number;
+  /** A limiter slot whose holder never released it (a crash) frees itself after this long (ms). Default 15 min. */
+  slotTtlMs?: number;
+  /** When `concurrent` is full, retryAt is now + this (ms). Default 1s. */
+  busyRetryMs?: number;
+}
+
+/** A Timer that a process drives: start() delivers due wakes to onWake until stop() is called. */
+export interface PollingTimer extends Timer {
+  /** Deliver due wakes to onWake. A wake is removed once onWake resolves; if it throws, it comes again later. */
+  start(onWake: (run: RunId) => void | Promise<void>, everyMs?: number): () => void;
+}
+
+export interface SqliteBackend {
+  store: RunStore;
+  timer: PollingTimer;
+  lock: Lock;
+  limiter: Limiter;
+  /** The underlying connection, for tools that want to look inside. */
+  db: DatabaseSync;
+  close(): Promise<void>;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS journal (
+  run TEXT NOT NULL, seq INTEGER NOT NULL, entry TEXT NOT NULL,
+  PRIMARY KEY (run, seq)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS runs (
+  run TEXT PRIMARY KEY, scope TEXT NOT NULL, workflow TEXT NOT NULL, graph_version TEXT NOT NULL,
+  status TEXT NOT NULL, failed INTEGER NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  ended_at INTEGER, summary TEXT, steps INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS runs_by_start ON runs (started_at DESC, run DESC);
+CREATE INDEX IF NOT EXISTS runs_by_failed ON runs (failed DESC, started_at DESC, run DESC);
+CREATE INDEX IF NOT EXISTS runs_by_scope ON runs (scope, started_at DESC, run DESC);
+CREATE INDEX IF NOT EXISTS runs_by_scope_failed ON runs (scope, failed DESC, started_at DESC, run DESC);
+CREATE INDEX IF NOT EXISTS runs_by_workflow ON runs (scope, workflow, started_at DESC, run DESC);
+CREATE TABLE IF NOT EXISTS start_keys (
+  scope TEXT NOT NULL, key TEXT NOT NULL, run TEXT NOT NULL, PRIMARY KEY (scope, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, bytes INTEGER NOT NULL, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS shared_state (
+  scope TEXT NOT NULL, workflow TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY (scope, workflow, field)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS wakes (run TEXT PRIMARY KEY, at INTEGER NOT NULL, claim TEXT);
+CREATE INDEX IF NOT EXISTS wakes_by_at ON wakes (at);
+CREATE TABLE IF NOT EXISTS leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS limiter_slots (
+  scope TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL,
+  PRIMARY KEY (scope, type, id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS limiter_starts (scope TEXT NOT NULL, type TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS limiter_starts_by_at ON limiter_starts (scope, type, at);
+`;
+
+const systemClock: Clock = { now: () => Date.now() };
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Open (or create) a SQLite file and give the four parts an engine needs. ":memory:" works for tests. */
+export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBackend {
+  const db = new DatabaseSync(path);
+  db.exec(`PRAGMA busy_timeout = 10000`);
+  if (path !== ":memory:") db.exec(`PRAGMA journal_mode = WAL`);
+  db.exec(`PRAGMA synchronous = ${opts.durability === "full" ? "FULL" : "NORMAL"}`);
+  db.exec(`PRAGMA temp_store = MEMORY`);
+  db.exec(`PRAGMA cache_size = -32000`);
+  tx(db, () => db.exec(SCHEMA));
+
+  const clock = opts.clock ?? systemClock;
+  const store = new SqliteRunStore(db);
+  const timer = new SqliteTimer(db, clock, opts.redeliverMs ?? 30_000);
+  const lock = new SqliteLock(db, opts.leaseMs ?? 10_000);
+  const limiter = new SqliteLimiter(db, clock, opts.limits ?? {}, opts.slotTtlMs ?? 15 * 60_000, opts.busyRetryMs ?? 1000);
+  let closed = false;
+  return {
+    store,
+    timer,
+    lock,
+    limiter,
+    db,
+    async close() {
+      if (closed) return;
+      closed = true;
+      timer.stopAll();
+      await lock.drain();
+      db.close();
+    },
+  };
+}
+
+/** Run fn in a write transaction (BEGIN IMMEDIATE: takes the write lock up front, so no upgrade deadlocks). */
+function tx<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (e) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+// ---------- the store ----------
+
+type Row = Record<string, unknown>;
+
+export class SqliteRunStore implements RunStore {
+  private db: DatabaseSync;
+  private q: Record<string, StatementSync>;
+  private listCache = new Map<string, StatementSync>();
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    const p = (sql: string) => db.prepare(sql);
+    this.q = {
+      lastSeq: p(`SELECT coalesce(max(seq), 0) AS s FROM journal WHERE run = ?`),
+      insert: p(`INSERT INTO journal (run, seq, entry) VALUES (?, ?, ?)`),
+      read: p(`SELECT entry FROM journal WHERE run = ? AND seq > ? ORDER BY seq LIMIT ?`),
+      putIndex: p(`INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
+          graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
+          started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
+          summary = excluded.summary, steps = excluded.steps`),
+      getIndex: p(`SELECT * FROM runs WHERE run = ?`),
+      claim: p(`INSERT INTO start_keys (scope, key, run) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`),
+      claimed: p(`SELECT run FROM start_keys WHERE scope = ? AND key = ?`),
+      putBlob: p(`INSERT INTO blobs (id, bytes, data) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`),
+      getBlob: p(`SELECT data FROM blobs WHERE id = ?`),
+      getState: p(`SELECT field, value FROM shared_state WHERE scope = ? AND workflow = ?`),
+      setState: p(`INSERT INTO shared_state (scope, workflow, field, value) VALUES (?, ?, ?, ?)
+        ON CONFLICT DO UPDATE SET value = excluded.value`),
+    };
+  }
+
+  async append(run: RunId, entries: NewEntry[], expectSeq: number): Promise<number> {
+    // Serialize before the transaction: a value JSON can't hold fails here, with nothing written.
+    const rows = entries.map((e, i) => JSON.stringify({ seq: expectSeq + 1 + i, ...e }));
+    return tx(this.db, () => {
+      const actual = (this.q.lastSeq!.get(run) as { s: number }).s;
+      if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
+      for (let i = 0; i < rows.length; i++) this.q.insert!.run(run, expectSeq + 1 + i, rows[i]!);
+      return expectSeq + rows.length;
+    });
+  }
+
+  async read(run: RunId, afterSeq = 0, limit?: number): Promise<JournalEntry[]> {
+    const rows = this.q.read!.all(run, afterSeq, limit ?? -1) as Array<{ entry: string }>;
+    const out = new Array<JournalEntry>(rows.length);
+    for (let i = 0; i < rows.length; i++) out[i] = JSON.parse(rows[i]!.entry) as JournalEntry;
+    return out;
+  }
+
+  async lastSeq(run: RunId): Promise<number> {
+    return (this.q.lastSeq!.get(run) as { s: number }).s;
+  }
+
+  async putIndex(r: RunIndexRow): Promise<void> {
+    this.q.putIndex!.run(
+      r.run, r.scope, r.workflow, r.graphVersion, r.status, r.status === "failed" ? 1 : 0,
+      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps,
+    );
+  }
+
+  async getIndex(run: RunId): Promise<RunIndexRow | undefined> {
+    const row = this.q.getIndex!.get(run) as Row | undefined;
+    return row && toIndexRow(row);
+  }
+
+  async listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
+    const built = buildListQuery(q, () => "?");
+    let stmt = this.listCache.get(built.sql);
+    if (!stmt) {
+      stmt = this.db.prepare(built.sql);
+      if (this.listCache.size > 64) this.listCache.clear();
+      this.listCache.set(built.sql, stmt);
+    }
+    const rows = (stmt.all(...(built.params as Array<string | number>)) as Row[]).map(toIndexRow);
+    return built.page(rows);
+  }
+
+  async claimStartKey(scope: string, startKey: string, run: RunId): Promise<RunId> {
+    this.q.claim!.run(scope, startKey, run);
+    return (this.q.claimed!.get(scope, startKey) as { run: string }).run;
+  }
+
+  async putBlob(data: Uint8Array): Promise<BlobRef> {
+    const id = `sha256:${createHash("sha256").update(data).digest("hex")}`;
+    this.q.putBlob!.run(id, data.byteLength, data);
+    return { blob: id, bytes: data.byteLength };
+  }
+
+  async getBlob(ref: BlobRef): Promise<Uint8Array> {
+    const row = this.q.getBlob!.get(ref.blob) as { data: Uint8Array } | undefined;
+    if (!row) throw new Error(`no blob ${ref.blob}`);
+    return row.data;
+  }
+
+  async getSharedState(scope: string, workflow: string): Promise<Record<string, Json>> {
+    const out: Record<string, Json> = {};
+    for (const r of this.q.getState!.all(scope, workflow) as Array<{ field: string; value: string }>) {
+      out[r.field] = JSON.parse(r.value) as Json;
+    }
+    return out;
+  }
+
+  async setSharedState(scope: string, workflow: string, field: string, value: Json): Promise<void> {
+    this.q.setState!.run(scope, workflow, field, JSON.stringify(value));
+  }
+}
+
+function toIndexRow(r: Row): RunIndexRow {
+  const out: RunIndexRow = {
+    run: r.run as string,
+    scope: r.scope as string,
+    workflow: r.workflow as string,
+    graphVersion: r.graph_version as string,
+    status: r.status as RunStatus,
+    startedAt: Number(r.started_at),
+    updatedAt: Number(r.updated_at),
+    steps: Number(r.steps),
+  };
+  if (r.ended_at != null) out.endedAt = Number(r.ended_at);
+  if (r.summary != null) out.summary = r.summary as string;
+  return out;
+}
+
+// ---------- listRuns: keyset paging, shared shape with the Postgres store ----------
+
+interface Cursor {
+  f?: 0 | 1; // failedFirst only: the last row's failed flag
+  t: number; // its startedAt
+  r: string; // its run id
+}
+
+/** The SQL for one page, newest first (failed first when asked), with `?` or `$n` placeholders. */
+export function buildListQuery(q: ListRunsQuery, ph: (n: number) => string) {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const p = (v: unknown) => ph(params.push(v));
+  if (q.scope !== undefined) where.push(`scope = ${p(q.scope)}`);
+  if (q.workflow !== undefined) where.push(`workflow = ${p(q.workflow)}`);
+  if (q.status && q.status.length > 0) where.push(`status IN (${q.status.map((s) => p(s)).join(", ")})`);
+  if (q.before !== undefined) where.push(`started_at < ${p(q.before)}`);
+  const ff = q.failedFirst === true;
+  if (q.cursor) {
+    const c = decodeCursor(q.cursor);
+    if (ff) where.push(`(failed, started_at, run) < (${p(c.f ?? 0)}, ${p(c.t)}, ${p(c.r)})`);
+    else where.push(`(started_at, run) < (${p(c.t)}, ${p(c.r)})`);
+  }
+  const limit = Math.min(Math.max(Math.trunc(q.limit ?? 50), 1), 500);
+  const sql =
+    `SELECT run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps FROM runs` +
+    (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
+    ` ORDER BY ${ff ? "failed DESC, " : ""}started_at DESC, run DESC LIMIT ${p(limit + 1)}`;
+  return {
+    sql,
+    params,
+    page(rows: RunIndexRow[]): { runs: RunIndexRow[]; cursor?: string } {
+      if (rows.length <= limit) return { runs: rows };
+      const runs = rows.slice(0, limit);
+      const last = runs[runs.length - 1]!;
+      const c: Cursor = { t: last.startedAt, r: last.run };
+      if (ff) c.f = last.status === "failed" ? 1 : 0;
+      return { runs, cursor: Buffer.from(JSON.stringify(c)).toString("base64url") };
+    },
+  };
+}
+
+function decodeCursor(s: string): Cursor {
+  try {
+    const c = JSON.parse(Buffer.from(s, "base64url").toString("utf8")) as Cursor;
+    if (typeof c.t === "number" && typeof c.r === "string") return c;
+  } catch {
+    // fall through
+  }
+  throw new Error(`bad cursor: ${s}`);
+}
+
+// ---------- the timer: a wakes table, polled ----------
+
+export class SqliteTimer implements PollingTimer {
+  private db: DatabaseSync;
+  private clock: Clock;
+  private redeliverMs: number;
+  private q: Record<string, StatementSync>;
+  private loops = new Set<{ kick(at: number): void; stop(): void }>();
+
+  constructor(db: DatabaseSync, clock: Clock, redeliverMs: number) {
+    this.db = db;
+    this.clock = clock;
+    this.redeliverMs = redeliverMs;
+    this.q = {
+      set: db.prepare(`INSERT INTO wakes (run, at, claim) VALUES (?, ?, NULL)
+        ON CONFLICT (run) DO UPDATE SET at = excluded.at, claim = NULL`),
+      clear: db.prepare(`DELETE FROM wakes WHERE run = ?`),
+      // Claiming pushes the wake forward by redeliverMs: if this process dies before onWake finishes, it comes again.
+      claim: db.prepare(`UPDATE wakes SET at = ?, claim = ? WHERE run IN (
+        SELECT run FROM wakes WHERE at <= ? ORDER BY at LIMIT 256) RETURNING run`),
+      done: db.prepare(`DELETE FROM wakes WHERE run = ? AND claim = ?`),
+      next: db.prepare(`SELECT min(at) AS at FROM wakes`),
+    };
+  }
+
+  async wakeAt(run: RunId, at: number): Promise<void> {
+    this.q.set!.run(run, Math.ceil(at));
+    for (const l of this.loops) l.kick(at);
+  }
+
+  async clear(run: RunId): Promise<void> {
+    this.q.clear!.run(run);
+  }
+
+  start(onWake: (run: RunId) => void | Promise<void>, everyMs = 250): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let dueAt = Infinity;
+    let stopped = false;
+    const schedule = (at: number) => {
+      if (stopped) return;
+      const at2 = Math.min(at, Date.now() + everyMs);
+      if (timer && at2 >= dueAt) return;
+      if (timer) clearTimeout(timer);
+      dueAt = at2;
+      timer = setTimeout(tick, Math.max(0, at2 - Date.now()));
+      timer.unref?.();
+    };
+    const tick = () => {
+      timer = undefined;
+      dueAt = Infinity;
+      if (stopped) return;
+      try {
+        const now = this.clock.now();
+        const claim = randomUUID();
+        const runs = this.q.claim!.all(now + this.redeliverMs, claim, now) as Array<{ run: string }>;
+        for (const { run } of runs) {
+          Promise.resolve()
+            .then(() => onWake(run))
+            .then(
+              () => {
+                if (this.db.isOpen) this.q.done!.run(run, claim);
+              },
+              () => {}, // stays claimed: it comes again after redeliverMs
+            );
+        }
+        const next = (this.q.next!.get() as { at: number | null }).at;
+        // A full batch means more are due now.
+        schedule(runs.length === 256 ? Date.now() : next == null ? Infinity : Date.now() + (next - this.clock.now()));
+      } catch {
+        if (this.db.isOpen) schedule(Date.now() + everyMs);
+      }
+    };
+    const loop = {
+      kick: (at: number) => schedule(Date.now() + (at - this.clock.now())),
+      stop: () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        this.loops.delete(loop);
+      },
+    };
+    this.loops.add(loop);
+    schedule(Date.now());
+    return loop.stop;
+  }
+
+  stopAll(): void {
+    for (const l of [...this.loops]) l.stop();
+  }
+}
+
+// ---------- the lock: a lease row per run, renewed while held ----------
+
+export class SqliteLock implements Lock {
+  private leaseMs: number;
+  private q: Record<string, StatementSync>;
+  private tails = new Map<string, Promise<void>>();
+  private db: DatabaseSync;
+
+  constructor(db: DatabaseSync, leaseMs: number) {
+    this.db = db;
+    this.leaseMs = leaseMs;
+    this.q = {
+      take: db.prepare(`INSERT INTO leases (name, owner, expires) VALUES (?, ?, ?)
+        ON CONFLICT (name) DO UPDATE SET owner = excluded.owner, expires = excluded.expires
+        WHERE leases.expires <= ?`),
+      renew: db.prepare(`UPDATE leases SET expires = ? WHERE name = ? AND owner = ?`),
+      drop: db.prepare(`DELETE FROM leases WHERE name = ? AND owner = ?`),
+    };
+  }
+
+  async withRun<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
+    // In this process, writers queue in order; only the queue's head competes for the lease row.
+    const prev = this.tails.get(run) ?? Promise.resolve();
+    let done!: () => void;
+    const tail = prev.then(() => new Promise<void>((r) => (done = r)));
+    this.tails.set(run, tail);
+    await prev;
+    try {
+      return await this.hold(run, fn);
+    } finally {
+      done();
+      if (this.tails.get(run) === tail) this.tails.delete(run);
+    }
+  }
+
+  private async hold<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
+    const name = `run:${run}`;
+    const owner = `${process.pid}:${randomUUID()}`;
+    // Lease times are wall-clock: they must agree between processes, whatever clock the engine was given.
+    for (let wait = 1; ; wait = Math.min(wait * 2, 25)) {
+      const now = Date.now();
+      if (this.q.take!.run(name, owner, now + this.leaseMs, now).changes === 1) break;
+      await sleep(wait);
+    }
+    const renew = setInterval(() => {
+      try {
+        if (this.db.isOpen) this.q.renew!.run(Date.now() + this.leaseMs, name, owner);
+      } catch {
+        // busy for longer than busy_timeout: try again next tick, the lease still has two thirds left
+      }
+    }, Math.max(1, Math.floor(this.leaseMs / 3)));
+    renew.unref?.();
+    try {
+      return await fn();
+    } finally {
+      clearInterval(renew);
+      if (this.db.isOpen) this.q.drop!.run(name, owner);
+    }
+  }
+
+  /** Wait for every holder in this process to finish (close() calls it). */
+  async drain(): Promise<void> {
+    await Promise.all([...this.tails.values()]);
+  }
+}
+
+// ---------- the limiter: slots and starts tables, counted in one write transaction ----------
+
+export class SqliteLimiter implements Limiter {
+  private db: DatabaseSync;
+  private clock: Clock;
+  private limits: LimitConfig;
+  private slotTtlMs: number;
+  private busyRetryMs: number;
+  private q: Record<string, StatementSync>;
+
+  constructor(db: DatabaseSync, clock: Clock, limits: LimitConfig, slotTtlMs: number, busyRetryMs: number) {
+    this.db = db;
+    this.clock = clock;
+    this.limits = limits;
+    this.slotTtlMs = slotTtlMs;
+    this.busyRetryMs = busyRetryMs;
+    this.q = {
+      expireSlots: db.prepare(`DELETE FROM limiter_slots WHERE scope = ? AND type = ? AND expires <= ?`),
+      countSlots: db.prepare(`SELECT count(*) AS n FROM limiter_slots WHERE scope = ? AND type = ?`),
+      addSlot: db.prepare(`INSERT INTO limiter_slots (scope, type, id, expires) VALUES (?, ?, ?, ?)`),
+      dropSlot: db.prepare(`DELETE FROM limiter_slots WHERE scope = ? AND type = ? AND id = ?`),
+      expireStarts: db.prepare(`DELETE FROM limiter_starts WHERE scope = ? AND type = ? AND at <= ?`),
+      countStarts: db.prepare(`SELECT count(*) AS n, min(at) AS first FROM limiter_starts WHERE scope = ? AND type = ?`),
+      addStart: db.prepare(`INSERT INTO limiter_starts (scope, type, at) VALUES (?, ?, ?)`),
+    };
+  }
+
+  async acquire(scope: string, nodeType: string) {
+    const lim = this.limits[nodeType] ?? this.limits["*"];
+    const conc = lim?.concurrent;
+    const rate = lim?.perMinute;
+    if (conc == null && rate == null) return { ok: true as const, release: async () => {} };
+    const now = this.clock.now();
+    const id = randomUUID();
+    const res = tx(this.db, (): { ok: false; retryAt: number } | null => {
+      let retryAt = 0;
+      if (conc != null) {
+        this.q.expireSlots!.run(scope, nodeType, now);
+        const n = (this.q.countSlots!.get(scope, nodeType) as { n: number }).n;
+        if (n >= conc) retryAt = now + this.busyRetryMs;
+      }
+      if (rate != null) {
+        this.q.expireStarts!.run(scope, nodeType, now - 60_000);
+        const s = this.q.countStarts!.get(scope, nodeType) as { n: number; first: number | null };
+        if (s.n >= rate) retryAt = Math.max(retryAt, (s.first ?? now) + 60_000);
+      }
+      if (retryAt > 0) return { ok: false, retryAt };
+      if (conc != null) this.q.addSlot!.run(scope, nodeType, id, now + this.slotTtlMs);
+      if (rate != null) this.q.addStart!.run(scope, nodeType, now);
+      return null;
+    });
+    if (res) return res;
+    let released = conc == null;
+    return {
+      ok: true as const,
+      release: async () => {
+        if (released) return;
+        released = true;
+        if (this.db.isOpen) this.q.dropSlot!.run(scope, nodeType, id);
+      },
+    };
+  }
+}
