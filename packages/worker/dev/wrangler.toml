@@ -1,0 +1,12 @@
+# Local only (`wrangler dev --local`, never deployed): a stand-in for Spacesheep's Worker, `spacesheep-app`.
+# It serves GraphSteps (the engine's HOST) from core's canned host, and proxies /v1/* to the engine's Engine entrypoint
+# as Spacesheep does, so the engine can be driven over HTTP. See dev/README.md.
+name = "spacesheep-app"
+main = "stub-host.ts"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine"
+entrypoint = "Engine"
+
