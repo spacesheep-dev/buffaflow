@@ -93,7 +93,12 @@ export function Page(p: {
   const body = useRef<HTMLElement>(null);
   useEffect(() => {
     const at = deepActive();
-    if (!at || !root.current?.contains(at)) body.current?.focus({ preventScroll: true });
+    const el = body.current;
+    if (!el || (at && root.current?.contains(at))) return;
+    // no ring for focus the page gave itself: it shows when Tab brings focus here
+    el.dataset.quiet = "";
+    el.addEventListener("blur", () => delete el.dataset.quiet, { once: true });
+    el.focus({ preventScroll: true });
   }, []);
   return (
     <div class={`ge page${p.phone ? " phone" : ""}`} data-theme={p.theme} ref={root} onKeyDown={p.onKey}>
