@@ -53,9 +53,10 @@ async function open(page: Page, engine: string, theme: string, hash = "", settle
   }
 }
 
+/** The failed run to show: "Release notes" (design B's run) when there is one, else the first failed. */
 const failedRunId = async (): Promise<string> => {
-  const r = (await (await fetch(`${base}/v1/runs?failedFirst=1&limit=1`)).json()) as { runs: Array<{ run: string }> };
-  return r.runs[0]!.run;
+  const r = (await (await fetch(`${base}/v1/runs?status=failed&limit=50`)).json()) as { runs: Array<{ run: string; workflow?: string }> };
+  return (r.runs.find((x) => x.workflow === "Release notes") ?? r.runs[0]!).run;
 };
 const runOf = async (workflow: string, status = ""): Promise<string> => {
   for (let i = 0; i < 40; i++) {

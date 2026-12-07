@@ -1,0 +1,95 @@
+{
+ "workflow": "Release notes",
+ "input": {
+  "pr": 2342
+ },
+ "steps": {
+  "get_pr": {
+   "done": {
+    "outputs": {
+     "title": "Rename maker field",
+     "commits": 12
+    }
+   },
+   "delay": "180ms"
+  },
+  "list_commits": {
+   "done": {
+    "outputs": {
+     "commits": [
+      "Add maker type",
+      "Move fields",
+      "Fix label",
+      "Tests",
+      "Docs",
+      "Bump deps",
+      "Rename maker field",
+      "Lint",
+      "Migrations",
+      "Index",
+      "Types",
+      "Changelog"
+     ]
+    }
+   },
+   "delay": "600ms"
+  },
+  "summarise": {
+   "done": {
+    "outputs": {
+     "summary": "{{input.commit}}: a small change."
+    }
+   },
+   "delay": "2s"
+  },
+  "each_commit[6].summarise": [
+   {
+    "failed": {
+     "message": "Timed out after 60 s",
+     "retryable": true
+    }
+   },
+   {
+    "failed": {
+     "message": "Timed out after 60 s",
+     "retryable": true
+    }
+   },
+   {
+    "failed": {
+     "message": "Timed out after 60 s",
+     "retryable": true
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "summary": "Rename maker field: renames maker to owner."
+     }
+    },
+    "delay": "1s"
+   }
+  ],
+  "draft": {
+   "done": {
+    "outputs": {
+     "notes": "12 changes"
+    }
+   },
+   "delay": "800ms"
+  },
+  "ask": {
+   "wait": {
+    "on": "answer",
+    "timeout": "1d"
+   }
+  },
+  "post": {
+   "done": {
+    "outputs": {
+     "posted": true
+    }
+   }
+  }
+ }
+}
