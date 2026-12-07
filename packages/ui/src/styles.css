@@ -477,3 +477,9 @@ a.more{display:block;text-decoration:none;color:var(--brand-text);font-weight:60
 .ge.phone .kindtag{margin-top:0}
 @media (prefers-reduced-motion:reduce){.nav-i kbd{transition:none}}
 .truncnote{padding:7px 20px;font-size:12.5px;background:var(--warn-tint);color:var(--warn-text);border-bottom:1px solid var(--warn-border)}
+
+/* said to screen readers, not drawn */
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.pbody:focus-visible{outline:2px solid var(--brand-text);outline-offset:-2px}
+.pbody[data-quiet]:focus-visible{outline:none}
+.wf:focus-visible{outline:2px solid var(--brand-text);outline-offset:-2px}

@@ -72,6 +72,22 @@ export function railTime(r: RunIndexRow, now: number): string {
 
 export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", waiting: "Waiting", done: "Done", failed: "Failed", cancelled: "Cancelled" };
 
+const STEP_WORD: Record<StepView["status"], string> = {
+  done: "Done",
+  failed: "Failed",
+  timed_out: "Timed out",
+  waiting: "Waiting",
+  running: "Running",
+  not_run: "Not run",
+  skipped: "Skipped",
+  cancelled: "Stopped",
+};
+
+/** A run's or step's status in words, for what only a colour shows (said to screen readers). */
+export function statusWord(status: RunStatus | StepView["status"]): string {
+  return (STATUS_LABEL as Record<string, string>)[status] ?? STEP_WORD[status as StepView["status"]] ?? status;
+}
+
 /** One meaning, one look: the CSS state class for a run or step status. */
 export function stateClass(status: RunStatus | StepView["status"]): string {
   switch (status) {
