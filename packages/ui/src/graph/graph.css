@@ -103,7 +103,7 @@
 .gc-mini canvas{width:100%;height:100%;display:block}
 .gc-mini-v{position:absolute;border:1.5px solid var(--brand);background:var(--brand-tint);opacity:.55;border-radius:2px;pointer-events:none;left:0;top:0}
 .gc.has-side .gc-mini{right:330px}
-.gc.all-in .gc-mini,.gc.no-map .gc-mini{visibility:hidden}
+.gc.all-in .gc-mini,.gc.no-map .gc-mini,.gc.covers:not(.map-on) .gc-mini{visibility:hidden}
 .gc-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--text-subtle);pointer-events:none;text-align:center;padding:20px}
 
 /* the add-node list and the problems list */
@@ -144,7 +144,7 @@
 
 /* phone: look, don't edit */
 .gc.phone .gc-mini{width:112px;height:72px;bottom:74px}
-.gc.phone .gc-zoom .map[aria-pressed="true"]{background:var(--brand-tint);color:var(--brand-text)}
+.gc-zoom .map[aria-pressed="true"]{background:var(--brand-tint);color:var(--brand-text)}
 .gc-zoom .map{border-left:1px solid var(--border-soft)}
 .gc.phone .gc-legend{display:none}
 .gc.phone .gc-zoom .btn{height:44px;min-width:44px}

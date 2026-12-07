@@ -166,6 +166,14 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const mini = useRef<HTMLCanvasElement>(null);
   const miniV = useRef<HTMLDivElement>(null);
   const miniMap = useRef({ s: 1, ox: 0, oy: 0 });
+  const miniBox = useRef({ l: 0, t: 0, r: 0, b: 0 }); // where the map sits in the canvas
+  const mapBtn = useRef<HTMLButtonElement>(null);
+  /** The map button's answer, once it has been pressed. Until then: closed on a phone, and on a desktop open unless it would cover a node. */
+  const [mapAsk, setMapAsk] = useState<boolean | undefined>();
+  const mapRef = useRef(mapAsk);
+  mapRef.current = mapAsk;
+  const phoneRef = useRef(p.phone);
+  phoneRef.current = p.phone;
   const tf = useRef({ x: 0, y: 0, k: 1 });
   const moved = useRef(false); // has the person panned or zoomed: then a resize leaves the view alone
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -190,8 +198,25 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const b = viewRef.current.bounds;
     const allIn = b.x * t.k + t.x >= 0 && b.y * t.k + t.y >= 0 && (b.x + b.w) * t.k + t.x <= el.clientWidth && (b.y + b.h) * t.k + t.y <= el.clientHeight;
     if (allIn !== el.classList.contains("all-in")) el.classList.toggle("all-in", allIn);
+    // and over a node it is in the way: there it waits behind the Map button
+    const mb = miniBox.current;
+    let covers = false;
+    if (!allIn && mapRef.current === undefined)
+      for (const n of viewRef.current.nodes) {
+        const x = n.x * t.k + t.x;
+        const y = n.y * t.k + t.y;
+        if (x < mb.r && y < mb.b && x + n.w * t.k > mb.l && y + n.h * t.k > mb.t) {
+          covers = true;
+          break;
+        }
+      }
+    if (covers !== el.classList.contains("covers")) el.classList.toggle("covers", covers);
+    const open = String(mapRef.current ?? (!phoneRef.current && !covers));
+    if (mapBtn.current && mapBtn.current.getAttribute("aria-pressed") !== open) mapBtn.current.setAttribute("aria-pressed", open);
   }, []);
-  /** A layer of its own while it moves (no repaint per frame), given back after, so text is sharp at any zoom. */
+  /**
+   * A layer of its own while it moves (no repaint per frame), given back after, so text is sharp at any zoom.
+   */
   const moving = useCallback(() => {
     const el = root.current;
     if (!el) return;
@@ -273,11 +298,16 @@ export function GraphCanvas(p: GraphCanvasProps) {
     return { x: (cx - r.left - t.x) / t.k, y: (cy - r.top - t.y) / t.k };
   };
 
+  const placeMini = () => {
+    const m = mini.current?.parentElement;
+    if (m) miniBox.current = { l: m.offsetLeft, t: m.offsetTop, r: m.offsetLeft + m.offsetWidth, b: m.offsetTop + m.offsetHeight };
+  };
   // the size it has: for the first layout, and to keep the graph in view until the person moves it
   useLayoutEffect(() => {
     const el = root.current!;
     const measure = () => {
       if (!el.clientWidth || !el.clientHeight) return;
+      placeMini();
       const pad = padOf(el);
       setRoom((r) => r ?? { w: (widthOf(el) - pad * 2) / READABLE_K, h: (heightOf(el) - PAD_Y * 2) / READABLE_K });
       if (moved.current) paint();
@@ -300,15 +330,14 @@ export function GraphCanvas(p: GraphCanvasProps) {
 
   // the minimap: every node as a dot of its colour
   const miniSig = useRef<unknown[]>([]);
-  /** On a phone the map starts closed, behind its button: the screen is the graph's. */
-  const [map, setMap] = useState(!p.phone);
   useLayoutEffect(() => {
     const c = mini.current;
     const el = root.current;
     if (!c || !el) return;
+    placeMini();
     const theme = (el.closest("[data-theme]") as HTMLElement | null)?.dataset.theme;
     const sig = [view, p.states, theme, c.clientWidth];
-    if (sig.every((v, i) => v === miniSig.current[i])) return;
+    if (sig.every((v, i) => v === miniSig.current[i])) return paint();
     miniSig.current = sig;
     const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     const W = c.clientWidth;
@@ -651,7 +680,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     return [...out];
   }, [still]);
 
-  const cls = `gc ${mode}${p.phone ? " phone" : ""}${map ? "" : " no-map"}${link ? " linking" : ""}${side ? " has-side" : ""}`;
+  const cls = `gc ${mode}${p.phone ? " phone" : ""}${mapAsk ? " map-on" : mapAsk === false || p.phone ? " no-map" : ""}${link ? " linking" : ""}${side ? " has-side" : ""}`;
 
   return (
     <div
@@ -798,11 +827,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
         <button class="btn" onClick={fit} title="Fit (F)">
           Fit
         </button>
-        {p.phone && (
-          <button class="btn map" onClick={() => setMap((m) => !m)} aria-pressed={map} aria-label={map ? "Hide the map" : "Show the map"}>
-            Map
-          </button>
-        )}
+        <button class="btn map" ref={mapBtn} onClick={(e) => setMapAsk((e.currentTarget as HTMLElement).getAttribute("aria-pressed") !== "true")} title="A small map of the whole graph">
+          Map
+        </button>
       </div>
       <div class="gc-mini" aria-hidden="true">
         <canvas ref={mini} />
