@@ -3,6 +3,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   ConflictError,
+  apply,
+  indexRowOf,
   type BlobRef,
   type Clock,
   type JournalEntry,
@@ -95,6 +97,13 @@ export interface PostgresOptions {
   busyRetryMs?: number;
   /** Use LISTEN/NOTIFY to hear wakes and lock releases from other processes at once. Default true. */
   listen?: boolean;
+  /**
+   * An append marks its run as dirty, on the head row it moves anyway (no extra write). Opening looks at every
+   * dirty run, and so does a sweep every `sweepMs` (default 30s; 0: only on open): a run whose index row stands for
+   * the whole journal is cleaned, and one whose row is behind (a crash between an append and its index write) has
+   * its row rebuilt from the journal. So no row stays wrong for good, and nobody has to touch the run.
+   */
+  sweepMs?: number;
 }
 
 export interface PollingTimer extends Timer {
@@ -112,6 +121,8 @@ export interface PostgresBackend {
 }
 
 const systemClock: Clock = { now: () => Date.now() };
+/** A sweep leaves alone a run this process appended to this recently: its own index write is on its way. */
+const SWEEP_QUIET_MS = 5000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function quoteIdent(s: string): string {
@@ -121,12 +132,16 @@ function quoteIdent(s: string): string {
 function schemaSql(s: string): string {
   return `
 CREATE SCHEMA IF NOT EXISTS ${s};
-CREATE TABLE IF NOT EXISTS ${s}.heads (run text PRIMARY KEY, last_seq integer NOT NULL);
+CREATE TABLE IF NOT EXISTS ${s}.heads (run text PRIMARY KEY, last_seq integer NOT NULL, dirty smallint NOT NULL DEFAULT 0);
+ALTER TABLE ${s}.heads ADD COLUMN IF NOT EXISTS dirty smallint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS heads_dirty ON ${s}.heads (run) WHERE dirty = 1;
 CREATE TABLE IF NOT EXISTS ${s}.journal (run text NOT NULL, seq integer NOT NULL, entry text NOT NULL, PRIMARY KEY (run, seq));
 CREATE TABLE IF NOT EXISTS ${s}.runs (
   run text PRIMARY KEY, scope text NOT NULL, workflow text NOT NULL, graph_version text NOT NULL,
   status text NOT NULL, failed smallint NOT NULL, started_at double precision NOT NULL,
-  updated_at double precision NOT NULL, ended_at double precision, summary text, steps integer NOT NULL);
+  updated_at double precision NOT NULL, ended_at double precision, summary text, steps integer NOT NULL,
+  seq integer NOT NULL DEFAULT 0);
+ALTER TABLE ${s}.runs ADD COLUMN IF NOT EXISTS seq integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS runs_by_start ON ${s}.runs (started_at DESC, run DESC);
 CREATE INDEX IF NOT EXISTS runs_by_failed ON ${s}.runs (failed DESC, started_at DESC, run DESC);
 CREATE INDEX IF NOT EXISTS runs_by_scope ON ${s}.runs (scope, started_at DESC, run DESC);
@@ -164,6 +179,16 @@ export async function openPostgres(driver: PgDriver, opts: PostgresOptions = {})
   const lock = new PgLock(driver, schema, opts.leaseMs ?? 10_000, events);
   const limiter = new PgLimiter(driver, schema, clock, opts.limits ?? {}, opts.slotTtlMs ?? 15 * 60_000, opts.busyRetryMs ?? 1000);
   let closed = false;
+  let sweepingNow: Promise<unknown> | undefined;
+  const sweep = (quietMs: number): Promise<unknown> =>
+    (sweepingNow ??= store
+      .reconcile(quietMs)
+      .catch(() => {}) // the database is away: the rows stay marked for the next sweep or open
+      .finally(() => (sweepingNow = undefined)));
+  await sweep(0);
+  const sweepMs = opts.sweepMs ?? 30_000;
+  const sweeping = sweepMs > 0 ? setInterval(() => void (closed || sweep(SWEEP_QUIET_MS)), sweepMs) : undefined;
+  (sweeping as { unref?: () => void } | undefined)?.unref?.();
   return {
     store,
     timer,
@@ -172,6 +197,8 @@ export async function openPostgres(driver: PgDriver, opts: PostgresOptions = {})
     async close() {
       if (closed) return;
       closed = true;
+      clearInterval(sweeping);
+      await sweepingNow;
       timer.stopAll();
       await lock.drain();
       await events.stop();
@@ -219,9 +246,18 @@ type Row = Record<string, unknown>;
 export class PgRunStore implements RunStore {
   private db: PgDriver;
   private s: string;
+  /** The journal's last seq per run as this process last saw it: the seq an index row stands for. */
+  private known = new Map<RunId, number>();
+  /** When this process last appended to a run (wall clock). */
+  private appendedAt = new Map<RunId, number>();
   constructor(db: PgDriver, schema: string) {
     this.db = db;
     this.s = schema;
+  }
+
+  private know(run: RunId, seq: number): void {
+    if (this.known.size > 50_000) this.known.clear();
+    this.known.set(run, seq);
   }
 
   async append(run: RunId, entries: NewEntry[], expectSeq: number): Promise<number> {
@@ -237,9 +273,10 @@ export class PgRunStore implements RunStore {
     // row lock it takes makes a racing writer wait, then match no row; a first append inserts the head instead.
     const head =
       expectSeq === 0
-        ? `INSERT INTO ${s}.heads (run, last_seq) VALUES ($1, $2::int) ON CONFLICT DO NOTHING RETURNING run`
-        : `UPDATE ${s}.heads SET last_seq = $2::int WHERE run = $1 AND last_seq = $3::int RETURNING run`;
+        ? `INSERT INTO ${s}.heads (run, last_seq, dirty) VALUES ($1, $2::int, 1) ON CONFLICT DO NOTHING RETURNING run`
+        : `UPDATE ${s}.heads SET last_seq = $2::int, dirty = 1 WHERE run = $1 AND last_seq = $3::int RETURNING run`;
     const r = await this.db.query<{ n: number }>(
+      // The head is marked dirty as it moves: the run's index row is now behind the journal until its next write.
       `WITH h AS (${head}), ins AS (
          INSERT INTO ${s}.journal (run, seq, entry)
          SELECT h.run, $3::int + t.o::int, t.e FROM h, unnest($4::text[]) WITH ORDINALITY AS t(e, o) RETURNING 1)
@@ -247,6 +284,9 @@ export class PgRunStore implements RunStore {
       [run, last, expectSeq, rows],
     );
     if (r.rows[0]!.n !== rows.length) throw new ConflictError(run, expectSeq, await this.lastSeq(run));
+    this.know(run, last);
+    if (this.appendedAt.size > 50_000) this.appendedAt.clear();
+    this.appendedAt.set(run, Date.now());
     return last;
   }
 
@@ -263,28 +303,76 @@ export class PgRunStore implements RunStore {
 
   async lastSeq(run: RunId): Promise<number> {
     const r = await this.db.query<{ last_seq: number }>(`SELECT last_seq FROM ${this.s}.heads WHERE run = $1`, [run]);
-    return r.rows[0]?.last_seq ?? 0;
+    const seq = r.rows[0]?.last_seq ?? 0;
+    this.know(run, seq);
+    return seq;
   }
 
   async putIndex(x: RunIndexRow): Promise<void> {
-    // The usual change (a step went by) touches no indexed column: say so, and the five indexes are left alone.
-    const touched = await this.db.query(
-      `UPDATE ${this.s}.runs SET updated_at = $1, ended_at = $2, summary = $3, steps = $4
-       WHERE run = $5 AND scope = $6 AND workflow = $7 AND graph_version = $8 AND status = $9 AND started_at = $10
-       RETURNING run`,
-      [x.updatedAt, x.endedAt ?? null, x.summary ?? null, x.steps, x.run, x.scope, x.workflow, x.graphVersion, x.status, x.startedAt],
-    );
-    if (touched.rows.length) return;
+    await this.writeIndex(x, this.known.get(x.run) ?? (await this.lastSeq(x.run)));
+  }
+
+  /** Write a row that stands for the journal up to `seq`. It never replaces a row that stands for more. */
+  private async writeIndex(x: RunIndexRow, seq: number): Promise<void> {
+    const s = this.s;
+    // One statement. Columns whose value doesn't change cost Postgres no index work (a heap-only update), so there
+    // is no narrower form to try first: measured on PGlite, that was slower.
     await this.db.query(
-      `INSERT INTO ${this.s}.runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `INSERT INTO ${s}.runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::int)
        ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
          graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
          started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-         summary = excluded.summary, steps = excluded.steps`,
+         summary = excluded.summary, steps = excluded.steps, seq = excluded.seq
+       WHERE ${s}.runs.seq <= excluded.seq`,
       [x.run, x.scope, x.workflow, x.graphVersion, x.status, x.status === "failed" ? 1 : 0, x.startedAt, x.updatedAt,
-        x.endedAt ?? null, x.summary ?? null, x.steps],
+        x.endedAt ?? null, x.summary ?? null, x.steps, seq],
     );
+  }
+
+  /**
+   * Look at every dirty run (openPostgres calls this, then every `sweepMs`). Its index row stands for the whole
+   * journal: clean it. Its row is behind or missing (a crash between an append and its index write): rebuild the
+   * row from the journal. `quietMs`: leave a behind run alone if this process appended to it that recently.
+   * Returns how many rows it rebuilt.
+   */
+  async reconcile(quietMs = 0): Promise<number> {
+    const s = this.s;
+    const dirty = await this.db.query<{ run: string; last_seq: number; seq: number | null }>(
+      `SELECT h.run, h.last_seq, r.seq FROM ${s}.heads h LEFT JOIN ${s}.runs r ON r.run = h.run WHERE h.dirty = 1`,
+    );
+    // Clean only if the journal is still where we saw it: an append meanwhile keeps the run dirty.
+    const clean = (run: string, at: number) =>
+      this.db.query(`UPDATE ${s}.heads SET dirty = 0 WHERE run = $1 AND last_seq = $2::int AND dirty = 1`, [run, at]);
+    const now = Date.now();
+    let mended = 0;
+    for (const d of dirty.rows) {
+      if (d.seq !== null && d.seq >= d.last_seq) {
+        await clean(d.run, d.last_seq);
+        continue;
+      }
+      if (quietMs > 0 && now - (this.appendedAt.get(d.run) ?? -Infinity) < quietMs) continue;
+      let seq = 0;
+      try {
+        let st: ReturnType<typeof apply> | undefined;
+        for (;;) {
+          const page = await this.read(d.run, seq, 2000);
+          if (!page.length) break;
+          for (const e of page) {
+            st = apply(st, e);
+            seq = e.seq;
+          }
+        }
+        if (st) {
+          await this.writeIndex(indexRowOf(st), seq);
+          mended++;
+        }
+      } catch {
+        seq = d.last_seq; // not a journal this engine can read: there is no row to rebuild
+      }
+      await clean(d.run, seq);
+    }
+    return mended;
   }
 
   async getIndex(run: RunId): Promise<RunIndexRow | undefined> {
