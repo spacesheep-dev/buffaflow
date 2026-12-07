@@ -418,7 +418,7 @@ a.more{display:block;text-decoration:none;color:var(--brand-text);font-weight:60
 .timer.soon{color:var(--bad-text)}
 .choices{display:flex;gap:8px;flex-wrap:wrap}
 .ge.phone .dialog .hint{display:none}
-.ge.phone .scrim{place-items:stretch}
+.ge.phone .scrim{place-items:stretch;position:fixed;inset:0;z-index:40}
 .ge.phone .dialog.wide{width:100%;max-height:none;height:100%;border-radius:0;border:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
 .ge.phone .dialog.wide .row{margin-top:auto;position:sticky;bottom:0;background:var(--surface);padding-top:8px}
 .ge.page.phone .crumbs .crumb.up{display:inline}

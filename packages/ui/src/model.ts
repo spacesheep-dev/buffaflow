@@ -377,6 +377,21 @@ export function itemRanges(ns: number[]): string {
   return parts.join(", ");
 }
 
+/** A packed lane's items in its label, so lanes of the same size differ: "items 1–2", "items 3, 7, 11", long lists cut. */
+export function laneItems(items: number[]): string {
+  const s = [...items].sort((a, b) => a - b);
+  const run = s.every((n, i) => i === 0 || n === s[i - 1]! + 1);
+  const all = run ? `${s[0]}–${s.at(-1)}` : itemRanges(s);
+  if (all.length <= 18) return `items ${all}`;
+  const parts = all.split(", ");
+  let head = "";
+  for (const p of parts) {
+    if ((head ? `${head}, ${p}` : p).length > 14) break;
+    head = head ? `${head}, ${p}` : p;
+  }
+  return `items ${head}… (${s.length})`;
+}
+
 const shortType = (t: string) => t.replace(/^spacesheep\./, "");
 
 export function nodeLabel(nodes: GraphNode[], node: string): string {
@@ -444,7 +459,7 @@ export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
     for (const lane of lanes) {
       const status = lane.every((m) => m.status === "done") ? "done" : lane[0]!.status;
       const items = lane.map((m) => itemIndex(m.step)! + 1).sort((a, b) => a - b);
-      const name = items.length === 1 ? `${label} ${items[0]}` : `${label} · ${items.length} items`;
+      const name = items.length === 1 ? `${label} ${items[0]}` : `${label} · ${laneItems(items)}`;
       group.push({ key: lane[0]!.step, depth, label: name, hint: "", status, steps: lane, container: false, items });
     }
     group.sort((a, b) => span(a.steps[0]!)[0] - span(b.steps[0]!)[0]);
