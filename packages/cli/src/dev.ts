@@ -64,14 +64,8 @@ export async function startDev(args: Parsed, io: Io): Promise<DevServer> {
   });
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  // Due wakes: the runs file's timer when there is one (it outlives this process), else this process's own.
-  let stopTimer: () => void;
-  if (env.storedTimer) {
-    stopTimer = env.storedTimer.start(wake);
-  } else {
-    env.localTimer.start((run) => void wake(run).catch((e: unknown) => io.err(`wake ${run}: ${(e as Error).message}`)));
-    stopTimer = () => env.localTimer.stop();
-  }
+  // Due wakes come from the runs file's timer: a wake set by any process (a `run` that left) is found here.
+  const stopTimer = env.storedTimer.start(wake);
 
   // A run left running by a process that died has its step re-sent now, rather than at its attempt's deadline.
   void (async () => {

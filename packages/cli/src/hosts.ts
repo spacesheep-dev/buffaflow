@@ -1,9 +1,9 @@
 // Which host each run uses, so `resume`, `signal` and `dev` carry on with the stand-ins a run started with.
 // Kept in the runs file, in the CLI's own table (cli_runs): the journal itself doesn't name a host.
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { Graph, Host, NodeTypeInfo, RunId, StepRequest, StepResult } from "@graph-engine/core";
-import { memoryCounter, openHost, type CallCounter, type LocalHost } from "./host.ts";
+import { openHost, type CallCounter, type LocalHost } from "./host.ts";
 
 export interface RunHosts {
   get(run: RunId): string | undefined;
@@ -13,10 +13,8 @@ export interface RunHosts {
   close(): void;
 }
 
-/** Host specs per run in the SQLite file. "" means "no fixtures": every step fails with a hint. */
-export function sqliteRunHosts(path: string): RunHosts {
-  const db = new DatabaseSync(path, { timeout: 5000 });
-  db.exec("PRAGMA journal_mode = WAL");
+/** Host specs per run, in the runs file's own connection. "" means no fixtures: every host step answers done. */
+export function sqliteRunHosts(db: DatabaseSync): RunHosts {
   db.exec("CREATE TABLE IF NOT EXISTS cli_runs (run TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS cli_calls (key TEXT PRIMARY KEY, n INTEGER NOT NULL)");
   const bump = db.prepare("INSERT INTO cli_calls (key, n) VALUES (?, 1) ON CONFLICT(key) DO UPDATE SET n = n + 1 RETURNING n");
@@ -26,13 +24,8 @@ export function sqliteRunHosts(path: string): RunHosts {
     get: (run) => (get.get(run) as { host: string } | undefined)?.host,
     set: (run, host) => void set.run(run, host, Date.now()),
     counter: { next: (key) => (bump.get(key) as { n: number }).n },
-    close: () => db.close(),
+    close: () => {},
   };
-}
-
-export function memoryRunHosts(): RunHosts {
-  const map = new Map<RunId, string>();
-  return { get: (run) => map.get(run), set: (run, host) => void map.set(run, host), counter: memoryCounter(), close: () => {} };
 }
 
 /** A fixtures path made absolute, so a run started in one folder resumes from another. URLs stay as they are. */

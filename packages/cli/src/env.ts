@@ -1,8 +1,8 @@
 // The engine, wired for a laptop: a SQLite file (or memory), the CLI's hosts, a real clock.
 import { existsSync } from "node:fs";
-import type { Clock, EngineApi, EngineOptions, Ids, JournalEntry, Lock, RunId, RunStore, Timer } from "@graph-engine/core";
+import type { Clock, EngineApi, EngineOptions, Ids, JournalEntry, RunId, Timer } from "@graph-engine/core";
 import { openSqlite } from "@graph-engine/store-sqlite";
-import { memoryRunHosts, RoutingHost, sqliteRunHosts, type RunHosts } from "./hosts.ts";
+import { RoutingHost, sqliteRunHosts, type RunHosts } from "./hosts.ts";
 import { LocalTimer } from "./timer.ts";
 import { newRunId } from "./util.ts";
 
@@ -27,8 +27,8 @@ export interface Env {
   hosts: RoutingHost;
   ids: QueuedIds;
   clock: Clock;
-  /** The stored timer, for `dev`: start(onWake) drives wakes. Undefined in memory. */
-  storedTimer?: StoredTimer;
+  /** The runs file's timer, for `dev`: start(onWake) drives wakes. */
+  storedTimer: StoredTimer;
   /** Wakes kept in this process (memory, or alongside the stored timer). */
   localTimer: LocalTimer;
   /** Called with every append, for printing as it goes. */
@@ -63,66 +63,25 @@ type CreateEngine = (opts: EngineOptions) => EngineApi & { settled?: (run: RunId
 // A specifier in a variable, so this compiles before createEngine lands.
 const CORE = "@graph-engine/core";
 
-async function loadEngine(): Promise<{ createEngine: CreateEngine; memory: () => { store: RunStore; lock?: Lock } }> {
+async function loadEngine(): Promise<CreateEngine> {
   const core = (await import(CORE)) as Record<string, unknown>;
   const createEngine = core.createEngine as CreateEngine | undefined;
   if (typeof createEngine !== "function") throw new NotReadyError("the engine isn't built yet: @graph-engine/core has no createEngine");
-  const makeMemory = (core.createMemoryStore ?? core.memoryStore ?? core.MemoryStore) as unknown;
-  const memory = () => {
-    if (typeof makeMemory !== "function") throw new NotReadyError("@graph-engine/core has no memory store yet");
-    try {
-      return (makeMemory as () => RunStore)() as unknown as { store: RunStore; lock?: Lock };
-    } catch {
-      return new (makeMemory as new () => RunStore)() as unknown as { store: RunStore; lock?: Lock };
-    }
-  };
-  return { createEngine, memory };
-}
-
-/** One writer per run inside this process. */
-export function memoryLock(): Lock {
-  const tails = new Map<RunId, Promise<unknown>>();
-  return {
-    async withRun<T>(run: RunId, fn: () => Promise<T>): Promise<T> {
-      const before = tails.get(run) ?? Promise.resolve();
-      const result = before.then(fn, fn);
-      const tail = result.catch(() => {});
-      tails.set(run, tail);
-      try {
-        return await result;
-      } finally {
-        if (tails.get(run) === tail) tails.delete(run);
-      }
-    },
-  };
+  return createEngine;
 }
 
 export async function openEnv(opts: EnvOptions): Promise<Env> {
   const clock: Clock = opts.clock ?? { now: () => Date.now() };
-  const { createEngine, memory } = await loadEngine();
+  const createEngine = await loadEngine();
   const listeners = new Set<(run: RunId, entries: JournalEntry[]) => void>();
   const ids = new QueuedIds(opts.nextRunId);
 
-  let store: RunStore;
-  let lock: Lock;
-  let storedTimer: StoredTimer | undefined;
-  let limiter: EngineOptions["limiter"];
-  let runHosts: RunHosts;
-  let closeStore: () => Promise<void> | void = () => {};
-  if (opts.db) {
-    const parts = openSqlite(opts.db, { clock });
-    ({ store, lock, limiter } = parts);
-    storedTimer = parts.timer;
-    closeStore = () => parts.close();
-    runHosts = sqliteRunHosts(opts.db);
-  } else {
-    const mem = memory();
-    store = (mem as { store?: RunStore }).store ?? (mem as unknown as RunStore);
-    lock = mem.lock ?? memoryLock();
-    runHosts = memoryRunHosts();
-  }
+  // In memory (replay, --memory) it's the same store on SQLite's ":memory:".
+  const parts = openSqlite(opts.db ?? ":memory:", { clock });
+  const { store, lock, limiter, timer: storedTimer } = parts;
+  const runHosts: RunHosts = sqliteRunHosts(parts.db);
 
-  const localTimer = new LocalTimer(storedTimer ? { stored: storedTimer, now: clock.now } : { now: clock.now });
+  const localTimer = new LocalTimer({ stored: storedTimer, now: clock.now });
   const hosts = new RoutingHost(runHosts, opts.host ?? "", opts.callLog);
   const engineOpts: EngineOptions = {
     store,
@@ -135,7 +94,7 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
       for (const fn of listeners) fn(run, entries);
     },
   };
-  if (limiter) engineOpts.limiter = limiter;
+  engineOpts.limiter = limiter;
   const engine = createEngine(engineOpts);
 
   const env: Env = {
@@ -146,17 +105,16 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
     ids,
     clock,
     localTimer,
+    storedTimer,
     onAppend(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
     async close() {
       localTimer.stop();
-      runHosts.close();
-      await closeStore();
+      await parts.close();
     },
   };
-  if (storedTimer) env.storedTimer = storedTimer;
   return env;
 }
 

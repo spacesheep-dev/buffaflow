@@ -38,20 +38,18 @@ const isBlob = (v: unknown) => !!v && typeof v === "object" && typeof (v as { bl
 
 /** What the host answered, step by step, read back from a journal. */
 export class ReplayHost extends LocalHost {
-  private answers = new Map<string, { result: StepResult; at: number }[]>();
-  clock: { t: number };
+  private answers = new Map<string, StepResult[]>();
 
-  constructor(entries: JournalEntry[], graph: Graph, clock: { t: number }) {
+  constructor(entries: JournalEntry[], graph: Graph) {
     super();
-    this.clock = clock;
     this.learn(graph);
     const nodeOf = new Map<string, string>();
     const isFlow = (step: string) => (graph.nodes.find((n) => n.id === nodeOf.get(step))?.type ?? "").startsWith("flow.");
     const asked = new Set<string>();
-    const push = (step: string, result: StepResult, at: number) => {
+    const push = (step: string, result: StepResult, _at: number) => {
       let list = this.answers.get(step);
       if (!list) this.answers.set(step, (list = []));
-      list.push({ result, at });
+      list.push(result);
     };
     for (const e of entries) {
       if (e.type === "step_started") nodeOf.set(e.step, e.node);
@@ -87,9 +85,7 @@ export class ReplayHost extends LocalHost {
 
   protected async answer(req: StepRequest): Promise<StepResult> {
     const next = this.answers.get(req.step)?.shift();
-    if (!next) return { failed: { message: `replay: the journal has no more answers for ${req.step}`, retryable: false } };
-    this.clock.t = Math.max(this.clock.t, next.at);
-    return next.result;
+    return next ?? { failed: { message: `replay: the journal has no more answers for ${req.step}`, retryable: false } };
   }
 }
 
@@ -117,10 +113,12 @@ export async function replay(journal: Journal): Promise<ReplayResult> {
   const expected = journal.entries;
   const first = expected[0] as Extract<JournalEntry, { type: "run_started" }>;
   if (isBlob(first.input)) throw new UsageError("the run's input is a blob the export doesn't carry");
-  const clock = { t: first.at };
-  const host = new ReplayHost(expected, first.graph, clock);
-  const env: Env = await openEnv({ clock: { now: () => clock.t }, nextRunId: () => journal.run });
+  const host = new ReplayHost(expected, first.graph);
   const got: JournalEntry[] = [];
+  // The clock reads the time of the entry the engine writes next, so times, deadlines and retry times come out equal.
+  let floor = first.at;
+  const now = () => (floor = Math.max(floor, expected[got.length]?.at ?? floor));
+  const env: Env = await openEnv({ clock: { now }, nextRunId: () => journal.run });
   env.onAppend((run, entries) => {
     if (run === journal.run) got.push(...entries);
   });
@@ -142,7 +140,6 @@ export async function replay(journal: Journal): Promise<ReplayResult> {
       const at = firstDiff(expected, got);
       if (at !== undefined || got.length >= expected.length) break;
       const next = expected[got.length]!;
-      clock.t = Math.max(clock.t, next.at);
       const before = got.length;
       if (next.type === "signal_received") await env.engine.signal(run, next.signal);
       else if (next.type === "step_reset") {
