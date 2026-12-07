@@ -1,0 +1,169 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "fan",
+   "type": "flow.parallel"
+  },
+  {
+   "id": "a",
+   "type": "test.action"
+  },
+  {
+   "id": "b",
+   "type": "test.action"
+  },
+  {
+   "id": "c",
+   "type": "test.action"
+  },
+  {
+   "id": "b2",
+   "type": "test.action"
+  },
+  {
+   "id": "all",
+   "type": "flow.join"
+  },
+  {
+   "id": "report",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "fan",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fan",
+    "port": "one"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fan",
+    "port": "two"
+   },
+   "to": {
+    "node": "b",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "fan",
+    "port": "three"
+   },
+   "to": {
+    "node": "c",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "b",
+    "port": "then"
+   },
+   "to": {
+    "node": "b2",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "then"
+   },
+   "to": {
+    "node": "all",
+    "port": "a"
+   }
+  },
+  {
+   "from": {
+    "node": "b2",
+    "port": "then"
+   },
+   "to": {
+    "node": "all",
+    "port": "b"
+   }
+  },
+  {
+   "from": {
+    "node": "c",
+    "port": "then"
+   },
+   "to": {
+    "node": "all",
+    "port": "c"
+   }
+  },
+  {
+   "from": {
+    "node": "all",
+    "port": "then"
+   },
+   "to": {
+    "node": "report",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "out"
+   },
+   "to": {
+    "node": "report",
+    "port": "a"
+   }
+  },
+  {
+   "from": {
+    "node": "b2",
+    "port": "out"
+   },
+   "to": {
+    "node": "report",
+    "port": "b"
+   }
+  },
+  {
+   "from": {
+    "node": "c",
+    "port": "out"
+   },
+   "to": {
+    "node": "report",
+    "port": "c"
+   }
+  },
+  {
+   "from": {
+    "node": "all",
+    "port": "arrived"
+   },
+   "to": {
+    "node": "report",
+    "port": "arrived"
+   }
+  }
+ ],
+ "version": "1"
+}

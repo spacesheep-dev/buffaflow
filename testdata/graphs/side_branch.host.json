@@ -1,0 +1,10 @@
+{
+ "steps": {
+  "audit": {
+   "failed": {
+    "message": "audit log is down",
+    "retryable": false
+   }
+  }
+ }
+}

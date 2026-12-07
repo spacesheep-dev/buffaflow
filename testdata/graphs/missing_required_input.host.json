@@ -1,0 +1,16 @@
+{
+ "nodeTypes": {
+  "test.strict": {
+   "inputs": [
+    {
+     "name": "run",
+     "execution": true
+    },
+    {
+     "name": "to",
+     "required": true
+    }
+   ]
+  }
+ }
+}

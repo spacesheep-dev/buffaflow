@@ -1,0 +1,66 @@
+{
+ "steps": {
+  "first": [
+   {
+    "wait": {
+     "on": "answer",
+     "timeout": "1d"
+    }
+   }
+  ],
+  "second": [
+   {
+    "wait": {
+     "on": "event",
+     "match": {
+      "name": "deploy.done",
+      "where": {
+       "env": "prod"
+      }
+     },
+     "timeout": "1d"
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "signal": {
+    "id": "d1",
+    "name": "deploy.done",
+    "payload": {
+     "env": "prod",
+     "sha": "abc"
+    }
+   }
+  },
+  {
+   "signal": {
+    "id": "d1",
+    "name": "deploy.done",
+    "payload": {
+     "env": "prod",
+     "sha": "dup"
+    }
+   }
+  },
+  {
+   "signal": {
+    "id": "d2",
+    "name": "deploy.done",
+    "payload": {
+     "env": "staging"
+    }
+   }
+  },
+  {
+   "signal": {
+    "id": "a1",
+    "name": "answer",
+    "payload": {
+     "step": "first"
+    }
+   }
+  }
+ ]
+}

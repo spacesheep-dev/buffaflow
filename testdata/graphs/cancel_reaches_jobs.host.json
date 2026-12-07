@@ -1,0 +1,30 @@
+{
+ "steps": {
+  "box": [
+   {
+    "wait": {
+     "on": "job",
+     "job": "box_1",
+     "timeout": "1h"
+    }
+   }
+  ],
+  "laptop": [
+   {
+    "wait": {
+     "on": "job",
+     "job": "mac_7",
+     "timeout": "1h"
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "advance": "5m"
+  },
+  {
+   "cancel": "stopped by james"
+  }
+ ]
+}

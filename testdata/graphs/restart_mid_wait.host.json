@@ -1,0 +1,40 @@
+{
+ "steps": {
+  "ask": [
+   {
+    "wait": {
+     "on": "answer",
+     "timeout": "1d"
+    }
+   },
+   {
+    "done": {
+     "port": "yes"
+    }
+   }
+  ]
+ },
+ "script": [
+  {
+   "restart": true
+  },
+  {
+   "advance": "10m"
+  },
+  {
+   "restart": true
+  },
+  {
+   "signal": {
+    "id": "ok",
+    "name": "answer",
+    "payload": {
+     "step": "ask"
+    }
+   }
+  },
+  {
+   "restart": true
+  }
+ ]
+}

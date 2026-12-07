@@ -1,0 +1,25 @@
+{
+ "steps": {
+  "a": {
+   "done": {
+    "outputs": {
+     "out": 1
+    }
+   }
+  },
+  "b2": {
+   "done": {
+    "outputs": {
+     "out": 2
+    }
+   }
+  },
+  "c": {
+   "done": {
+    "outputs": {
+     "out": 3
+    }
+   }
+  }
+ }
+}

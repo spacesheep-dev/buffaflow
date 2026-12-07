@@ -1,0 +1,10 @@
+{
+ "script": [
+  {
+   "advance": "30m"
+  },
+  {
+   "wake": true
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"build","type":"test.action"},{"id":"deploy","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"build","port":"run"}},{"from":{"node":"build","port":"then"},"to":{"node":"deploy","port":"run"}},{"from":{"node":"build","port":"artifact"},"to":{"node":"deploy","port":"artifact"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["build"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"build","node":"build","input":{},"key":"run_00000000000000000000000001/build","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_waiting","step":"build","wait":{"on":"job","match":{"name":"job.done","where":{"job":"job_9"}},"timeout":"2h","job":"job_9"},"deadline":1767232800000}
+{"seq":6,"at":1767226800000,"type":"signal_received","signal":{"id":"j1","name":"job.done","payload":{"job":"job_9","artifact":"app.tgz"}}}
+{"seq":7,"at":1767226800000,"type":"signal_taken","signalId":"j1","step":"build"}
+{"seq":8,"at":1767226800000,"type":"step_done","step":"build","outputs":{"job":"job_9","artifact":"app.tgz"},"port":"then","next":["deploy"]}
+{"seq":9,"at":1767226800000,"type":"step_started","step":"deploy","node":"deploy","input":{"artifact":"app.tgz"},"key":"run_00000000000000000000000001/deploy","attempt":1}
+{"seq":10,"at":1767226800000,"type":"step_done","step":"deploy","outputs":{},"port":"then","next":[]}
+{"seq":11,"at":1767226800000,"type":"run_ended","status":"done"}

@@ -1,0 +1,29 @@
+{
+ "input": {
+  "currency": "EUR",
+  "amount": 10,
+  "items": [
+   "x",
+   "y"
+  ]
+ },
+ "steps": {
+  "rate": {
+   "done": {
+    "outputs": {
+     "rate": 1.1
+    }
+   }
+  },
+  "price": {
+   "done": {
+    "outputs": {
+     "total": 11
+    }
+   }
+  },
+  "line": {
+   "echo": true
+  }
+ }
+}

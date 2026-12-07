@@ -1,0 +1,10 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"post","type":"test.action"},{"id":"after","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"post","port":"run"}},{"from":{"node":"post","port":"then"},"to":{"node":"after","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["post"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"post","node":"post","input":{},"key":"run_00000000000000000000000001/post","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_failed","step":"post","attempt":1,"message":"send timed out","then":{"ask":true}}
+{"seq":6,"at":1767225600000,"type":"step_waiting","step":"post","wait":{"on":"answer","match":{"name":"answer","where":{"step":"post"}},"timeout":"7d"},"deadline":1767830400000}
+{"seq":7,"at":1767830400000,"type":"step_timed_out","step":"post","port":null,"next":[]}
+{"seq":8,"at":1767830400000,"type":"step_failed","step":"post","attempt":1,"message":"send timed out","then":{"runFails":true}}
+{"seq":9,"at":1767830400000,"type":"run_ended","status":"failed","reason":"post: send timed out"}

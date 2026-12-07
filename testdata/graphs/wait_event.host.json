@@ -1,0 +1,31 @@
+{
+ "input": {
+  "pr": {
+   "number": 7
+  }
+ },
+ "script": [
+  {
+   "signal": {
+    "id": "e1",
+    "name": "github.pr.merged",
+    "payload": {
+     "number": 8
+    }
+   }
+  },
+  {
+   "advance": "1h"
+  },
+  {
+   "signal": {
+    "id": "e2",
+    "name": "github.pr.merged",
+    "payload": {
+     "number": 7,
+     "by": "ada"
+    }
+   }
+  }
+ ]
+}

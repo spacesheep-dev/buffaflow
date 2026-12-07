@@ -1,0 +1,70 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "a",
+   "type": "test.action"
+  },
+  {
+   "id": "pause",
+   "type": "flow.wait",
+   "values": {
+    "duration": "10m"
+   }
+  },
+  {
+   "id": "ask",
+   "type": "test.approval"
+  },
+  {
+   "id": "b",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "then"
+   },
+   "to": {
+    "node": "pause",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "pause",
+    "port": "then"
+   },
+   "to": {
+    "node": "ask",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "yes"
+   },
+   "to": {
+    "node": "b",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

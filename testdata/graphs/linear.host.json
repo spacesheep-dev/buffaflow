@@ -1,0 +1,21 @@
+{
+ "input": {
+  "name": "Ada"
+ },
+ "steps": {
+  "greet": {
+   "done": {
+    "outputs": {
+     "message": "Hello Ada"
+    }
+   }
+  },
+  "send": {
+   "done": {
+    "outputs": {
+     "id": "msg_1"
+    }
+   }
+  }
+ }
+}

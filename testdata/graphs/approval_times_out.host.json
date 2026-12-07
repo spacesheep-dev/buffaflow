@@ -1,0 +1,12 @@
+{
+ "steps": {
+  "ask": [
+   {
+    "wait": {
+     "on": "answer",
+     "timeout": "3d"
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "input": {
+  "groups": [
+   [
+    "ann",
+    "bo"
+   ],
+   [],
+   [
+    "cy",
+    "di",
+    "ed"
+   ]
+  ]
+ },
+ "steps": {
+  "greet": {
+   "echo": true
+  },
+  "team": {
+   "echo": true
+  }
+ }
+}

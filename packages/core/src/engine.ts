@@ -1,0 +1,1358 @@
+// The engine: it walks a graph, writes one journal per run, and never does a step's real work (the host does).
+// Rules: docs/semantics.md. State and replay: state.ts. Everything here either reads the state or emits an entry.
+import type {
+  BlobRef, EngineApi, EngineOptions, JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest,
+  StepId, StepRequest, StepResult, StepView, WaitSpec,
+} from "./contract.ts";
+import { ConflictError, JOURNAL_FORMAT, STORE_INLINE_LIMIT } from "./contract.ts";
+import { MAX_ITEMS, targets, type DataWire, type NodePlan } from "./plan.ts";
+import { apply, countsIn, depthOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, targetScope, type RunState, type Step, type Stored } from "./state.ts";
+import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
+
+export interface CoreOptions {
+  /** Runs whose state is kept in memory between calls (the rest are replayed when next touched). Default 256. */
+  maxCachedRuns?: number;
+}
+
+export interface Engine extends EngineApi {
+  /** Resolves when the run (or every run) has nothing in flight in this process: it is parked or ended. */
+  settled(run?: RunId): Promise<void>;
+  /** How many things are in flight in this process: transactions, and host calls somebody still waits for. */
+  busy(run?: RunId): number;
+}
+
+const ASK_TIMEOUT = "7d";
+const ASK_MS = 7 * 86_400_000;
+const EMPTY: StepId[] = [];
+const NO_INPUT: Record<string, Json> = {};
+const DECISIONS = new Set<Json | undefined>(["retry", "skip", "fail"]);
+
+interface Call {
+  step: StepId;
+  runSeq: number;
+  req: StepRequest;
+  release: Release | undefined;
+  /** Counted in the run's `busy`: false before it is launched, and once nobody waits for its answer any more. */
+  counted: boolean;
+  dropped: boolean;
+}
+type Release = () => Promise<void>;
+
+interface Runtime {
+  run: RunId;
+  st: RunState | undefined;
+  workflow: string;
+  /** Host calls in flight in this process, by step. */
+  inflight: Map<StepId, Call>;
+  results: { call: Call; res: StepResult }[];
+  pumping: boolean;
+  busy: number;
+  idle: (() => void)[];
+  error: unknown;
+  /** What the run's timer is set to; null: not known (set it again). */
+  timerAt: number | undefined | null;
+  limiterAt: number | undefined;
+  watchers: Set<() => void>;
+}
+
+interface Ctx {
+  rt: Runtime;
+  st: RunState;
+  now: number;
+  out: JournalEntry[];
+  calls: Call[];
+  closers: Step[];
+  shared: Map<string, Json>;
+  cancels: { run: RunId; step: StepId; job: string; key: string }[];
+  acquired: Release[];
+  refused: Set<string> | undefined;
+  finished: Set<string> | undefined;
+  progress: boolean;
+  dueNow: boolean;
+}
+
+interface Resolved {
+  input: Record<string, Json> | undefined;
+  blocked: boolean;
+  error: string | undefined;
+}
+
+export function createEngine(opts: EngineOptions & CoreOptions): Engine {
+  const { store, timer, lock, clock, host, ids, limiter, onAppend } = opts;
+  const maxCached = opts.maxCachedRuns ?? 256;
+  const nodeTypes = (name: string) => host.nodeType(name);
+  const runtimes = new Map<RunId, Runtime>();
+  const blobs = new Map<string, Json>();
+
+  // ---------- runtimes ----------
+
+  function runtime(run: RunId): Runtime {
+    let rt = runtimes.get(run);
+    if (!rt) {
+      rt = { run, st: undefined, workflow: "", inflight: new Map(), results: [], pumping: false, busy: 0, idle: [], error: undefined, timerAt: null, limiterAt: undefined, watchers: new Set() };
+      runtimes.set(run, rt);
+      if (runtimes.size > maxCached) {
+        for (const [id, old] of runtimes) {
+          if (runtimes.size <= maxCached) break;
+          if (old !== rt && old.busy === 0 && old.watchers.size === 0 && old.error === undefined) runtimes.delete(id);
+        }
+      }
+    }
+    return rt;
+  }
+
+  function release(rt: Runtime): void {
+    if (--rt.busy === 0 && rt.idle.length) {
+      const waiters = rt.idle;
+      rt.idle = [];
+      for (const w of waiters) w();
+    }
+  }
+
+  /** Nobody waits for this call's answer any more (its attempt timed out, or the run ended). */
+  function drop(rt: Runtime, call: Call): void {
+    call.dropped = true;
+    if (call.counted) {
+      call.counted = false;
+      release(rt);
+    }
+  }
+
+  async function settledOne(rt: Runtime): Promise<void> {
+    while (rt.busy > 0) await new Promise<void>((resolve) => rt.idle.push(resolve));
+    if (rt.error !== undefined) {
+      const err = rt.error;
+      rt.error = undefined;
+      throw err;
+    }
+  }
+
+  // ---------- blobs ----------
+
+  const needsBlob = (v: Json): boolean => jsonOver(v, STORE_INLINE_LIMIT) || isBlobRef(v);
+
+  async function putJson(v: Json): Promise<BlobRef> {
+    const ref = await store.putBlob(utf8(JSON.stringify(v)));
+    remember(ref.blob, v);
+    return ref;
+  }
+  function remember(id: string, v: Json): void {
+    if (blobs.size >= 64) blobs.delete(blobs.keys().next().value!);
+    blobs.set(id, v);
+  }
+  async function getJson(ref: BlobRef): Promise<Json> {
+    let v = blobs.get(ref.blob);
+    if (v === undefined) {
+      v = JSON.parse(fromUtf8(await store.getBlob(ref))) as Json;
+      remember(ref.blob, v);
+    }
+    return v;
+  }
+  async function record(v: Stored | undefined): Promise<Record<string, Json>> {
+    if (v === undefined) return NO_INPUT;
+    return isBlobRef(v) ? ((await getJson(v)) as Record<string, Json>) : v;
+  }
+
+  // ---------- loading ----------
+
+  async function readAll(run: RunId, after: number, last: number): Promise<JournalEntry[]> {
+    const all: JournalEntry[] = [];
+    let seq = after;
+    while (seq < last) {
+      const page = await store.read(run, seq, 2000);
+      if (!page.length) break;
+      for (const e of page) all.push(e);
+      seq = page[page.length - 1]!.seq;
+    }
+    return all;
+  }
+
+  /** The run's state, up to the journal's last entry. `fresh`: check the store even when we have it in memory. */
+  async function load(rt: Runtime, fresh: boolean): Promise<RunState | undefined> {
+    if (rt.st && !fresh) return rt.st;
+    const last = await store.lastSeq(rt.run);
+    if (rt.st) {
+      if (rt.st.seq === last) return rt.st;
+      if (rt.st.seq < last) {
+        try {
+          for (const e of await readAll(rt.run, rt.st.seq, last)) apply(rt.st, e, nodeTypes);
+          rt.timerAt = null;
+          return rt.st;
+        } catch {
+          // fall through to a full replay
+        }
+      }
+      rt.st = undefined;
+    }
+    if (last === 0) return undefined;
+    let st: RunState | undefined;
+    for (const e of await readAll(rt.run, 0, last)) st = apply(st, e, nodeTypes);
+    rt.st = st;
+    rt.timerAt = null;
+    rt.workflow = (await store.getIndex(rt.run))?.workflow ?? rt.workflow;
+    return st;
+  }
+
+  // ---------- transactions ----------
+
+  function newCtx(rt: Runtime, st: RunState): Ctx {
+    return { rt, st, now: clock.now(), out: [], calls: [], closers: [], shared: new Map(), cancels: [], acquired: [], refused: undefined, finished: undefined, progress: false, dueNow: false };
+  }
+
+  function emit(ctx: Ctx, e: JournalEntry): void {
+    apply(ctx.st, e, nodeTypes);
+    ctx.out.push(e);
+  }
+
+  /** Write what the transaction decided. Throws ConflictError (state untouched in the store) or returns a later error. */
+  async function commit(ctx: Ctx): Promise<unknown> {
+    const { rt, st } = ctx;
+    if (ctx.out.length) await store.append(rt.run, ctx.out, ctx.out[0]!.seq - 1);
+    let failure: unknown;
+    try {
+      if (ctx.out.length) {
+        await store.putIndex(indexRow(rt, st));
+        for (const [field, value] of ctx.shared) await store.setSharedState(st.scope, rt.workflow, field, value);
+      }
+      let at = nextWake(st);
+      if (rt.limiterAt !== undefined && !st.ended && (at === undefined || rt.limiterAt < at)) at = rt.limiterAt;
+      if (at !== rt.timerAt) {
+        if (at === undefined) await timer.clear(rt.run);
+        else await timer.wakeAt(rt.run, at);
+        rt.timerAt = at;
+      }
+    } catch (err) {
+      failure = err;
+      rt.timerAt = null;
+    }
+    if (ctx.out.length) {
+      if (onAppend) {
+        try {
+          onAppend(rt.run, ctx.out);
+        } catch (err) {
+          failure ??= err;
+        }
+      }
+      for (const w of rt.watchers) w();
+    }
+    return failure;
+  }
+
+  async function abandon(ctx: Ctx): Promise<void> {
+    const { rt } = ctx;
+    if (ctx.out.length) rt.st = undefined;
+    for (const c of ctx.calls) if (rt.inflight.get(c.step) === c) rt.inflight.delete(c.step);
+    for (const r of ctx.acquired) await r().catch(() => {});
+  }
+
+  /**
+   * One transaction: the lock, the state, `fn` (which emits entries), the walk, one append. Host calls it decided on
+   * start after the lock is released.
+   */
+  async function transact<T>(run: RunId, fresh: boolean, fn: (ctx: Ctx | undefined) => Promise<T> | T): Promise<T> {
+    const rt = runtime(run);
+    rt.busy++;
+    try {
+      let done: Ctx | undefined;
+      let failure: unknown;
+      const result = await lock.withRun(run, async () => {
+        for (let attempt = 0; ; attempt++) {
+          const st = await load(rt, fresh || attempt > 0);
+          if (!st) return fn(undefined);
+          const ctx = newCtx(rt, st);
+          try {
+            const r = await fn(ctx);
+            await advance(ctx);
+            failure = await commit(ctx);
+            done = ctx;
+            return r;
+          } catch (err) {
+            await abandon(ctx);
+            if (!(err instanceof ConflictError) || attempt >= 5) throw err;
+          }
+        }
+      });
+      if (done) launch(rt, done);
+      if (failure !== undefined) throw failure;
+      return result;
+    } finally {
+      release(rt);
+    }
+  }
+
+  function launch(rt: Runtime, ctx: Ctx): void {
+    for (const call of ctx.calls) {
+      if (!call.dropped) {
+        call.counted = true;
+        rt.busy++;
+      }
+      let p: Promise<StepResult>;
+      try {
+        p = Promise.resolve(host.runStep(call.req));
+      } catch (err) {
+        p = Promise.reject(err);
+      }
+      p.then(
+        (res) => res,
+        (err): StepResult => ({ failed: { message: err instanceof Error ? err.message : String(err), retryable: true } }),
+      ).then((res) => {
+        rt.results.push({ call, res });
+        pump(rt);
+        if (call.counted) {
+          call.counted = false;
+          release(rt);
+        }
+      });
+    }
+    if (ctx.cancels.length && host.cancelJob) {
+      for (const c of ctx.cancels) {
+        rt.busy++;
+        let p: Promise<void>;
+        try {
+          p = Promise.resolve(host.cancelJob(c));
+        } catch (err) {
+          p = Promise.reject(err);
+        }
+        p.catch(() => {}).then(() => release(rt));
+      }
+    }
+  }
+
+  /** Journal the host's answers: all that have arrived go in one transaction, in the order they arrived. */
+  function pump(rt: Runtime): void {
+    if (rt.pumping) return;
+    rt.pumping = true;
+    rt.busy++;
+    void (async () => {
+      try {
+        while (rt.results.length) {
+          await null; // answers that resolved in the same tick join this batch
+          const batch = rt.results;
+          rt.results = [];
+          for (const { call } of batch) {
+            if (rt.inflight.get(call.step) === call) rt.inflight.delete(call.step);
+            if (call.release) await call.release().catch(() => {});
+          }
+          await transact(rt.run, false, async (ctx) => {
+            if (!ctx) return;
+            for (const { call, res } of batch) await handleResult(ctx, call, res);
+          });
+        }
+      } catch (err) {
+        rt.error ??= err;
+      } finally {
+        rt.pumping = false;
+        if (rt.results.length) pump(rt);
+        release(rt);
+      }
+    })();
+  }
+
+  // ---------- the walk ----------
+
+  async function advance(ctx: Ctx): Promise<void> {
+    const { st, rt } = ctx;
+    if (st.ended) return;
+    if (st.plan.error) {
+      endRun(ctx, "failed", `the graph can't run any more: ${st.plan.error}`);
+      return;
+    }
+    rt.limiterAt = undefined;
+    let checkClock = rt.timerAt === null || (rt.timerAt !== undefined && ctx.now >= rt.timerAt);
+    for (;;) {
+      ctx.progress = false;
+      if (checkClock || ctx.dueNow) {
+        checkClock = false;
+        ctx.dueNow = false;
+        await passDeadlines(ctx);
+        if (st.ended) return;
+      }
+      for (const step of st.ready) {
+        await startReady(ctx, step);
+        if (st.ended) return;
+      }
+      await settle(ctx);
+      if (st.ended) return;
+      if (!ctx.progress && !ctx.dueNow) break;
+    }
+    // Running in the journal but not in flight here (a restart, or another process's step): call the host again.
+    for (const step of st.timed) {
+      if (step.phase === "running" && rt.inflight.get(step.id)?.runSeq !== step.runSeq) pushCall(ctx, step, await record(step.input), undefined);
+    }
+    if (st.openSteps.size === 0) endRun(ctx, "done", undefined);
+  }
+
+  async function passDeadlines(ctx: Ctx): Promise<void> {
+    const { st, now } = ctx;
+    for (const step of st.timed) {
+      if (step.phase === "retry") {
+        if (step.retryAt! <= now) await startAttempt(ctx, step);
+      } else if (step.phase === "running") {
+        if (step.startedAt + step.plan.timeoutMs <= now) {
+          const late = ctx.rt.inflight.get(step.id);
+          if (late) {
+            ctx.rt.inflight.delete(step.id);
+            drop(ctx.rt, late);
+          }
+          await failAttempt(ctx, step, `timed out after ${step.plan.timeoutText}`, true, false);
+        }
+      } else if (step.deadline != null && step.deadline <= now) {
+        ctx.progress = true;
+        if (step.phase === "asking") {
+          emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: null, next: EMPTY });
+          failFinal(ctx, step, step.error ?? "no answer");
+        } else if (step.wait?.on === "time") {
+          await closeDone(ctx, step, {}, "then");
+        } else if (step.plan.flow === "wait") {
+          if (targets(step.plan, "timeout").length) {
+            emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: "timeout", next: nextOf(st, step, "timeout") });
+            ctx.closers.push(step);
+          } else {
+            emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: null, next: EMPTY });
+            failFinal(ctx, step, `timed out waiting on ${step.wait?.on ?? "event"}`);
+          }
+        } else {
+          // A host step: it runs again with resume {timedOut}, and its answer closes it.
+          emit(ctx, { seq: st.seq + 1, at: now, type: "step_timed_out", step: step.id, port: null, next: EMPTY });
+          pushCall(ctx, step, await record(step.input), undefined);
+        }
+      }
+      if (st.ended) return;
+    }
+  }
+
+  async function startReady(ctx: Ctx, step: Step): Promise<void> {
+    const { st } = ctx;
+    const plan = step.plan;
+    if (plan.flow && step.iter) return; // an iteration is started by its For each, never from the ready list
+    const collectResult = plan.flow === "collect" && depthOf(step.scope) < plan.chain.length;
+    let input: Record<string, Json>;
+    if (collectResult || plan.flow === "join" || plan.flow === "parallel") input = NO_INPUT;
+    else {
+      const r = await resolveInput(ctx, plan, step.scope);
+      if (r.blocked) return;
+      if (r.error !== undefined) {
+        ctx.progress = true;
+        failFinal(ctx, step, r.error, 0);
+        return;
+      }
+      input = r.input!;
+    }
+    let slot: Release | undefined;
+    if (!plan.flow) {
+      const got = await acquire(ctx, plan);
+      if (!got) return;
+      slot = got === true ? undefined : got;
+    }
+    ctx.progress = true;
+    const stored: Stored = needsBlob(input) ? await putJson(input) : input;
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: step.id, node: plan.id, input: stored, key: stepKey(st.run, step), attempt: step.attempt + 1 });
+    if (!plan.flow) pushCall(ctx, step, input, slot);
+    else await runFlow(ctx, step, input, collectResult);
+  }
+
+  /** A new attempt of a step that has run before: same key, same input. */
+  async function startAttempt(ctx: Ctx, step: Step): Promise<boolean> {
+    const { st } = ctx;
+    const got = await acquire(ctx, step.plan);
+    if (!got) return false;
+    ctx.progress = true;
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: step.id, node: step.plan.id, input: step.input ?? NO_INPUT, key: stepKey(st.run, step), attempt: step.attempt + 1 });
+    pushCall(ctx, step, await record(step.input), got === true ? undefined : got);
+    return true;
+  }
+
+  async function acquire(ctx: Ctx, plan: NodePlan): Promise<Release | boolean> {
+    if (!limiter) return true;
+    const type = plan.type.name;
+    if (ctx.refused?.has(type)) return false;
+    const r = await limiter.acquire(ctx.st.scope, type);
+    if (r.ok) {
+      ctx.acquired.push(r.release);
+      return r.release;
+    }
+    (ctx.refused ??= new Set()).add(type);
+    const rt = ctx.rt;
+    if (rt.limiterAt === undefined || r.retryAt < rt.limiterAt) rt.limiterAt = r.retryAt;
+    return false;
+  }
+
+  function pushCall(ctx: Ctx, step: Step, input: Record<string, Json>, slot: Release | undefined): void {
+    const { st, rt } = ctx;
+    const req: StepRequest = {
+      run: st.run,
+      step: step.id,
+      node: step.plan.node,
+      input,
+      key: stepKey(st.run, step),
+      attempt: step.attempt,
+      deadline: step.startedAt + step.plan.timeoutMs,
+      scope: st.scope,
+    };
+    if (st.actor !== undefined) req.actor = st.actor;
+    if (step.resume) req.resume = step.resume;
+    const call: Call = { step: step.id, runSeq: step.runSeq, req, release: slot, counted: false, dropped: false };
+    rt.inflight.set(step.id, call);
+    ctx.calls.push(call);
+  }
+
+  // ---------- data inputs ----------
+
+  async function resolveInput(ctx: Ctx, plan: NodePlan, scope: string): Promise<Resolved> {
+    const out: Resolved = { input: undefined, blocked: false, error: undefined };
+    const input: Record<string, Json> = {};
+    const values = plan.node.values;
+    let templates: string[] | undefined;
+    if (values) {
+      for (const k in values) {
+        const v = values[k]!;
+        input[k] = v;
+        if (typeof v === "string" && v.includes("{{")) (templates ??= []).push(k);
+      }
+    }
+    for (const [port, wires] of plan.dataIn) {
+      let found = false;
+      for (const w of wires) {
+        const r = await readWire(ctx, w, scope);
+        if (r === NONE) continue;
+        found = true;
+        if (r === BLOCKED) out.blocked = true;
+        else if (r === FAILED) out.error ??= `input ${port}: ${readError}`;
+        else input[port] = readValue;
+        break;
+      }
+      if (!found) {
+        for (const w of wires) {
+          if (w.hasDefault) {
+            input[port] = w.default!;
+            break;
+          }
+        }
+      }
+    }
+    if (out.blocked || out.error !== undefined) return out;
+    if (templates) {
+      for (const k of templates) {
+        if (input[k] !== values![k]) continue; // a wire gave this port its value
+        input[k] = template(values![k] as string, input, k);
+      }
+    }
+    for (const r of plan.required) {
+      if (input[r] === undefined || input[r] === null) {
+        out.error = `missing input ${r}`;
+        return out;
+      }
+    }
+    out.input = input;
+    return out;
+  }
+
+  const NONE = 0, HAS = 1, BLOCKED = 2, FAILED = 3;
+  let readValue: Json = null;
+  let readError = "";
+
+  async function readWire(ctx: Ctx, w: DataWire, scope: string): Promise<number> {
+    const { st } = ctx;
+    if (w.kind === "state") {
+      const v = st.fields.get(w.port);
+      readValue = v === undefined ? st.plan.fields.get(w.port)!.default : isBlobRef(v) ? await getJson(v) : v;
+      return HAS;
+    }
+    if (w.depth < 0) return NONE;
+    const src = w.src!;
+    let id: string;
+    if (w.kind === "iter") id = scopeAt(scope, w.depth);
+    else if (w.depth === 0) id = src.id;
+    else id = scopeAt(scope, w.depth) + "." + src.id;
+    let step = st.steps.get(id);
+    if (src.kind === "value") {
+      if (!step) {
+        await pull(ctx, id, src);
+        step = st.steps.get(id);
+        if (!step) return BLOCKED;
+      }
+      if (step.open) return BLOCKED;
+      if (step.phase === "failed") {
+        readError = `${id} failed: ${step.error ?? ""}`;
+        return FAILED;
+      }
+    }
+    if (!step || step.outputs === undefined || step.open) return NONE;
+    const outputs = isBlobRef(step.outputs) ? ((await getJson(step.outputs)) as Record<string, Json>) : step.outputs;
+    if (!isObject(outputs) || !Object.prototype.hasOwnProperty.call(outputs, w.port)) return NONE;
+    readValue = outputs[w.port]!;
+    return HAS;
+  }
+
+  /** Start a value node's step because a reader needs it. */
+  async function pull(ctx: Ctx, id: StepId, plan: NodePlan): Promise<void> {
+    const { st } = ctx;
+    const r = await resolveInput(ctx, plan, scopeOf(id));
+    if (r.blocked) return;
+    if (r.error !== undefined) {
+      ctx.progress = true;
+      emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_failed", step: id, attempt: 0, message: r.error, then: { port: "failed", next: EMPTY } });
+      return;
+    }
+    const got = await acquire(ctx, plan);
+    if (!got) return;
+    ctx.progress = true;
+    const input = r.input!;
+    const stored: Stored = needsBlob(input) ? await putJson(input) : input;
+    const resets = st.resetCounts.get(id);
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: id, node: plan.id, input: stored, key: resets ? `${st.run}/${id}#${resets}` : `${st.run}/${id}`, attempt: (st.attempts.get(id) ?? 0) + 1 });
+    pushCall(ctx, st.steps.get(id)!, input, got === true ? undefined : got);
+  }
+
+  // ---------- closing a step ----------
+
+  /** The steps a close through `port` makes ready. Joins are left out: they start when their time comes (settle). */
+  function nextOf(st: RunState, step: Step, port: string): StepId[] {
+    const ts = targets(step.plan, port);
+    if (!ts.length) return EMPTY;
+    const prefix = targetScope(step);
+    let next: StepId[] | undefined;
+    for (const t of ts) {
+      if (t.node.flow === "join") continue;
+      const id = prefix === "" ? t.node.id : prefix + "." + t.node.id;
+      if (st.steps.has(id) || next?.includes(id)) continue;
+      (next ??= []).push(id);
+    }
+    return next ?? EMPTY;
+  }
+
+  async function closeDone(ctx: Ctx, step: Step, outputs: Record<string, Json>, port: string, next?: StepId[]): Promise<void> {
+    const { st } = ctx;
+    const stored: Stored = needsBlob(outputs) ? await putJson(outputs) : outputs;
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_done", step: step.id, outputs: stored, port, next: next ?? nextOf(st, step, port) });
+    ctx.closers.push(step);
+    ctx.progress = true;
+    const sets = step.plan.stateSets;
+    if (sets.length && port !== "") {
+      for (const s of sets) {
+        if (!Object.prototype.hasOwnProperty.call(outputs, s.port)) continue;
+        const value = outputs[s.port]!;
+        emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "state_set", field: s.field, value: needsBlob(value) ? await putJson(value) : value });
+        if (s.shared) ctx.shared.set(s.field, value);
+      }
+    }
+  }
+
+  async function failAttempt(ctx: Ctx, step: Step, message: string, retryable: boolean, unknownOutcome: boolean): Promise<void> {
+    const { st, now } = ctx;
+    ctx.progress = true;
+    if (unknownOutcome) {
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message, then: { ask: true } });
+      const wait: WaitSpec = { on: "answer", match: { name: "answer", where: { step: step.id } }, timeout: ASK_TIMEOUT };
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_waiting", step: step.id, wait, deadline: now + ASK_MS });
+      await offerPending(ctx, step);
+      return;
+    }
+    const retry = step.plan.retry;
+    const used = step.attempt - step.budgetBase;
+    if (retryable && retry && used < retry.max) {
+      const retryAt = now + Math.round(Math.min(retry.initial * Math.pow(retry.backoff, used - 1), retry.maxInterval));
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message, then: { retryAt } });
+      if (retryAt <= now) ctx.dueNow = true;
+      return;
+    }
+    failFinal(ctx, step, message);
+  }
+
+  /** Failed for good: the `failed` port if it is wired, nothing more for a side step or a value, else the run fails. */
+  function failFinal(ctx: Ctx, step: Step, message: string, attempt: number = step.attempt): void {
+    const { st, now } = ctx;
+    ctx.progress = true;
+    if (targets(step.plan, "failed").length) {
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt, message, then: { port: "failed", next: nextOf(st, step, "failed") } });
+      ctx.closers.push(step);
+    } else if (step.side !== undefined || step.pulled) {
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt, message, then: { port: "failed", next: EMPTY } });
+      ctx.closers.push(step);
+    } else {
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt, message, then: { runFails: true } });
+      endRun(ctx, "failed", `${step.id}: ${message}`);
+    }
+  }
+
+  function endRun(ctx: Ctx, status: "done" | "failed" | "cancelled", reason: string | undefined): void {
+    const { st, now } = ctx;
+    for (const step of st.waiting) {
+      const job = step.wait?.job;
+      if (typeof job !== "string") continue;
+      emit(ctx, { seq: st.seq + 1, at: now, type: "job_cancel_requested", step: step.id, job });
+      ctx.cancels.push({ run: st.run, step: step.id, job, key: stepKey(st.run, step) });
+    }
+    const e: JournalEntry = { seq: st.seq + 1, at: now, type: "run_ended", status };
+    if (reason !== undefined) e.reason = reason;
+    if (status === "done" && st.plan.fields.size) {
+      const outputs: Record<string, Json> = {};
+      for (const [name, f] of st.plan.fields) outputs[name] = (st.fields.get(name) as Json | undefined) ?? f.default;
+      e.outputs = outputs;
+    }
+    emit(ctx, e);
+    ctx.progress = true;
+    // Answers still on their way are dropped when they come; nothing waits for them.
+    for (const call of ctx.rt.inflight.values()) drop(ctx.rt, call);
+    ctx.rt.inflight.clear();
+  }
+
+  // ---------- Joins and For each: what a close may set off ----------
+
+  async function settle(ctx: Ctx): Promise<void> {
+    const { st } = ctx;
+    for (let at = 0; ; ) {
+      if (st.joins.size && ctx.closers.length > at) {
+        for (const [jid, rec] of st.joins) {
+          const plan = st.plan.nodes.get(jid.slice(jid.lastIndexOf(".") + 1))!;
+          if (rec.ports.length && (plan.joinAny || joinReady(st, plan, scopeOf(jid)))) await startJoin(ctx, jid, plan);
+        }
+      }
+      if (at >= ctx.closers.length) break;
+      const until = ctx.closers.length;
+      for (; at < until; at++) {
+        await walkUp(ctx, ctx.closers[at]!);
+        if (st.ended) return;
+      }
+    }
+    ctx.closers.length = 0;
+  }
+
+  function joinReady(st: RunState, plan: NodePlan, place: string): boolean {
+    const up = plan.upstream!;
+    for (const s of st.openSteps) if (up.has(s.plan.id) && countsIn(s, place)) return false;
+    return true;
+  }
+
+  async function startJoin(ctx: Ctx, jid: StepId, plan: NodePlan): Promise<void> {
+    const { st } = ctx;
+    const resets = st.resetCounts.get(jid);
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: jid, node: plan.id, input: NO_INPUT, key: resets ? `${st.run}/${jid}#${resets}` : `${st.run}/${jid}`, attempt: (st.attempts.get(jid) ?? 0) + 1 });
+    const step = st.steps.get(jid)!;
+    await closeDone(ctx, step, { arrived: step.arrived ?? [] }, "then");
+  }
+
+  /** `closer` just closed: did that finish its iteration? Then start the next one, or finish the For each. */
+  async function walkUp(ctx: Ctx, closer: Step): Promise<void> {
+    if (closer.pulled) return;
+    const { st } = ctx;
+    const scope = closer.iter ? closer.id : closer.scope;
+    if (scope === "") return;
+    if (closer.side !== undefined && scope.length <= closer.side.length) return;
+    if (st.openMain.has(scope) || ctx.finished?.has(scope)) return;
+    const inst = scope.slice(0, scope.lastIndexOf("["));
+    const fe = st.steps.get(inst);
+    if (!fe || fe.phase !== "running") return;
+    (ctx.finished ??= new Set()).add(scope);
+    const items = await itemsOf(fe);
+    if (fe.iterStarted < items.length) await startIteration(ctx, fe, fe.iterStarted, items);
+    else if (!st.openMain.has(inst)) await finishForEach(ctx, fe, items.length);
+  }
+
+  async function itemsOf(fe: Step): Promise<Json[]> {
+    if (!fe.items) {
+      const items = (await record(fe.input)).items;
+      fe.items = Array.isArray(items) ? items : [];
+    }
+    return fe.items;
+  }
+
+  async function startIteration(ctx: Ctx, fe: Step, i: number, items: Json[]): Promise<void> {
+    const { st } = ctx;
+    const id = `${fe.id}[${i}]`;
+    const resets = st.resetCounts.get(id);
+    emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "step_started", step: id, node: fe.plan.id, input: { index: i }, key: resets ? `${st.run}/${id}#${resets}` : `${st.run}/${id}`, attempt: 1 });
+    await closeDone(ctx, st.steps.get(id)!, { item: items[i] ?? null, index: i }, "each");
+  }
+
+  async function finishForEach(ctx: Ctx, fe: Step, count: number): Promise<void> {
+    const { st } = ctx;
+    const next: StepId[] = [];
+    for (const c of fe.plan.collects) {
+      const id = fe.scope === "" ? c.id : fe.scope + "." + c.id;
+      if (!st.steps.has(id)) next.push(id);
+    }
+    for (const id of nextOf(st, fe, "done")) if (!next.includes(id)) next.push(id);
+    await closeDone(ctx, fe, { count }, "done", next);
+  }
+
+  // ---------- flow nodes ----------
+
+  async function runFlow(ctx: Ctx, step: Step, input: Record<string, Json>, collectResult: boolean): Promise<void> {
+    const { st, now } = ctx;
+    const plan = step.plan;
+    switch (plan.flow) {
+      case "router": {
+        const value = input.value;
+        let port = "else";
+        for (const r of plan.routes!) {
+          if (routeMatches(value, r.when)) {
+            port = r.port;
+            break;
+          }
+        }
+        await closeDone(ctx, step, { value: value ?? null, route: port }, port);
+        return;
+      }
+      case "parallel":
+        await closeDone(ctx, step, {}, "*");
+        return;
+      case "join":
+        await closeDone(ctx, step, { arrived: step.arrived ?? [] }, "then");
+        return;
+      case "for_each": {
+        const items = input.items;
+        if (!Array.isArray(items)) return failFinal(ctx, step, "items is not a list");
+        if (items.length > MAX_ITEMS) return failFinal(ctx, step, `items has ${items.length} entries; the most is ${MAX_ITEMS}`);
+        step.items = items;
+        if (items.length === 0) return finishForEach(ctx, step, 0);
+        const first = Math.min(plan.concurrency, items.length);
+        for (let i = 0; i < first; i++) await startIteration(ctx, step, i, items);
+        return;
+      }
+      case "collect": {
+        if (!collectResult) {
+          await closeDone(ctx, step, { value: input.value ?? null }, "");
+          return;
+        }
+        const inst = step.scope === "" ? plan.chain[plan.chain.length - 1]! : step.scope + "." + plan.chain[plan.chain.length - 1]!;
+        const n = st.steps.get(inst)?.iterStarted ?? 0;
+        const list: Json[] = [];
+        for (let i = 0; i < n; i++) {
+          const a = st.steps.get(`${inst}[${i}].${plan.id}`);
+          if (a?.phase === "done" && a.outputs !== undefined) list.push((await record(a.outputs)).value ?? null);
+        }
+        await closeDone(ctx, step, { list, count: list.length }, "then");
+        return;
+      }
+      case "wait": {
+        let wait: WaitSpec;
+        let deadline: number;
+        if (typeof input.event === "string") {
+          const ms = parseDuration(input.timeout);
+          if (ms === undefined) return failFinal(ctx, step, "a wait on an event needs a timeout");
+          const match: WaitSpec["match"] = { name: input.event };
+          if (isObject(input.where)) match.where = input.where;
+          wait = { on: "event", match, timeout: input.timeout as string };
+          deadline = now + Math.min(ms, MAX_WAIT_MS);
+        } else {
+          let until: number | undefined;
+          if (typeof input.until === "number") until = input.until;
+          else if (typeof input.until === "string") until = Date.parse(input.until);
+          else {
+            const ms = parseDuration(input.duration);
+            if (ms !== undefined) until = now + ms;
+          }
+          if (until === undefined || !Number.isFinite(until)) return failFinal(ctx, step, "a wait needs a duration, an until or an event");
+          until = Math.min(until, now + MAX_WAIT_MS);
+          wait = { on: "time", until };
+          deadline = until;
+        }
+        emit(ctx, { seq: st.seq + 1, at: now, type: "step_waiting", step: step.id, wait, deadline });
+        if (deadline <= now) ctx.dueNow = true;
+        else if (wait.on === "event") await offerPending(ctx, step);
+        return;
+      }
+    }
+  }
+
+  // ---------- host answers ----------
+
+  async function handleResult(ctx: Ctx, call: Call, res: StepResult): Promise<void> {
+    const { st, now } = ctx;
+    const step = st.steps.get(call.step);
+    if (!step || step.phase !== "running" || step.runSeq !== call.runSeq) return; // stale: timed out, reset, or answered already
+    const r = res as { done?: unknown; wait?: unknown; failed?: unknown } | null | undefined;
+    if (st.ended) {
+      // The run ended while this was at the host. A job it started must still be told to stop.
+      const job = isObject(r?.wait) ? r.wait.job : undefined;
+      if (typeof job === "string") {
+        emit(ctx, { seq: st.seq + 1, at: now, type: "job_cancel_requested", step: step.id, job });
+        ctx.cancels.push({ run: st.run, step: step.id, job, key: stepKey(st.run, step) });
+      }
+      return;
+    }
+    if (isObject(r?.done) || (r && "done" in r && r.done == null)) {
+      const done = (r.done ?? {}) as { outputs?: Json; port?: Json };
+      const outputs = done.outputs == null ? {} : isObject(done.outputs) ? done.outputs : { value: done.outputs };
+      await closeDone(ctx, step, outputs, typeof done.port === "string" ? done.port : "then");
+    } else if (isObject(r?.wait)) {
+      const w = r.wait as unknown as WaitSpec;
+      let wait: WaitSpec;
+      let deadline: number;
+      if (w.on === "time") {
+        if (typeof w.until !== "number" || !Number.isFinite(w.until)) return failFinal(ctx, step, "a wait on time needs until");
+        deadline = Math.min(w.until, now + MAX_WAIT_MS);
+        wait = { on: "time", until: deadline };
+      } else if (w.on === "answer" || w.on === "event" || w.on === "job") {
+        const ms = parseDuration(w.timeout);
+        if (ms === undefined) return failFinal(ctx, step, `a wait on ${w.on} needs a timeout`);
+        let match = w.match;
+        if (!isObject(match) || typeof match.name !== "string") {
+          if (w.on === "answer") match = { name: "answer", where: { step: step.id } };
+          else if (w.on === "job" && typeof w.job === "string") match = { name: "job.done", where: { job: w.job } };
+          else return failFinal(ctx, step, w.on === "job" ? "a wait on a job needs its job id" : "a wait on an event needs a match");
+        }
+        wait = { on: w.on, match, timeout: w.timeout! };
+        if (typeof w.job === "string") wait.job = w.job;
+        deadline = now + Math.min(ms, MAX_WAIT_MS);
+      } else return failFinal(ctx, step, `unknown wait: ${JSON.stringify((w as { on?: unknown }).on)}`);
+      ctx.progress = true;
+      emit(ctx, { seq: st.seq + 1, at: now, type: "step_waiting", step: step.id, wait, deadline });
+      if (deadline <= now) ctx.dueNow = true;
+      else if (wait.on !== "time") await offerPending(ctx, step);
+    } else if (isObject(r?.failed)) {
+      const f = r.failed as { message?: Json; retryable?: Json; unknownOutcome?: Json };
+      await failAttempt(ctx, step, typeof f.message === "string" ? f.message : "failed", f.retryable !== false, f.unknownOutcome === true);
+    } else {
+      failFinal(ctx, step, "the host gave no result");
+    }
+  }
+
+  // ---------- signals ----------
+
+  function matches(step: Step, signal: Signal): boolean {
+    const m = step.wait?.match;
+    if (!m || m.name !== signal.name || !contains(signal.payload, m.where)) return false;
+    if (step.phase === "asking") return isObject(signal.payload) && DECISIONS.has(signal.payload.decision);
+    return true;
+  }
+
+  async function deliver(ctx: Ctx, signal: Signal): Promise<void> {
+    for (const step of ctx.st.waiting) {
+      if (matches(step, signal)) {
+        await take(ctx, step, signal);
+        return;
+      }
+    }
+  }
+
+  async function offerPending(ctx: Ctx, step: Step): Promise<void> {
+    for (const signal of ctx.st.signals.values()) {
+      if (matches(step, signal)) {
+        await take(ctx, step, signal);
+        return;
+      }
+    }
+  }
+
+  async function take(ctx: Ctx, step: Step, signal: Signal): Promise<void> {
+    const { st, now } = ctx;
+    const asking = step.phase === "asking";
+    ctx.progress = true;
+    emit(ctx, { seq: st.seq + 1, at: now, type: "signal_taken", signalId: signal.id, step: step.id });
+    if (asking) {
+      const payload = signal.payload as { decision: string; outputs?: Json };
+      if (payload.decision === "retry") {
+        if (!(await startAttempt(ctx, step))) {
+          const retryAt = ctx.rt.limiterAt ?? now;
+          emit(ctx, { seq: st.seq + 1, at: now, type: "step_failed", step: step.id, attempt: step.attempt, message: step.error ?? "", then: { retryAt } });
+        }
+      } else if (payload.decision === "skip") {
+        await closeDone(ctx, step, isObject(payload.outputs) ? payload.outputs : {}, "then");
+      } else failFinal(ctx, step, step.error ?? "failed");
+    } else if (step.plan.flow === "wait") {
+      await closeDone(ctx, step, { payload: signal.payload ?? null, signal: signal.id }, "then");
+    } else {
+      pushCall(ctx, step, await record(step.input), undefined); // running again, with resume {signal}
+    }
+  }
+
+  // ---------- index and views ----------
+
+  function indexRow(rt: Runtime, st: RunState): RunIndexRow {
+    const status = runStatus(st);
+    const row: RunIndexRow = {
+      run: st.run,
+      scope: st.scope,
+      workflow: rt.workflow,
+      graphVersion: st.graph.version ?? "",
+      status,
+      startedAt: st.startedAt,
+      updatedAt: st.updatedAt,
+      steps: st.stepsDone,
+    };
+    if (st.ended) {
+      row.endedAt = st.ended.at;
+      if (st.ended.reason !== undefined) row.summary = st.ended.reason;
+    } else if (status === "waiting") {
+      for (const step of st.waiting) {
+        row.summary = `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
+        break;
+      }
+    }
+    return row;
+  }
+
+  function stepView(st: RunState, step: Step): StepView {
+    let status: StepView["status"];
+    switch (step.phase) {
+      case "done":
+        status = step.skipped ? "skipped" : "done";
+        break;
+      case "failed":
+        status = "failed";
+        break;
+      case "timed_out":
+        status = "timed_out";
+        break;
+      case "waiting":
+      case "asking":
+        status = st.ended ? "cancelled" : "waiting";
+        break;
+      default:
+        status = st.ended ? "cancelled" : "running";
+    }
+    const v: StepView = { step: step.id, node: step.plan.id, status, attempts: step.attempt };
+    if (step.firstAt !== undefined) v.startedAt = step.firstAt;
+    if (step.endedAt !== undefined) v.endedAt = step.endedAt;
+    if (step.firstSeq !== undefined) v.firstSeq = step.firstSeq;
+    if (step.lastSeq !== undefined) v.lastSeq = step.lastSeq;
+    if (step.wait) {
+      v.waitingOn = step.wait;
+      v.deadline = step.deadline ?? null;
+    }
+    if (step.error !== undefined && step.phase !== "done") v.error = step.error;
+    return v;
+  }
+
+  function need(ctx: Ctx | undefined, run: RunId): Ctx {
+    if (!ctx) throw new EngineError("not_found", `no run ${run}`);
+    return ctx;
+  }
+
+  // ---------- the API ----------
+
+  const engine: Engine = {
+    async start(req: StartRequest) {
+      if (!req || typeof req.scope !== "string" || !isObject(req.graph as unknown)) throw new EngineError("invalid", "start needs a scope and a graph");
+      let run = ids.run();
+      if (req.startKey != null) {
+        const holder = await store.claimStartKey(req.scope, req.startKey, run);
+        if (holder !== run) {
+          if ((await store.lastSeq(holder)) > 0) return { run: holder, existing: true };
+          run = holder; // its first start died before writing anything: this one takes its place
+        }
+      }
+      const rt = runtime(run);
+      rt.workflow = req.workflow ?? "";
+      rt.busy++;
+      try {
+        let done: Ctx | undefined;
+        let failure: unknown;
+        const existing = await lock.withRun(run, async () => {
+          if ((await store.lastSeq(run)) > 0) return true;
+          const now = clock.now();
+          const input: Json = req.input ?? null;
+          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
+          if (req.startKey != null) first.startKey = req.startKey;
+          if (req.actor !== undefined) first.actor = req.actor;
+          const st = apply(undefined, first, nodeTypes);
+          first.nodeTypes = st.nodeTypes = st.plan.nodeTypes;
+          const ctx = newCtx(rt, st);
+          ctx.now = now;
+          ctx.out.push(first);
+          rt.st = st;
+          rt.timerAt = null;
+          try {
+            if (st.plan.error) endRun(ctx, "failed", st.plan.error);
+            else {
+              let shared: Record<string, Json> | undefined;
+              for (const [name, f] of st.plan.fields) {
+                if (!f.shared) continue;
+                shared ??= await store.getSharedState(req.scope, rt.workflow);
+                if (!Object.prototype.hasOwnProperty.call(shared, name)) continue;
+                const value = shared[name]!;
+                emit(ctx, { seq: st.seq + 1, at: now, type: "state_set", field: name, value: needsBlob(value) ? await putJson(value) : value });
+              }
+              const ev = st.plan.event!;
+              emit(ctx, { seq: st.seq + 1, at: now, type: "step_started", step: ev.id, node: ev.id, input: NO_INPUT, key: `${run}/${ev.id}`, attempt: 1 });
+              await closeDone(ctx, st.steps.get(ev.id)!, isObject(input) ? input : { value: input }, "then");
+              await advance(ctx);
+            }
+            failure = await commit(ctx);
+            done = ctx;
+            return false;
+          } catch (err) {
+            await abandon(ctx);
+            if (err instanceof ConflictError) return true; // another start with the same key wrote first
+            throw err;
+          }
+        });
+        if (done) launch(rt, done);
+        if (failure !== undefined) throw failure;
+        return { run, existing };
+      } finally {
+        release(rt);
+      }
+    },
+
+    async signal(run, signal) {
+      if (!signal || typeof signal.id !== "string" || typeof signal.name !== "string") throw new EngineError("invalid", "a signal needs an id and a name");
+      await transact(run, true, async (c) => {
+        const ctx = need(c, run);
+        const { st } = ctx;
+        if (st.ended || st.seen.has(signal.id)) return;
+        const s: Signal = { id: signal.id, name: signal.name };
+        if (signal.payload !== undefined) s.payload = signal.payload;
+        emit(ctx, { seq: st.seq + 1, at: ctx.now, type: "signal_received", signal: s });
+        await deliver(ctx, s);
+      });
+    },
+
+    async cancel(run, reason) {
+      await transact(run, true, (c) => {
+        const ctx = need(c, run);
+        if (!ctx.st.ended) endRun(ctx, "cancelled", reason);
+      });
+    },
+
+    async wake(run) {
+      await transact(run, true, (ctx) => {
+        if (ctx) ctx.rt.timerAt = null; // the timer fired, or we don't know: look at every deadline
+      });
+    },
+
+    async retryStep(run, stepId, actor) {
+      await transact(run, true, (c) => {
+        const ctx = need(c, run);
+        const { st } = ctx;
+        const step = st.steps.get(stepId);
+        if (!step) throw new EngineError("not_found", `run ${run} has no step ${stepId}`);
+        if (step.phase !== "failed" && step.phase !== "timed_out" && step.phase !== "asking") throw new EngineError("conflict", `step ${stepId} hasn't failed: it is ${step.phase}`);
+        const e: JournalEntry = { seq: st.seq + 1, at: ctx.now, type: "step_reset", step: stepId, by: "retry" };
+        if (actor !== undefined) e.actor = actor;
+        emit(ctx, e);
+      });
+    },
+
+    async resetToNode(run, node, actor) {
+      await transact(run, true, (c) => {
+        const ctx = need(c, run);
+        const { st } = ctx;
+        const plan = st.plan.nodes.get(node);
+        if (!plan) throw new EngineError("not_found", `run ${run} has no node ${node}`);
+        if (plan.chain.length) throw new EngineError("invalid", `${node} is inside a For each: reset to ${plan.chain[0]} instead`);
+        if (!st.steps.has(node)) throw new EngineError("conflict", `${node} hasn't run yet`);
+        const e: JournalEntry = { seq: st.seq + 1, at: ctx.now, type: "step_reset", step: node, by: "reset" };
+        if (actor !== undefined) e.actor = actor;
+        emit(ctx, e);
+      });
+    },
+
+    listRuns(q: ListRunsQuery) {
+      return store.listRuns(q);
+    },
+
+    async getRun(run) {
+      const rt = runtime(run);
+      rt.busy++;
+      try {
+        return await lock.withRun(run, async (): Promise<RunView | undefined> => {
+          const st = await load(rt, true);
+          if (!st) return undefined;
+          const steps: StepView[] = [];
+          const seen = new Set<string>();
+          for (const step of st.order) {
+            steps.push(stepView(st, step));
+            seen.add(step.plan.id);
+          }
+          for (const step of st.steps.values()) {
+            if (step.firstSeq !== undefined) continue;
+            steps.push(stepView(st, step));
+            seen.add(step.plan.id);
+          }
+          for (const p of st.plan.nodes.values()) {
+            if (!seen.has(p.id)) steps.push({ step: p.id, node: p.id, status: "not_run", attempts: 0 });
+          }
+          const view: RunView = {
+            index: (await store.getIndex(run)) ?? indexRow(rt, st),
+            graph: st.graph,
+            input: isBlobRef(st.input) ? await getJson(st.input) : st.input,
+            steps,
+            lastSeq: st.seq,
+          };
+          if (st.ended?.outputs) view.outputs = st.ended.outputs;
+          return view;
+        });
+      } finally {
+        release(rt);
+      }
+    },
+
+    listRunEvents(run, afterSeq, limit) {
+      return store.read(run, afterSeq ?? 0, limit);
+    },
+
+    async getPayload(run, seq) {
+      const e = (await store.read(run, seq - 1, 1))[0];
+      if (!e || e.seq !== seq) throw new EngineError("not_found", `run ${run} has no entry ${seq}`);
+      let v: Json | BlobRef | undefined;
+      switch (e.type) {
+        case "run_started":
+        case "step_started":
+          v = e.input;
+          break;
+        case "step_done":
+          v = e.outputs;
+          break;
+        case "state_set":
+          v = e.value;
+          break;
+        case "signal_received":
+          v = e.signal.payload;
+          break;
+        case "run_ended":
+          v = e.outputs;
+          break;
+      }
+      if (v === undefined) return null;
+      return redact(isBlobRef(v) ? await getJson(v) : v);
+    },
+
+    async *watchRun(run, afterSeq) {
+      const rt = runtime(run);
+      let seq = afterSeq ?? 0;
+      let ended = false;
+      let woken = false;
+      let wake: (() => void) | undefined;
+      const onAppended = (): void => {
+        woken = true;
+        wake?.();
+      };
+      rt.watchers.add(onAppended);
+      try {
+        for (;;) {
+          woken = false;
+          const page = await store.read(run, seq, 500);
+          for (const e of page) {
+            seq = e.seq;
+            if (e.type === "run_ended") ended = true;
+            else if (e.type === "step_reset") ended = false;
+            yield e;
+          }
+          if (page.length) continue;
+          if (ended || seq === 0) return;
+          if (!woken) await new Promise<void>((resolve) => (wake = resolve));
+          wake = undefined;
+        }
+      } finally {
+        rt.watchers.delete(onAppended);
+      }
+    },
+
+    async exportJournal(run) {
+      const last = await store.lastSeq(run);
+      if (last === 0) throw new EngineError("not_found", `no run ${run}`);
+      const lines = [JSON.stringify({ format: JOURNAL_FORMAT, run })];
+      for (const e of await readAll(run, 0, last)) lines.push(entryLine(e));
+      return lines.join("\n") + "\n";
+    },
+
+    busy(run) {
+      if (run !== undefined) return runtimes.get(run)?.busy ?? 0;
+      let n = 0;
+      for (const rt of runtimes.values()) n += rt.busy;
+      return n;
+    },
+
+    async settled(run) {
+      if (run !== undefined) {
+        const rt = runtimes.get(run);
+        if (rt) await settledOne(rt);
+        return;
+      }
+      for (let again = true; again; ) {
+        again = false;
+        for (const rt of [...runtimes.values()]) {
+          if (rt.busy > 0 || rt.error !== undefined) {
+            again = rt.busy > 0;
+            await settledOne(rt);
+          }
+        }
+      }
+    },
+  };
+  return engine;
+}
+
+// ---------- pure pieces ----------
+
+function template(text: string, input: Record<string, Json>, self: string): Json {
+  const whole = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(text);
+  if (whole) {
+    const name = whole[1]!;
+    return name === self ? text : (input[name] ?? null);
+  }
+  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (all, name: string) => {
+    if (name === self) return all;
+    const v = input[name];
+    if (v === undefined || v === null) return "";
+    return typeof v === "string" ? v : JSON.stringify(v);
+  });
+}
+
+function dig(value: Json | undefined, path: Json | undefined): Json | undefined {
+  if (typeof path !== "string" || path === "") return value;
+  let v = value;
+  for (const part of path.split(".")) {
+    if (Array.isArray(v)) v = v[Number(part)];
+    else if (isObject(v)) v = Object.prototype.hasOwnProperty.call(v, part) ? v[part] : undefined;
+    else return undefined;
+  }
+  return v;
+}
+
+function compare(a: Json | undefined, b: Json | undefined): number | undefined {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  return undefined;
+}
+
+function truthy(v: Json | undefined): boolean {
+  return !(v === undefined || v === null || v === false || v === 0 || v === "");
+}
+
+/** A Router route's `when`: every test given must hold; none given always matches. */
+export function routeMatches(value: Json | undefined, when: Record<string, Json> | undefined): boolean {
+  if (!when) return true;
+  const v = dig(value, when.path);
+  for (const op in when) {
+    const arg = when[op]!;
+    let ok: boolean;
+    switch (op) {
+      case "path":
+        continue;
+      case "equals":
+        ok = deepEqual(v ?? null, arg);
+        break;
+      case "notEquals":
+        ok = !deepEqual(v ?? null, arg);
+        break;
+      case "in":
+        ok = Array.isArray(arg) && arg.some((x) => deepEqual(v ?? null, x));
+        break;
+      case "gt":
+      case "gte":
+      case "lt":
+      case "lte": {
+        const c = compare(v, arg);
+        ok = c !== undefined && (op === "gt" ? c > 0 : op === "gte" ? c >= 0 : op === "lt" ? c < 0 : c <= 0);
+        break;
+      }
+      case "contains":
+        ok = typeof v === "string" ? typeof arg === "string" && v.includes(arg) : Array.isArray(v) && v.some((x) => deepEqual(x, arg));
+        break;
+      case "exists":
+        ok = (v !== undefined && v !== null) === (arg === true);
+        break;
+      case "truthy":
+        ok = truthy(v) === (arg === true);
+        break;
+      default:
+        ok = false; // an unknown test never matches
+    }
+    if (!ok) return false;
+  }
+  return true;
+}

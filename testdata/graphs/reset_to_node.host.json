@@ -1,0 +1,31 @@
+{
+ "steps": {
+  "a": [
+   {
+    "done": {
+     "outputs": {
+      "n": 1
+     }
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "n": 2
+     }
+    }
+   }
+  ],
+  "b": {
+   "echo": true
+  },
+  "c": {
+   "echo": true
+  }
+ },
+ "script": [
+  {
+   "resetToNode": "a"
+  }
+ ]
+}

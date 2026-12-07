@@ -1,0 +1,7 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"a","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"a","port":"run"}}],"version":"1"},"input":"a plain text input","startKey":"webhook-42","actor":{"user":"u_1"},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{"value":"a plain text input"},"port":"then","next":["a"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"a","node":"a","input":{},"key":"run_00000000000000000000000001/a","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_done","step":"a","outputs":{},"port":"then","next":[]}
+{"seq":6,"at":1767225600000,"type":"run_ended","status":"done"}

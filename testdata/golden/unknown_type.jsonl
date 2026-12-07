@@ -1,0 +1,3 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"a","type":"acme.missing"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"a","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":""}}
+{"seq":2,"at":1767225600000,"type":"run_ended","status":"failed","reason":"unknown node type: acme.missing"}

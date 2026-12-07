@@ -1,0 +1,167 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "route",
+   "type": "flow.router",
+   "values": {
+    "routes": [
+     {
+      "port": "big",
+      "when": {
+       "path": "amount",
+       "gt": 100
+      }
+     },
+     {
+      "port": "eu",
+      "when": {
+       "path": "country",
+       "in": [
+        "DE",
+        "FR"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "approve",
+   "type": "test.action"
+  },
+  {
+   "id": "vat",
+   "type": "test.action"
+  },
+  {
+   "id": "auto",
+   "type": "test.action"
+  },
+  {
+   "id": "merge",
+   "type": "flow.join"
+  },
+  {
+   "id": "finish",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "route",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "order"
+   },
+   "to": {
+    "node": "route",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "route",
+    "port": "big"
+   },
+   "to": {
+    "node": "approve",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "route",
+    "port": "eu"
+   },
+   "to": {
+    "node": "vat",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "route",
+    "port": "else"
+   },
+   "to": {
+    "node": "auto",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "approve",
+    "port": "then"
+   },
+   "to": {
+    "node": "merge",
+    "port": "a"
+   }
+  },
+  {
+   "from": {
+    "node": "vat",
+    "port": "then"
+   },
+   "to": {
+    "node": "merge",
+    "port": "b"
+   }
+  },
+  {
+   "from": {
+    "node": "auto",
+    "port": "then"
+   },
+   "to": {
+    "node": "merge",
+    "port": "c"
+   }
+  },
+  {
+   "from": {
+    "node": "merge",
+    "port": "then"
+   },
+   "to": {
+    "node": "finish",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "approve",
+    "port": "ok"
+   },
+   "to": {
+    "node": "finish",
+    "port": "approved"
+   },
+   "default": false
+  },
+  {
+   "from": {
+    "node": "route",
+    "port": "route"
+   },
+   "to": {
+    "node": "finish",
+    "port": "route"
+   }
+  }
+ ],
+ "version": "1"
+}
