@@ -56,6 +56,7 @@ class Boxes {
     this.nodes = nodes;
     this.seen = new Uint32Array(nodes.length);
     nodes.forEach((n, i) => {
+      if (!Number.isFinite(n.x + n.y + n.w + n.h)) return;
       for (let cx = Math.floor((n.x - CLEAR) / CELL); cx <= Math.floor((n.x + n.w + CLEAR) / CELL); cx++)
         for (let cy = Math.floor((n.y - CLEAR) / CELL); cy <= Math.floor((n.y + n.h + CLEAR) / CELL); cy++) {
           const k = cx * 65537 + cy;
@@ -68,6 +69,8 @@ class Boxes {
   /** Whether the rectangle touches a box, each grown by `pad`. */
   hits(xa: number, ya: number, xb: number, yb: number, pad = CLEAR): number {
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y0 = Math.min(ya, yb), y1 = Math.max(ya, yb);
+    // a place that is no number, or a node dragged a world away: nothing to search, and no loop over empty cells
+    if (!(x1 - x0 < CELL * 2048 && y1 - y0 < CELL * 2048)) return 0;
     const stamp = ++this.stamp;
     for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
       for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) {
