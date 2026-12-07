@@ -1,6 +1,6 @@
 // The engine's HTTP API (packages/core/src/contract.ts, "HTTP for the runs UI"), with a cache of the last answers
 // so every screen can show what it had at once and refresh underneath, and keep showing it when offline.
-import type { JournalEntry, Json, RunIndexRow, RunView, Signal } from "@graph-engine/core";
+import type { Graph, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@graph-engine/core";
 
 /** A request that got an answer, and the answer was an error. */
 export class ApiError extends Error {
@@ -69,6 +69,12 @@ export interface RunDetail {
   events: JournalEntry[];
 }
 
+export interface WorkflowDetail {
+  id: string;
+  graph: Graph;
+  updatedAt: number;
+}
+
 export class Client {
   readonly base: string;
   readonly cache: Cache;
@@ -81,7 +87,7 @@ export class Client {
     return `${this.base}/v1${path}`;
   }
 
-  private async req<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  private async req<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
     const where = `${method} /v1${path.split("?")[0]}`;
     let res: Response;
     try {
@@ -134,6 +140,69 @@ export class Client {
     const p = await this.req<Json>("GET", `/runs/${encodeURIComponent(run)}/payload/${seq}`);
     this.cache.set(`payload:${run}:${seq}`, p, JSON.stringify(p).length < 50_000);
     return p;
+  }
+
+  // ---------- the library: workflows, node types, settings ----------
+
+  async listWorkflows(): Promise<WorkflowSummary[]> {
+    const r = await this.req<{ workflows: WorkflowSummary[] }>("GET", "/workflows");
+    this.cache.set("workflows", r.workflows);
+    return r.workflows;
+  }
+
+  async getWorkflow(id: string): Promise<WorkflowDetail> {
+    const r = await this.req<WorkflowDetail>("GET", `/workflows/${encodeURIComponent(id)}`);
+    this.cache.set(`workflow:${id}`, r);
+    return r;
+  }
+
+  /** The host's node types. A host that doesn't say (404) gives []: the graph is drawn from its wires alone. */
+  async nodeTypes(): Promise<NodeTypeInfo[]> {
+    try {
+      const r = await this.req<{ types: NodeTypeInfo[] }>("GET", "/node-types");
+      this.cache.set("node-types", r.types);
+      return r.types;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return [];
+      throw e;
+    }
+  }
+
+  /** Read-only settings. undefined: the host doesn't say (404). */
+  async settings(): Promise<SettingsView | undefined> {
+    try {
+      const r = await this.req<SettingsView>("GET", "/settings");
+      this.cache.set("settings", r);
+      return r;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return undefined;
+      throw e;
+    }
+  }
+
+  async listRunsOf(workflow: string): Promise<RunIndexRow[]> {
+    const r = await this.req<{ runs: RunIndexRow[] }>("GET", `/runs?workflow=${encodeURIComponent(workflow)}&limit=50`);
+    this.cache.set(`workflow-runs:${workflow}`, r.runs);
+    return r.runs;
+  }
+
+  async waitingCount(): Promise<number> {
+    const r = await this.req<{ runs: RunIndexRow[] }>("GET", "/runs?status=waiting&limit=200");
+    this.cache.set("waiting-count", r.runs.length);
+    return r.runs.length;
+  }
+
+  /** Every waiting run's view, for "Waiting on you". */
+  async waitingRuns(): Promise<RunView[]> {
+    const r = await this.req<{ runs: RunIndexRow[] }>("GET", "/runs?status=waiting&limit=200");
+    const views = await Promise.all(r.runs.map((x) => this.getView(x.run).catch(() => undefined)));
+    const out = views.filter((v): v is RunView => !!v);
+    this.cache.set("waiting", out, JSON.stringify(out).length < 400_000);
+    return out;
+  }
+
+  startRun(req: { scope?: string; workflow?: string; graph: Graph; input?: Json; startKey?: string }) {
+    return this.req<{ run: string; existing: boolean }>("POST", "/runs", req);
   }
 
   cached<T>(key: string): Cached<T> | undefined {
