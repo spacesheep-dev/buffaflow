@@ -1,0 +1,154 @@
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { Json, NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@graph-engine/core";
+import type { Env } from "../src/env.ts";
+
+export interface TestEnv extends Env {
+  LEDGER: DurableObjectNamespace<Ledger>;
+}
+
+export interface Call {
+  key: string;
+  run: RunId;
+  step: StepId;
+  type: string;
+  attempt: number;
+  resumed: boolean;
+  at: number;
+}
+
+/**
+ * What the fake host saw: every call, and every side effect by key. A step "ran once" when its key has one effect,
+ * whatever the number of calls (a call cut short by a crash is made again with the same key).
+ */
+export class Ledger extends DurableObject {
+  private sql: SqlStorage;
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env as never);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS calls (n INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, run TEXT, step TEXT, type TEXT, attempt INTEGER, resumed INTEGER, at INTEGER);
+      CREATE TABLE IF NOT EXISTS effects (key TEXT PRIMARY KEY, n INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS gates (key TEXT PRIMARY KEY, open INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS cancels (key TEXT PRIMARY KEY, job TEXT);
+    `);
+  }
+  call(c: Call): void {
+    this.sql.exec(
+      "INSERT INTO calls (key, run, step, type, attempt, resumed, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      c.key, c.run, c.step, c.type, c.attempt, c.resumed ? 1 : 0, c.at,
+    );
+  }
+  /** The idempotent side effect: counted once per key, however often it's asked. */
+  effect(key: string): number {
+    this.sql.exec("INSERT INTO effects (key, n) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET n = n + 0", key);
+    return this.sql.exec<{ n: number }>("SELECT n FROM effects WHERE key = ?", key).one().n;
+  }
+  calls(run?: RunId): Call[] {
+    const rows = run
+      ? this.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM calls WHERE run = ? ORDER BY n", run)
+      : this.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM calls ORDER BY n");
+    return rows.toArray().map((r) => ({
+      key: String(r.key), run: String(r.run), step: String(r.step), type: String(r.type),
+      attempt: Number(r.attempt), resumed: r.resumed === 1, at: Number(r.at),
+    }));
+  }
+  effects(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of this.sql.exec<{ key: string; n: number }>("SELECT key, n FROM effects")) out[r.key] = r.n;
+    return out;
+  }
+  open(key: string): void {
+    this.sql.exec("INSERT INTO gates (key, open) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET open = 1", key);
+  }
+  isOpen(key: string): boolean {
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM gates WHERE key = ? AND open = 1", key).one().n > 0;
+  }
+  cancelled(key: string, job: string): void {
+    this.sql.exec("INSERT OR REPLACE INTO cancels (key, job) VALUES (?, ?)", key, job);
+  }
+  cancels(): string[] {
+    return this.sql.exec<{ key: string }>("SELECT key FROM cancels").toArray().map((r) => r.key);
+  }
+}
+
+const exec = (name: string) => ({ name, execution: true });
+const data = (name: string, type = "any") => ({ name, type });
+
+/** The fake host's registry. Actions take one execution input "run" and give "then" and "failed". */
+export const FAKE_TYPES: Record<string, NodeTypeInfo> = {
+  "test.echo": { name: "test.echo", kind: "action", version: "1", inputs: [exec("run"), data("value")], outputs: [exec("then"), exec("failed"), data("value")] },
+  "test.add": { name: "test.add", kind: "action", version: "1", inputs: [exec("run"), data("a", "number"), data("b", "number")], outputs: [exec("then"), exec("failed"), data("sum", "number")] },
+  "test.slow": { name: "test.slow", kind: "action", version: "1", inputs: [exec("run"), data("value")], outputs: [exec("then"), exec("failed"), data("value")] },
+  "test.flaky": { name: "test.flaky", kind: "action", version: "1", inputs: [exec("run"), data("failTimes", "number")], outputs: [exec("then"), exec("failed"), data("attempts", "number")] },
+  "test.ask": { name: "test.ask", kind: "action", version: "1", inputs: [exec("run"), data("question", "string")], outputs: [exec("then"), exec("failed"), exec("timeout"), data("answer")] },
+  "test.sleep": { name: "test.sleep", kind: "action", version: "1", inputs: [exec("run"), data("ms", "number")], outputs: [exec("then"), exec("failed")] },
+  "test.job": { name: "test.job", kind: "action", version: "1", inputs: [exec("run")], outputs: [exec("then"), exec("failed"), data("result")] },
+  "test.limited": { name: "test.limited", kind: "action", version: "1", inputs: [exec("run"), data("value")], outputs: [exec("then"), exec("failed"), data("value")] },
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The host, as Spacesheep's Steps entrypoint would be, with canned node types. */
+export class FakeSteps extends WorkerEntrypoint<TestEnv> {
+  private ledger() {
+    return this.env.LEDGER.getByName("ledger") as unknown as {
+      call(c: Call): Promise<void>; effect(k: string): Promise<number>; isOpen(k: string): Promise<boolean>;
+      cancelled(k: string, j: string): Promise<void>;
+    };
+  }
+
+  async nodeTypes(names: string[]): Promise<NodeTypeInfo[]> {
+    return names.map((n) => FAKE_TYPES[n]).filter((t): t is NodeTypeInfo => t !== undefined);
+  }
+
+  async cancelJob(req: { run: RunId; step: StepId; job: string; key: string }): Promise<void> {
+    await this.ledger().cancelled(req.key, req.job);
+  }
+
+  async run(req: StepRequest): Promise<StepResult> {
+    const ledger = this.ledger();
+    await ledger.call({
+      key: req.key, run: req.run, step: req.step, type: req.node.type, attempt: req.attempt,
+      resumed: req.resume !== undefined, at: Date.now(),
+    });
+    const input = req.input;
+    switch (req.node.type) {
+      case "test.echo":
+      case "test.limited":
+        await ledger.effect(req.key);
+        return { done: { outputs: { value: input.value ?? null } } };
+      case "test.add":
+        await ledger.effect(req.key);
+        return { done: { outputs: { sum: Number(input.a ?? 0) + Number(input.b ?? 0) } } };
+      case "test.slow": {
+        // Blocks until the test opens this step's gate: the window in which a test kills the run.
+        while (!(await ledger.isOpen(req.key))) {
+          if (Date.now() > req.deadline) return { failed: { message: "gate never opened" } };
+          await sleep(5);
+        }
+        await ledger.effect(req.key);
+        return { done: { outputs: { value: input.value ?? null } } };
+      }
+      case "test.flaky":
+        if (req.attempt <= Number(input.failTimes ?? 0)) return { failed: { message: `attempt ${req.attempt} failed` } };
+        await ledger.effect(req.key);
+        return { done: { outputs: { attempts: req.attempt } } };
+      case "test.ask": {
+        const r = req.resume;
+        if (!r) return { wait: { on: "answer", match: { name: "answer", where: { step: req.step } }, timeout: String(input.timeout ?? "1h") } };
+        if ("timedOut" in r) return { done: { port: "timeout" } };
+        await ledger.effect(req.key);
+        return { done: { outputs: { answer: (r.signal.payload as { [k: string]: Json } | undefined)?.text ?? null } } };
+      }
+      case "test.sleep":
+        return { wait: { on: "time", until: Date.now() + Number(input.ms ?? 0) } };
+      case "test.job": {
+        const r = req.resume;
+        if (!r) return { wait: { on: "job", job: `job-${req.step}`, match: { name: "job.done", where: { job: `job-${req.step}` } }, timeout: "1h" } };
+        if ("timedOut" in r) return { failed: { message: "job timed out", retryable: false } };
+        return { done: { outputs: { result: (r.signal.payload ?? null) as Json } } };
+      }
+    }
+    return { failed: { message: `fake host has no ${req.node.type}`, retryable: false } };
+  }
+}

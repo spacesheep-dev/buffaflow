@@ -25,6 +25,8 @@ export interface Env {
   LIMITS?: string;
   /** A run that stops mid-step is woken again after this many ms without progress. Default 10000. */
   RESUME_AFTER_MS?: string;
+  /** "1" lets a test put a run on a clock it moves itself (test/wrangler.toml only). */
+  ALLOW_TEST_CLOCK?: string;
 }
 
 /** A Durable Object's methods as its stub gives them: every call async. Keeps RPC's deep types out of the checker. */

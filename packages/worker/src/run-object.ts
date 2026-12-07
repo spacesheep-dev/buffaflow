@@ -42,7 +42,7 @@ const enc = new TextEncoder();
  */
 export class RunObject extends DurableObject<Env> {
   private db: RunSql;
-  private engine: EngineApi;
+  private engine: EngineApi & { settled?(run: RunId): Promise<void> };
   private run: RunId | undefined;
   private types = new Map<string, NodeTypeInfo>();
   private watchers = new Set<WritableStreamDefaultWriter<Uint8Array>>();
@@ -51,12 +51,14 @@ export class RunObject extends DurableObject<Env> {
   private lastProgress = 0;
   private pushing: Promise<void> | undefined;
   private resumeAfterMs: number;
+  private testClock: boolean;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.db = new RunSql(ctx.storage);
     this.run = this.db.get("run");
     this.resumeAfterMs = Number(env.RESUME_AFTER_MS ?? 10_000) || 10_000;
+    this.testClock = env.ALLOW_TEST_CLOCK === "1" && this.db.getNum("test_now") !== undefined;
     for (const [name, t] of this.db.nodeTypes()) this.types.set(name, t.info as unknown as NodeTypeInfo);
     this.engine = createEngine(this.options());
   }
@@ -141,10 +143,39 @@ export class RunObject extends DurableObject<Env> {
     };
   }
 
+  // ---------- the test clock: only with ALLOW_TEST_CLOCK = "1" (test/wrangler.toml), never in production ----------
+
+  /** Put this object on a clock that moves only when the test says, from `start` ms. Before the run starts. */
+  testUseClock(start: number): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test clock is off");
+    this.db.set("test_now", start);
+    this.testClock = true;
+  }
+
+  /** Move the test clock by `ms`, firing the alarm each time it comes due (as the golden runner's advance does). */
+  async testAdvance(ms: number): Promise<void> {
+    if (!this.testClock) throw new Error("not on the test clock");
+    const target = this.now() + ms;
+    for (;;) {
+      await this.settled();
+      const at = this.db.getNum("alarm_at");
+      if (at === undefined || at > target) break;
+      this.db.set("test_now", Math.max(at, this.now()));
+      await this.alarm();
+    }
+    this.db.set("test_now", target);
+    await this.settled();
+  }
+
+  /** The test clock's next alarm, if any. */
+  testNextAlarm(): number | null {
+    return this.db.getNum("alarm_at") ?? null;
+  }
+
   // ---------- the alarm ----------
 
   async alarm(): Promise<void> {
-    const now = Date.now();
+    const now = this.now();
     this.db.del("alarm_at");
     if (this.db.unpushed()) await this.pushIndex();
 
@@ -165,13 +196,17 @@ export class RunObject extends DurableObject<Env> {
         if (this.db.getNum("timer_at") === timerAt && timerAt !== undefined && timerAt <= now) this.db.del("timer_at");
       } catch (err) {
         console.error(`wake ${run} failed`, err);
-        this.db.set("lease_at", Date.now() + this.resumeAfterMs);
+        this.db.set("lease_at", this.now() + this.resumeAfterMs);
       }
     }
     await this.schedule();
   }
 
   // ---------- inside ----------
+
+  private now(): number {
+    return this.testClock ? (this.db.getNum("test_now") ?? 0) : Date.now();
+  }
 
   private bind(run: RunId): void {
     if (this.run && this.run !== run) throw new Error(`this object holds ${this.run}, not ${run}`);
@@ -188,27 +223,48 @@ export class RunObject extends DurableObject<Env> {
     return this.working_(fn);
   }
 
+  /**
+   * Run an engine call while holding the lease. The engine returns once its append is durable and carries on with
+   * host calls in the background (semantics.md 1.6): the lease is held until `settled`, so a death mid-step wakes the
+   * run again, and the object is kept alive meanwhile.
+   */
   private async working_<T>(fn: () => Promise<T>): Promise<T> {
     this.working++;
     if (this.db.getNum("lease_at") === undefined) {
-      this.db.set("lease_at", Date.now() + this.resumeAfterMs);
+      this.db.set("lease_at", this.now() + this.resumeAfterMs);
       await this.schedule();
     }
+    let settled: Promise<void> = Promise.resolve();
     try {
-      return await fn();
+      const out = await fn();
+      if (this.run && this.engine.settled) settled = this.engine.settled(this.run);
+      return out;
     } finally {
-      this.working--;
-      if (this.working === 0) {
-        // Still running (the engine carries on after the call returns, or a retry is due): keep a wake ahead.
-        if (this.ended() || this.parked()) this.db.del("lease_at");
-        else this.db.set("lease_at", Date.now() + this.resumeAfterMs);
-        await this.schedule();
-      }
+      const done = settled
+        .catch((err) => console.error(`run ${this.run} did not settle`, err))
+        .then(() => this.release());
+      this.ctx.waitUntil(done);
     }
   }
 
+  private async release(): Promise<void> {
+    this.working--;
+    if (this.working > 0) return;
+    // Parked or ended: the engine's Timer holds any deadline. Otherwise (a retry or the limiter is due, or the
+    // engine has no settled()) keep a wake ahead.
+    if (this.ended() || this.parked()) this.db.del("lease_at");
+    else this.db.set("lease_at", this.now() + this.resumeAfterMs);
+    await this.schedule();
+  }
+
+  /** Resolves when the engine has nothing in flight for this run (for tests and the alarm). */
+  async settled(): Promise<void> {
+    if (this.run && this.engine.settled) await this.engine.settled(this.run);
+    while (this.working > 0) await new Promise((r) => setTimeout(r, 1));
+  }
+
   private alive(now: number): boolean {
-    return this.working > 0 || now - this.lastProgress < this.resumeAfterMs;
+    return this.working > 0 && now - this.lastProgress < 15 * 60_000;
   }
 
   private ended(): boolean {
@@ -232,10 +288,11 @@ export class RunObject extends DurableObject<Env> {
     if (at === current) return;
     if (at === undefined) {
       this.db.del("alarm_at");
-      await this.ctx.storage.deleteAlarm();
+      if (!this.testClock) await this.ctx.storage.deleteAlarm();
     } else {
       this.db.set("alarm_at", at);
-      await this.ctx.storage.setAlarm(at);
+      // On the test clock the test fires the alarm itself (testAdvance), at the test clock's time.
+      if (!this.testClock) await this.ctx.storage.setAlarm(at);
     }
   }
 
@@ -349,7 +406,7 @@ export class RunObject extends DurableObject<Env> {
       timer,
       lock,
       limiter,
-      clock: { now: () => Date.now() },
+      clock: { now: () => this.now() },
       ids: {
         run() {
           if (!self.run) throw new Error("no run id bound to this object");
@@ -382,7 +439,7 @@ export class RunObject extends DurableObject<Env> {
   /** Push the index row now, in the background; the alarm retries if it doesn't land. */
   private pushIndexSoon(): void {
     if (this.db.getNum("index_retry_at") === undefined) {
-      this.db.set("index_retry_at", Date.now() + INDEX_RETRY_MS);
+      this.db.set("index_retry_at", this.now() + INDEX_RETRY_MS);
       void this.schedule();
     }
     this.ctx.waitUntil(this.pushIndex());
@@ -409,7 +466,7 @@ export class RunObject extends DurableObject<Env> {
         console.error(`index row for ${pending.row.run} not written`, err);
         const tries = (this.db.getNum("index_tries") ?? 0) + 1;
         this.db.set("index_tries", tries);
-        this.db.set("index_retry_at", Date.now() + Math.min(INDEX_RETRY_MS * 2 ** tries, INDEX_RETRY_MAX_MS));
+        this.db.set("index_retry_at", this.now() + Math.min(INDEX_RETRY_MS * 2 ** tries, INDEX_RETRY_MAX_MS));
         await this.schedule();
         return;
       }
