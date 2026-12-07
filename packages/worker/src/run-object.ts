@@ -144,14 +144,17 @@ export class RunObject extends DurableObject<Env> {
   }
 
   async listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]> {
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     return this.engine.listRunEvents(run, afterSeq, limit);
   }
 
   async getPayload(run: RunId, seq: number): Promise<Json> {
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     return this.engine.getPayload(run, seq);
   }
 
   async exportJournal(run: RunId): Promise<string> {
+    if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
     return this.engine.exportJournal(run);
   }
 

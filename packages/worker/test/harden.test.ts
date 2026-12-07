@@ -211,7 +211,7 @@ describe("live views", () => {
 
 describe("a run nobody started", () => {
   it("answers 404 to every call and leaves its object's storage empty", async () => {
-    const run = "run_0000000000000000000000NOPE";
+    const run = "run_0000000000000000000000N0PE";
     const empty = async (): Promise<void> => {
       const st = await runObject(run).status();
       expect({ tables: st.tables, lastSeq: st.lastSeq, alarmAt: st.alarmAt, leaseAt: st.leaseAt, run: st.run, watching: st.watching }).toEqual({ tables: 0, lastSeq: 0, alarmAt: null, leaseAt: undefined, run: undefined, watching: 0 });
