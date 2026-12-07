@@ -1094,7 +1094,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           if ((await store.lastSeq(run)) > 0) return true;
           const now = clock.now();
           const input: Json = req.input ?? null;
-          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, workflow: req.workflow ?? "", graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
+          const first: JournalEntry = { seq: 1, at: now, type: "run_started", format: JOURNAL_FORMAT, run, scope: req.scope, ...(req.workflow ? { workflow: req.workflow } : {}), graph: req.graph, input: needsBlob(input) ? await putJson(input) : input, nodeTypes: {} };
           if (req.startKey != null) first.startKey = req.startKey;
           if (req.actor !== undefined) first.actor = req.actor;
           const st = apply(undefined, first, nodeTypes);

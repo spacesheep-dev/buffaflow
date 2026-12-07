@@ -1,7 +1,7 @@
 // The engine's calls, one behaviour per test, on the memory backend with a fake clock.
 import { describe, expect, it } from "vitest";
 import {
-  ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, replay,
+  ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, replay, runFixture, testNodeTypes,
   type Graph, type HostFile, type JournalEntry, type Limits, type RunStore, type StepRequest, type StepResult,
 } from "../src/index.ts";
 
@@ -550,5 +550,32 @@ describe("store failures", () => {
     const entries = await t.b.store.read(run);
     for (const step of ["a", "b"]) expect(entries.filter((e) => e.type === "step_done" && e.step === step)).toHaveLength(1);
     expect(new ConflictError(run, 1, 2).message).toContain("is at 2");
+  });
+});
+
+describe("workflow in the journal (PROJ-57)", () => {
+  it("is in run_started, left out when the start has none, and the index row is rebuilt from it", async () => {
+    const g = graph([EV, { id: "a" }], ["ev.then -> a.run"]);
+    const fx = { name: "wf", graph: g, host: { scope: "space_test", workflow: "wf", input: {} } as HostFile };
+    const r = await runFixture(fx);
+    const first = r.entries[0] as { type: string; workflow?: string };
+    expect(first.type).toBe("run_started");
+    expect(first.workflow).toBe("wf");
+    expect(replay(r.entries).workflow).toBe("wf");
+
+    // The row is lost; a new engine on the same store writes it again from the journal.
+    const store = r.backend.store;
+    const kept = store.putIndex.bind(store);
+    await kept({ ...(await store.getIndex(r.run))!, workflow: "" });
+    const again = createEngine({ ...r.backend, host: r.host, nodeType: testNodeTypes() });
+    await again.wake(r.run);
+    expect((await store.getIndex(r.run))?.workflow).toBe("wf");
+
+    const { engine, b } = setup();
+    const { run } = await engine.start({ scope: "space_test", graph: g, input: {} });
+    await engine.settled(run);
+    const lines = (await engine.exportJournal(run)).trim().split("\n");
+    expect("workflow" in JSON.parse(lines[0]!)).toBe(false);
+    expect((await b.store.getIndex(run))?.workflow).toBe("");
   });
 });
