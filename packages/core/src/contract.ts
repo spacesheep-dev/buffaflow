@@ -427,5 +427,32 @@ export interface EngineApi {
  *   POST /v1/runs/:run/cancel              {reason}
  *   POST /v1/runs/:run/retry               {step}
  *   POST /v1/runs/:run/reset               {node}
+ *
+ * Workflows and node types, for the library's full UI. Served by the dev server (graphs kept as JSON
+ * files in a folder) and by any host that keeps graphs; the Worker answers 404, as Spacesheep owns graphs there.
+ *   GET  /v1/node-types                    -> {types: NodeTypeInfo[]}
+ *   GET  /v1/workflows?scope               -> {workflows: WorkflowSummary[]}
+ *   GET  /v1/workflows/:id                 -> {id, graph, updatedAt}
+ *   PUT  /v1/workflows/:id                 {graph}   -> {id, updatedAt, problems: GraphProblem[]}  (saved even with problems)
+ *   POST /v1/graphs/check                  {graph}   -> {problems: GraphProblem[]}
  */
 export const HTTP_PREFIX = "/v1";
+
+export interface WorkflowSummary {
+  id: string;
+  name?: string;
+  nodes: number;
+  updatedAt: number;
+  /** Its newest run's status, when the host knows it. */
+  lastRun?: { run: RunId; status: RunStatus; startedAt: number };
+}
+
+/** One thing wrong with a graph, from a check that reports every problem, not only the first. */
+export interface GraphProblem {
+  /** The node, and the port when it is about one, or the wire as "from.port->to.port". */
+  node?: string;
+  port?: string;
+  wire?: string;
+  message: string;
+  severity: "error" | "warning";
+}
