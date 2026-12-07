@@ -238,7 +238,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const kw = (w - pad * 2) / Math.max(b.w, 1);
     const kh = (h - pad * 2) / Math.max(b.h, 1);
     let k = Math.min(kw, kh, cap);
-    if (k < READABLE_K) k = kw >= READABLE_K ? Math.min(kw, cap) : kh >= READABLE_K ? Math.min(kh, cap) : READABLE_K;
+    if (k < READABLE_K) {
+      // it will be panned. One long way only (a phone's single column): fill the other way. Else just readable.
+      const long = 1.5;
+      k = kw >= READABLE_K && kh < READABLE_K / long ? Math.min(kw, cap) : kh >= READABLE_K && kw < READABLE_K / long ? Math.min(kh, cap) : READABLE_K;
+    }
     const first = v.nodes.find((n) => n.kind === "event") ?? v.nodes[0];
     const along = (size: number, room: number, lo: number, at: number) => {
       if (size * k <= room - pad * 2 + 0.5) return (room - size * k) / 2 - lo * k; // fits: centred
