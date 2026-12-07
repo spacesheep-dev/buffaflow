@@ -7,8 +7,10 @@ import { newSignalId } from "./util.ts";
 
 export interface ServeOptions {
   engine: EngineApi;
-  /** Told about each graph before its run starts, so stand-in hosts know its node types. */
-  learn?: (graph: Graph) => void;
+  /** Before a run starts: stand-in hosts learn its graph's node types. */
+  beforeStart?: (graph: Graph) => void;
+  /** Before a call that carries a run on (signal, cancel, retry, reset): its host learns its graph. */
+  beforeChange?: (run: string) => Promise<void>;
   /** The runs UI's built files; a placeholder page when missing. */
   uiDir?: string;
   /** Default scope for runs started without one. */
@@ -96,7 +98,7 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
     case "POST /runs": {
       const body = (await readJson(req)) as { scope?: string; workflow?: string; graph?: Graph; input?: Json; startKey?: string; actor?: Json };
       if (!body.graph || !Array.isArray(body.graph.nodes)) throw new HttpError(400, "invalid", "body needs a graph");
-      opts.learn?.(body.graph);
+      opts.beforeStart?.(body.graph);
       const started = await engine.start({ ...body, scope: body.scope ?? opts.scope ?? "local", graph: body.graph });
       return sendJson(res, 200, started);
     }
@@ -129,7 +131,7 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       return;
     }
     case "POST /runs/:run/signal": {
-      await mustExist(engine, run);
+      await changing(opts, run);
       const body = (await readJson(req)) as Partial<Signal>;
       if (!body.name) throw new HttpError(400, "invalid", "a signal needs a name");
       const signal: Signal = { id: body.id ?? newSignalId(), name: body.name };
@@ -138,20 +140,20 @@ async function api(opts: ServeOptions, req: IncomingMessage, res: ServerResponse
       return sendJson(res, 200, { ok: true, id: signal.id });
     }
     case "POST /runs/:run/cancel": {
-      await mustExist(engine, run);
+      await changing(opts, run);
       const body = (await readJson(req)) as { reason?: string; actor?: Json };
       await engine.cancel(run, body.reason ?? "cancelled", body.actor);
       return sendJson(res, 200, { ok: true });
     }
     case "POST /runs/:run/retry": {
-      await mustExist(engine, run);
+      await changing(opts, run);
       const body = (await readJson(req)) as { step?: string; actor?: Json };
       if (!body.step) throw new HttpError(400, "invalid", "retry needs a step");
       await engine.retryStep(run, body.step, body.actor);
       return sendJson(res, 200, { ok: true });
     }
     case "POST /runs/:run/reset": {
-      await mustExist(engine, run);
+      await changing(opts, run);
       const body = (await readJson(req)) as { node?: string; actor?: Json };
       if (!body.node) throw new HttpError(400, "invalid", "reset needs a node");
       await engine.resetToNode(run, body.node, body.actor);
@@ -229,6 +231,11 @@ fetch('/v1/runs?failedFirst=1').then(r=>r.json()).then(({runs})=>{
 
 async function mustExist(engine: EngineApi, run: string): Promise<void> {
   if (!(await engine.getRun(run))) throw notFound(run);
+}
+
+async function changing(opts: ServeOptions, run: string): Promise<void> {
+  await mustExist(opts.engine, run);
+  await opts.beforeChange?.(run);
 }
 
 const notFound = (run: string) => new HttpError(404, "not_found", `no run ${run}`);

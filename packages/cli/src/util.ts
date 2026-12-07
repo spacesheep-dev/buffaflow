@@ -103,3 +103,9 @@ export function flag(p: Parsed, name: string): string | undefined {
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+export function need(args: Parsed, index: number, what: string): string {
+  const v = args.positional[index];
+  if (v === undefined) throw new UsageError(`missing ${what}`);
+  return v;
+}

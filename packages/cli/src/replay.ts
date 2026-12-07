@@ -1,0 +1,203 @@
+// `graph-engine replay run.jsonl`: rebuild a run from its journal in memory and check the engine writes the same one.
+// The host answers each step as the journal says it did, the clock reads each entry's time, and the run is driven by
+// the same outside calls (signals, wakes, cancel, retry, reset) in the same order.
+import { readFileSync } from "node:fs";
+import { JOURNAL_FORMAT, type Graph, type JournalEntry, type RunId, type StepRequest, type StepResult } from "@graph-engine/core";
+import { openEnv, type Env } from "./env.ts";
+import { LocalHost } from "./host.ts";
+import type { Io } from "./main.ts";
+import { brief } from "./print.ts";
+import { need, UsageError, type Parsed } from "./util.ts";
+
+export interface Journal {
+  run: RunId;
+  format: number;
+  entries: JournalEntry[];
+}
+
+export function parseJournal(text: string): Journal {
+  const lines = text.split("\n").filter((l) => l.trim());
+  if (lines.length === 0) throw new UsageError("the journal is empty");
+  const parse = (line: string, n: number) => {
+    try {
+      return JSON.parse(line) as Record<string, unknown>;
+    } catch (e) {
+      throw new UsageError(`line ${n} isn't JSON: ${(e as Error).message}`);
+    }
+  };
+  const head = parse(lines[0]!, 1);
+  if (typeof head.format !== "number" || typeof head.run !== "string") throw new UsageError('line 1 must be {"format":1,"run":"…"}: is this an export?');
+  if (head.format > JOURNAL_FORMAT) throw new UsageError(`journal format ${head.format} is newer than this engine's ${JOURNAL_FORMAT}`);
+  const entries = lines.slice(1).map((l, i) => parse(l, i + 2) as unknown as JournalEntry);
+  const first = entries[0];
+  if (!first || first.type !== "run_started") throw new UsageError("the journal's first entry must be run_started");
+  return { run: head.run, format: head.format, entries };
+}
+
+const isBlob = (v: unknown) => !!v && typeof v === "object" && typeof (v as { blob?: unknown }).blob === "string";
+
+/** What the host answered, step by step, read back from a journal. */
+export class ReplayHost extends LocalHost {
+  private answers = new Map<string, { result: StepResult; at: number }[]>();
+  clock: { t: number };
+
+  constructor(entries: JournalEntry[], graph: Graph, clock: { t: number }) {
+    super();
+    this.clock = clock;
+    this.learn(graph);
+    const nodeOf = new Map<string, string>();
+    const isFlow = (step: string) => (graph.nodes.find((n) => n.id === nodeOf.get(step))?.type ?? "").startsWith("flow.");
+    const asked = new Set<string>();
+    const push = (step: string, result: StepResult, at: number) => {
+      let list = this.answers.get(step);
+      if (!list) this.answers.set(step, (list = []));
+      list.push({ result, at });
+    };
+    for (const e of entries) {
+      if (e.type === "step_started") nodeOf.set(e.step, e.node);
+      if (!("step" in e) || isFlow(e.step)) continue;
+      switch (e.type) {
+        case "step_done":
+          if (asked.delete(e.step)) break; // settled by a person's answer, not the host
+          if (isBlob(e.outputs)) throw new UsageError(`step ${e.step}'s outputs are a blob the export doesn't carry`);
+          push(e.step, { done: e.port ? { outputs: e.outputs as Record<string, never>, port: e.port } : { outputs: e.outputs as Record<string, never> } }, e.at);
+          break;
+        case "step_waiting":
+          if (asked.has(e.step)) break; // the engine's own wait for an answer
+          push(e.step, { wait: e.wait }, e.at);
+          break;
+        case "step_failed": {
+          if (e.attempt === 0) break; // failed before any host call (a missing input)
+          const t = e.then;
+          if ("ask" in t) {
+            asked.add(e.step);
+            push(e.step, { failed: { message: e.message, unknownOutcome: true } }, e.at);
+          } else {
+            asked.delete(e.step);
+            push(e.step, { failed: { message: e.message, retryable: "retryAt" in t } }, e.at);
+          }
+          break;
+        }
+        case "step_reset":
+          asked.delete(e.step);
+          break;
+      }
+    }
+  }
+
+  protected async answer(req: StepRequest): Promise<StepResult> {
+    const next = this.answers.get(req.step)?.shift();
+    if (!next) return { failed: { message: `replay: the journal has no more answers for ${req.step}`, retryable: false } };
+    this.clock.t = Math.max(this.clock.t, next.at);
+    return next.result;
+  }
+}
+
+export interface ReplayResult {
+  run: RunId;
+  expected: number;
+  matched: number;
+  /** The first entry that differs: expected and what the engine wrote (undefined when it wrote nothing). */
+  diff?: { seq: number; expected: JournalEntry | undefined; got: JournalEntry | undefined };
+  status: string | undefined;
+}
+
+/** JSON equality, key order ignored. */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((v, i) => sameJson(v, (b as unknown[])[i]));
+  const ka = Object.keys(a as object).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
+  const kb = Object.keys(b as object).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+export async function replay(journal: Journal): Promise<ReplayResult> {
+  const expected = journal.entries;
+  const first = expected[0] as Extract<JournalEntry, { type: "run_started" }>;
+  if (isBlob(first.input)) throw new UsageError("the run's input is a blob the export doesn't carry");
+  const clock = { t: first.at };
+  const host = new ReplayHost(expected, first.graph, clock);
+  const env: Env = await openEnv({ clock: { now: () => clock.t }, nextRunId: () => journal.run });
+  const got: JournalEntry[] = [];
+  env.onAppend((run, entries) => {
+    if (run === journal.run) got.push(...entries);
+  });
+  // Swap the env's hosts for the replay host: every step of this run goes to it.
+  env.hosts.runs.set(journal.run, "replay");
+  env.hosts.use("replay", host);
+
+  const nodeOf = new Map<string, string>();
+  for (const e of expected) if (e.type === "step_started") nodeOf.set(e.step, e.node);
+  const run = journal.run;
+  try {
+    const req: Parameters<Env["engine"]["start"]>[0] = { scope: first.scope, graph: first.graph };
+    if (first.input !== null && first.input !== undefined) req.input = first.input as never;
+    if (first.startKey) req.startKey = first.startKey;
+    if (first.actor !== undefined) req.actor = first.actor;
+    await env.engine.start(req);
+    for (;;) {
+      await env.settled(run);
+      const at = firstDiff(expected, got);
+      if (at !== undefined || got.length >= expected.length) break;
+      const next = expected[got.length]!;
+      clock.t = Math.max(clock.t, next.at);
+      const before = got.length;
+      if (next.type === "signal_received") await env.engine.signal(run, next.signal);
+      else if (next.type === "step_reset") {
+        if (next.by === "retry") await env.engine.retryStep(run, next.step, next.actor);
+        else await env.engine.resetToNode(run, nodeOf.get(next.step) ?? next.step, next.actor);
+      } else if ((next.type === "run_ended" && next.status === "cancelled") || (next.type === "job_cancel_requested" && cancelsNext(expected, got.length))) {
+        const end = expected.slice(got.length).find((e) => e.type === "run_ended") as Extract<JournalEntry, { type: "run_ended" }> | undefined;
+        await env.engine.cancel(run, end?.reason ?? "cancelled");
+      } else await env.engine.wake(run);
+      await env.settled(run);
+      if (got.length === before) break; // nothing moved: the diff below says where
+    }
+    const view = await env.engine.getRun(run);
+    const at = firstDiff(expected, got) ?? (got.length === expected.length ? undefined : Math.min(got.length, expected.length));
+    const result: ReplayResult = { run, expected: expected.length, matched: at ?? expected.length, status: view?.index.status };
+    if (at !== undefined) result.diff = { seq: at + 1, expected: expected[at], got: got[at] };
+    return result;
+  } finally {
+    await env.close();
+  }
+}
+
+/** A job_cancel_requested that a cancel wrote: the entries up to the next run_ended are all cancel requests. */
+function cancelsNext(expected: JournalEntry[], from: number): boolean {
+  for (let i = from; i < expected.length; i++) {
+    const e = expected[i]!;
+    if (e.type === "run_ended") return e.status === "cancelled";
+    if (e.type !== "job_cancel_requested") return false;
+  }
+  return false;
+}
+
+function firstDiff(expected: JournalEntry[], got: JournalEntry[]): number | undefined {
+  const n = Math.min(expected.length, got.length);
+  for (let i = 0; i < n; i++) if (!sameJson(expected[i], got[i])) return i;
+  return got.length > expected.length ? expected.length : undefined;
+}
+
+export async function cmdReplay(args: Parsed, io: Io): Promise<number> {
+  const path = need(args, 0, "the journal: graph-engine replay <run.jsonl>");
+  let text: string;
+  try {
+    text = path === "-" ? readFileSync(0, "utf8") : readFileSync(path, "utf8");
+  } catch {
+    throw new UsageError(`can't read ${path}`);
+  }
+  const r = await replay(parseJournal(text));
+  if (args.flags.json) {
+    io.out(JSON.stringify(r));
+  } else if (!r.diff) {
+    io.out(`✓ ${r.run}: the engine wrote the same ${r.expected} entries (run ${r.status})`);
+  } else {
+    io.out(`✗ ${r.run}: ${r.matched} of ${r.expected} entries match; entry ${r.diff.seq} differs`);
+    io.out(`  journal: ${r.diff.expected ? brief(r.diff.expected, 300) : "(nothing)"}`);
+    io.out(`  replay:  ${r.diff.got ? brief(r.diff.got, 300) : "(nothing)"}`);
+  }
+  return r.diff ? 1 : 0;
+}

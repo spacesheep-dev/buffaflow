@@ -57,50 +57,61 @@ describe("inferNodeTypes", () => {
 });
 
 describe("FixtureHost", () => {
-  it("answers by node id before node type", async () => {
+  it("answers by step id, then node id, then node type", async () => {
     const host = new FixtureHost({
-      nodes: { notify: { done: { outputs: { by: "node" } } } },
-      types: { "slack.post": { done: { outputs: { by: "type" } } } },
+      steps: {
+        "send[1].notify": { done: { outputs: { by: "step" } } },
+        notify: { done: { outputs: { by: "node" } } },
+        "slack.post": { done: { outputs: { by: "type" } } },
+      },
     });
+    expect(await host.runStep(req({ step: "send[1].notify", key: "k1" }))).toEqual({ done: { outputs: { by: "step" } } });
     expect(await host.runStep(req())).toEqual({ done: { outputs: { by: "node" } } });
-    expect(await host.runStep(req({ node: { id: "other", type: "slack.post" } }))).toEqual({ done: { outputs: { by: "type" } } });
+    expect(await host.runStep(req({ step: "other", node: { id: "other", type: "slack.post" } }))).toEqual({ done: { outputs: { by: "type" } } });
   });
 
-  it("fails clearly, without retries, when no fixture matches", async () => {
-    const r = await new FixtureHost({}).runStep(req());
-    expect(r).toMatchObject({ failed: { retryable: false } });
-    expect(JSON.stringify(r)).toContain('no fixture for node \\"notify\\"');
+  it("answers done with {} when no fixture matches, as test graphs do", async () => {
+    expect(await new FixtureHost({}).runStep(req())).toEqual({ done: {} });
   });
 
-  it("gives one answer per attempt, the last repeating", async () => {
-    const host = new FixtureHost({ nodes: { notify: [{ failed: { message: "busy" } }, { done: {} }] } });
-    expect(await host.runStep(req({ attempt: 1 }))).toEqual({ failed: { message: "busy" } });
-    expect(await host.runStep(req({ attempt: 2 }))).toEqual({ done: {} });
-    expect(await host.runStep(req({ attempt: 5 }))).toEqual({ done: {} });
+  it("gives one answer per call, the last repeating, counted per key", async () => {
+    const host = new FixtureHost({ steps: { notify: [{ failed: { message: "busy" } }, { done: {} }] } });
+    expect(await host.runStep(req())).toEqual({ failed: { message: "busy" } });
+    expect(await host.runStep(req())).toEqual({ done: {} });
+    expect(await host.runStep(req())).toEqual({ done: {} });
+    expect(await host.runStep(req({ key: "run_1/notify#1" }))).toEqual({ failed: { message: "busy" } });
   });
 
-  it("fills {{refs}} from the request", async () => {
-    const host = new FixtureHost({ nodes: { notify: { done: { outputs: { echo: "{{input.text}}", n: "{{input.n}}", s: "{{step}}#{{attempt}}" } } } } });
+  it("echoes, throws, and fills {{refs}} from the request", async () => {
+    const host = new FixtureHost({
+      steps: {
+        a: { echo: true },
+        b: { throw: "kaput" },
+        notify: { done: { outputs: { echo: "{{input.text}}", n: "{{input.n}}", s: "{{step}}#{{attempt}}" } } },
+      },
+    });
+    expect(await host.runStep(req({ step: "a", node: { id: "a", type: "x" } }))).toEqual({ done: { outputs: { text: "hi", n: 3 } } });
+    await expect(host.runStep(req({ step: "b", node: { id: "b", type: "x" } }))).rejects.toThrow("kaput");
     expect(await host.runStep(req())).toEqual({ done: { outputs: { echo: "hi", n: 3, s: "notify#1" } } });
   });
 
-  it("answers a resumed wait from the signal, or its timeout port", async () => {
-    const host = new FixtureHost({ nodes: { notify: { wait: { on: "answer", match: { name: "approve" }, timeout: "1d" } } } });
-    expect(await host.runStep(req())).toMatchObject({ wait: { on: "answer" } });
-    const signal = { id: "s1", name: "approve", payload: { ok: true } };
-    expect(await host.runStep(req({ resume: { signal } }))).toEqual({ done: { outputs: { ok: true } } });
-    expect(await host.runStep(req({ resume: { timedOut: true } }))).toEqual({ done: { port: "timeout" } });
-    const custom = new FixtureHost({
-      nodes: { notify: { wait: { on: "answer", timeout: "1d" }, onSignal: { done: { port: "{{signal.payload.decision}}" } } } },
-    });
-    expect(await custom.runStep(req({ resume: { signal: { id: "s", name: "answer", payload: { decision: "yes" } } } }))).toEqual({
-      done: { port: "yes" },
-    });
+  it("answers a resumed wait from the list, else from the signal or its timeout port", async () => {
+    const wait = { wait: { on: "answer" as const, timeout: "1d" } };
+    const listed = new FixtureHost({ steps: { notify: [wait, { done: { port: "{{signal.payload.decision}}" } }] } });
+    expect(await listed.runStep(req())).toEqual(wait);
+    const signal = { id: "s", name: "answer", payload: { decision: "yes" } };
+    expect(await listed.runStep(req({ resume: { signal } }))).toEqual({ done: { port: "yes" } });
+
+    const lone = new FixtureHost({ steps: { notify: wait } });
+    expect(await lone.runStep(req())).toEqual(wait);
+    expect(await lone.runStep(req({ resume: { signal } }))).toEqual({ done: { outputs: { decision: "yes" } } });
+    expect(await lone.runStep(req({ key: "k2" }))).toEqual(wait);
+    expect(await lone.runStep(req({ key: "k2", resume: { timedOut: true } }))).toEqual({ done: { port: "timeout" } });
   });
 
   it("waits out a delay, and logs each call's start and end", async () => {
     const log = join(mkdtempSync(join(tmpdir(), "ge-cli-")), "calls.jsonl");
-    const host = new FixtureHost({ nodes: { notify: { done: {}, delay: "50ms" } } }, log);
+    const host = new FixtureHost({ steps: { notify: { done: {}, delay: "50ms" } } }, log);
     const t0 = Date.now();
     await host.runStep(req());
     expect(Date.now() - t0).toBeGreaterThanOrEqual(45);
@@ -109,11 +120,14 @@ describe("FixtureHost", () => {
     expect(lines[1]).toMatchObject({ key: "run_1/notify", attempt: 1, result: { done: {} } });
   });
 
-  it("knows types from learned graphs, with the registry on top", () => {
-    const host = new FixtureHost({ registry: { "slack.post": { version: "2" } } });
+  it("knows types from learned graphs, with nodeTypes and answer ports on top", () => {
+    const host = new FixtureHost({
+      nodeTypes: { "slack.post": { version: "2" } },
+      steps: { find: { done: { port: "missing" } } },
+    });
     expect(host.nodeType("records.find")).toBeUndefined();
-    host.learn(graph);
-    expect(host.nodeType("records.find")?.kind).toBe("action");
+    host.learn({ ...graph, wires: [...graph.wires, { from: { node: "find", port: "missing" }, to: { node: "fmt", port: "x" } }] });
+    expect(host.nodeType("records.find")?.outputs.find((p) => p.name === "missing")).toEqual({ name: "missing", execution: true });
     expect(host.nodeType("slack.post")).toMatchObject({ kind: "action", version: "2" });
     expect(host.nodeType("nope.nope")).toBeUndefined();
   });

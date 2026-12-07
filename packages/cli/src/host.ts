@@ -1,28 +1,50 @@
 // Hosts for running graphs on a laptop: canned answers from a fixtures file, or a real host over HTTP.
 import { appendFileSync, readFileSync } from "node:fs";
-import type { Graph, Host, Json, NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
+import type { Graph, GraphNode, Host, Json, NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
 import { inferNodeTypes } from "./types.ts";
 import { parseDuration, sleep } from "./util.ts";
 
 /**
- * One canned answer: a StepResult, plus how long the stand-in takes.
- * A `wait` answer is asked again when a signal or its deadline wakes the step (StepRequest.resume):
- * `onSignal` and `onTimeout` answer then. Without them a signal gives done with its payload as outputs,
- * and a timeout gives done on port "timeout".
+ * One canned answer: a StepResult, `{"echo": true}` (done, outputs = input) or `{"throw": "message"}`,
+ * plus `delay` ("300ms"): how long the stand-in takes.
  */
-export type Answer = StepResult & { delay?: string; onSignal?: Answer; onTimeout?: Answer };
+export type Answer = (StepResult | { echo: true } | { throw: string }) & { delay?: string };
 
 /**
- * A fixtures file. Answers are looked up by node id first, then by node type.
- * An array gives one answer per attempt; the last one repeats.
- * Strings in an answer may use {{input.<port>}}, {{signal.payload.<key>}}, {{signal.name}}, {{step}}, {{attempt}},
- * {{run}} and {{key}}.
+ * A fixtures file: the same as a test graph's `<name>.host.json` (docs/semantics.md section 9), so the CLI runs
+ * testdata graphs as they are. Answers are looked up by step id, then node id, then node type; a list gives one
+ * answer per call (a resumed wait is a call too), the last repeating. No answer: done with {}.
+ * Strings in an answer may use {{input.<port>}}, {{signal.payload.<key>}}, {{signal.name}}, {{step}},
+ * {{attempt}}, {{run}} and {{key}}.
  */
 export interface Fixtures {
-  nodes?: Record<string, Answer | Answer[]>;
-  types?: Record<string, Answer | Answer[]>;
+  steps?: Record<string, Answer | Answer[]>;
   /** Node types the graph can't show by itself (an output nobody wires yet). Merged over what's inferred. */
-  registry?: Record<string, Partial<NodeTypeInfo>>;
+  nodeTypes?: Record<string, Partial<NodeTypeInfo>>;
+  /** Defaults for `run`. */
+  scope?: string;
+  workflow?: string;
+  input?: Json;
+  startKey?: string | null;
+  /** Test harness steps (signals, clock moves): `run` ignores them. */
+  script?: unknown[];
+}
+
+/** How many times each key has been called: kept in the runs file, so a later process carries on the count. */
+export interface CallCounter {
+  /** Counts this call and returns its number, from 1. */
+  next(key: string): number;
+}
+
+export function memoryCounter(): CallCounter {
+  const counts = new Map<string, number>();
+  return {
+    next: (key) => {
+      const n = (counts.get(key) ?? 0) + 1;
+      counts.set(key, n);
+      return n;
+    },
+  };
 }
 
 /** Every host call, for tests and the crash check: a line when it starts and when it answers. */
@@ -49,7 +71,7 @@ export abstract class LocalHost implements Host {
 
   /** Learn the node types a graph uses. Call before starting or waking a run of it. */
   learn(graph: Graph): void {
-    for (const info of inferNodeTypes(graph)) {
+    for (const info of inferNodeTypes(graph, (node) => this.answerPorts(node))) {
       const have = this.known.get(info.name);
       this.known.set(info.name, have ? mergeInfo(have, info) : info);
     }
@@ -68,6 +90,11 @@ export abstract class LocalHost implements Host {
     const result = await this.answer(req);
     this.log({ at: Date.now(), phase: "end", key: req.key, step: req.step, node: req.node.id, attempt: req.attempt, result });
     return result;
+  }
+
+  /** Execution ports this host's answers for a node take: they are execution outputs of its type. */
+  protected answerPorts(_node: GraphNode): string[] {
+    return [];
   }
 
   /** Stand-ins have no jobs to stop; the HTTP host has no cancel route in the contract. */
@@ -91,50 +118,58 @@ function mergeInfo(a: NodeTypeInfo, b: NodeTypeInfo): NodeTypeInfo {
 
 export class FixtureHost extends LocalHost {
   fixtures: Fixtures;
+  counter: CallCounter;
 
-  constructor(fixtures: Fixtures, callLog?: string) {
-    super(fixtures.registry, callLog);
+  constructor(fixtures: Fixtures, callLog?: string, counter: CallCounter = memoryCounter()) {
+    super(fixtures.nodeTypes, callLog);
     this.fixtures = fixtures;
+    this.counter = counter;
   }
 
-  static fromFile(path: string, callLog?: string): FixtureHost {
+  static fromFile(path: string, callLog?: string, counter?: CallCounter): FixtureHost {
     let fixtures: Fixtures;
     try {
       fixtures = JSON.parse(readFileSync(path, "utf8")) as Fixtures;
     } catch (e) {
       throw new Error(`can't read fixtures ${path}: ${(e as Error).message}`);
     }
-    return new FixtureHost(fixtures, callLog);
+    return new FixtureHost(fixtures, callLog, counter);
+  }
+
+  protected override answerPorts(node: GraphNode): string[] {
+    const steps = this.fixtures.steps ?? {};
+    const ports = new Set<string>();
+    for (const found of [steps[node.id], steps[node.type]]) {
+      for (const a of found === undefined ? [] : Array.isArray(found) ? found : [found]) {
+        if ("done" in a && a.done.port && !a.done.port.includes("{{")) ports.add(a.done.port);
+      }
+    }
+    return [...ports];
   }
 
   protected async answer(req: StepRequest): Promise<StepResult> {
-    const found = this.fixtures.nodes?.[req.node.id] ?? this.fixtures.types?.[req.node.type];
-    if (found === undefined) {
-      return {
-        failed: {
-          message: `no fixture for node "${req.node.id}" (type ${req.node.type}): add one under "nodes" or "types"`,
-          retryable: false,
-        },
-      };
-    }
-    const list = Array.isArray(found) ? found : [found];
-    let chosen = list[Math.min(req.attempt, list.length) - 1];
-    if (!chosen) return { failed: { message: `empty fixture list for "${req.node.id}"`, retryable: false } };
-    if (req.resume) chosen = resumed(chosen, req.resume);
-    const { delay, onSignal: _s, onTimeout: _t, ...result } = chosen;
+    const steps = this.fixtures.steps ?? {};
+    const found = steps[req.step] ?? steps[req.node.id] ?? steps[req.node.type];
+    const call = this.counter.next(req.key);
+    const list = found === undefined ? [] : Array.isArray(found) ? found : [found];
+    let chosen: Answer = list[Math.min(call, list.length) - 1] ?? { done: {} };
+    // A wait that only repeats would park the step for ever: once woken, finish it from the signal or the timeout.
+    if (req.resume && "wait" in chosen && call > list.length) chosen = resumed(req.resume);
+    const { delay, ...result } = chosen;
     if (delay) await sleep(Math.min(parseDuration(delay), Math.max(0, req.deadline - Date.now())));
+    if ("throw" in result) throw new Error(result.throw);
+    if ("echo" in result) return { done: { outputs: req.input } };
     return fill(result, req) as StepResult;
   }
 }
 
-function resumed(answer: Answer, resume: NonNullable<StepRequest["resume"]>): Answer {
+function resumed(resume: NonNullable<StepRequest["resume"]>): Answer {
   if ("signal" in resume) {
-    if (answer.onSignal) return answer.onSignal;
     const payload = resume.signal.payload;
     const outputs = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : { payload: payload ?? null };
     return { done: { outputs } };
   }
-  return answer.onTimeout ?? { done: { port: "timeout" } };
+  return { done: { port: "timeout" } };
 }
 
 /** Replace {{input.x}}, {{step}}, {{attempt}}, {{run}}, {{key}} in every string. A string that is only a ref takes the value as it is. */
@@ -217,8 +252,8 @@ function causeOf(err: Error): string {
 }
 
 /** `--host fixtures.json` or `--host http://…`. */
-export function openHost(spec: string | undefined, callLog?: string): LocalHost {
+export function openHost(spec: string | undefined, callLog?: string, counter?: CallCounter): LocalHost {
   if (spec && /^https?:\/\//.test(spec)) return new HttpHost(spec, {}, callLog);
-  if (spec) return FixtureHost.fromFile(spec, callLog);
-  return new FixtureHost({}, callLog);
+  if (spec) return FixtureHost.fromFile(spec, callLog, counter);
+  return new FixtureHost({}, callLog, counter);
 }

@@ -3,11 +3,13 @@
 import { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { Graph, Host, NodeTypeInfo, RunId, StepRequest, StepResult } from "@graph-engine/core";
-import { openHost, type LocalHost } from "./host.ts";
+import { memoryCounter, openHost, type CallCounter, type LocalHost } from "./host.ts";
 
 export interface RunHosts {
   get(run: RunId): string | undefined;
   set(run: RunId, host: string): void;
+  /** Stand-in calls per step key, so a list of answers carries on across processes. */
+  counter: CallCounter;
   close(): void;
 }
 
@@ -16,18 +18,21 @@ export function sqliteRunHosts(path: string): RunHosts {
   const db = new DatabaseSync(path, { timeout: 5000 });
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("CREATE TABLE IF NOT EXISTS cli_runs (run TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)");
+  db.exec("CREATE TABLE IF NOT EXISTS cli_calls (key TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+  const bump = db.prepare("INSERT INTO cli_calls (key, n) VALUES (?, 1) ON CONFLICT(key) DO UPDATE SET n = n + 1 RETURNING n");
   const get = db.prepare("SELECT host FROM cli_runs WHERE run = ?");
   const set = db.prepare("INSERT INTO cli_runs (run, host, at) VALUES (?, ?, ?) ON CONFLICT(run) DO UPDATE SET host = excluded.host");
   return {
     get: (run) => (get.get(run) as { host: string } | undefined)?.host,
     set: (run, host) => void set.run(run, host, Date.now()),
+    counter: { next: (key) => (bump.get(key) as { n: number }).n },
     close: () => db.close(),
   };
 }
 
 export function memoryRunHosts(): RunHosts {
   const map = new Map<RunId, string>();
-  return { get: (run) => map.get(run), set: (run, host) => void map.set(run, host), close: () => {} };
+  return { get: (run) => map.get(run), set: (run, host) => void map.set(run, host), counter: memoryCounter(), close: () => {} };
 }
 
 /** A fixtures path made absolute, so a run started in one folder resumes from another. URLs stay as they are. */
@@ -58,10 +63,15 @@ export class RoutingHost implements Host {
   open(spec: string): LocalHost {
     let host = this.hosts.get(spec);
     if (!host) {
-      host = openHost(spec || undefined, this.callLog);
+      host = openHost(spec || undefined, this.callLog, this.runs.counter);
       this.hosts.set(spec, host);
     }
     return host;
+  }
+
+  /** Put a host of the caller's own under a spec (replay's journal host). */
+  use(spec: string, host: LocalHost): void {
+    this.hosts.set(spec, host);
   }
 
   forRun(run: RunId): LocalHost {
