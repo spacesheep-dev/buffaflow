@@ -2,8 +2,17 @@
   "name": "@graph-engine/cli",
   "version": "0.0.0",
   "type": "module",
-  "bin": { "graph-engine": "./bin/graph-engine.ts" },
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit -p ." },
-  "dependencies": { "@graph-engine/core": "workspace:*" }
+  "bin": {
+    "graph-engine": "./bin/graph-engine.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@graph-engine/core": "workspace:*",
+    "@graph-engine/store-sqlite": "workspace:*"
+  }
 }
