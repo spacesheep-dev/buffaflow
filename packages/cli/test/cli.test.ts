@@ -100,8 +100,8 @@ describe.skipIf(!hasEngine)("a run end to end", () => {
     });
     try {
       const post = (path: string, body: unknown) =>
-        fetch(dev.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
-      const get = (path: string) => fetch(dev.url + path).then((r) => r.json());
+        fetch(dev.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
+      const get = (path: string) => fetch(dev.url + path).then((r) => r.json() as Promise<any>);
       const { run } = await post("/v1/runs", { graph, input: { name: "Bo" }, workflow: "hello" });
       const waitFor = async (status: string) => {
         for (let i = 0; i < 200; i++) {

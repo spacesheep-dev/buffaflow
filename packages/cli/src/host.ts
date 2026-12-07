@@ -1,6 +1,7 @@
 // Hosts for running graphs on a laptop: canned answers from a fixtures file, or a real host over HTTP.
 import { appendFileSync, readFileSync } from "node:fs";
 import type { Graph, GraphNode, Host, Json, NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
+import { testNodeTypes } from "@graph-engine/core";
 import { inferNodeTypes } from "./types.ts";
 import { parseDuration, sleep } from "./util.ts";
 
@@ -8,7 +9,7 @@ import { parseDuration, sleep } from "./util.ts";
  * One canned answer: a StepResult, `{"echo": true}` (done, outputs = input) or `{"throw": "message"}`,
  * plus `delay` ("300ms"): how long the stand-in takes.
  */
-export type Answer = (StepResult | { echo: true } | { throw: string }) & { delay?: string };
+export type Answer = (StepResult | { echo: true } | { throw: string } | { hang: true }) & { delay?: string };
 
 /**
  * A fixtures file: the same as a test graph's `<name>.host.json` (docs/semantics.md section 9), so the CLI runs
@@ -26,6 +27,9 @@ export interface Fixtures {
   workflow?: string;
   input?: Json;
   startKey?: string | null;
+  actor?: Json;
+  /** Limits per node type for `run`: at most `concurrent` at once, `perMinute` starts. */
+  limits?: Record<string, { concurrent?: number; perMinute?: number }>;
   /** Test harness steps (signals, clock moves): `run` ignores them. */
   script?: unknown[];
 }
@@ -147,27 +151,48 @@ export class FixtureHost extends LocalHost {
     return [...ports];
   }
 
+  /** The core's test types (test.event, test.action, …) and the file's own, before what the graph shows. */
+  override nodeType(name: string): NodeTypeInfo | undefined {
+    if (!this.fixtures.nodeTypes?.[name]) {
+      const builtIn = testNodeTypes()(name);
+      if (builtIn) return builtIn;
+    }
+    return super.nodeType(name);
+  }
+
+  /** As the core's canned host (testing.ts) answers, so test graphs run here as they do in the goldens. */
   protected async answer(req: StepRequest): Promise<StepResult> {
     const steps = this.fixtures.steps ?? {};
-    const found = steps[req.step] ?? steps[req.node.id] ?? steps[req.node.type];
-    const call = this.counter.next(req.key);
-    const list = found === undefined ? [] : Array.isArray(found) ? found : [found];
-    let chosen: Answer = list[Math.min(call, list.length) - 1] ?? { done: {} };
-    // A wait that only repeats would park the step for ever: once woken, finish it from the signal or the timeout.
-    if (req.resume && "wait" in chosen && call > list.length) chosen = resumed(req.resume);
+    const key = [req.step, req.node.id, req.node.type].find((k) => Object.prototype.hasOwnProperty.call(steps, k));
+    let chosen: Answer | undefined;
+    if (key !== undefined) {
+      const found = steps[key]!;
+      if (Array.isArray(found)) {
+        // Counted per run and fixture key, kept in the runs file: a later process carries on the count.
+        const n = this.counter.next(`${req.run}/${key}`) - 1;
+        // The last answer repeats, except that a resumed call past the end gets the default below.
+        chosen = n >= found.length && req.resume ? undefined : found[Math.min(n, found.length - 1)];
+      } else chosen = req.resume && "wait" in found ? undefined : found;
+    }
+    if (chosen === undefined) chosen = req.resume ? resumed(req.resume) : { done: {} };
     const { delay, ...result } = chosen;
     if (delay) await sleep(Math.min(parseDuration(delay), Math.max(0, req.deadline - Date.now())));
     if ("throw" in result) throw new Error(result.throw);
     if ("echo" in result) return { done: { outputs: req.input } };
+    // Never answers: the attempt times out at its deadline, and nothing waits for this any more.
+    if ("hang" in result) return new Promise<StepResult>(() => {});
     return fill(result, req) as StepResult;
   }
 }
 
+/** A woken wait with no answer of its own: done with the signal's payload (its `port` if it names one), or the timeout port. */
 function resumed(resume: NonNullable<StepRequest["resume"]>): Answer {
   if ("signal" in resume) {
-    const payload = resume.signal.payload;
-    const outputs = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : { payload: payload ?? null };
-    return { done: { outputs } };
+    const p = resume.signal.payload;
+    const isObj = !!p && typeof p === "object" && !Array.isArray(p);
+    const done: { outputs: Record<string, Json>; port?: string } = { outputs: isObj ? (p as Record<string, Json>) : { value: p ?? null } };
+    if (isObj && typeof (p as Record<string, Json>).port === "string") done.port = (p as Record<string, Json>).port as string;
+    return { done };
   }
   return { done: { port: "timeout" } };
 }

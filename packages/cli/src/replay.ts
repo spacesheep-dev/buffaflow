@@ -1,13 +1,14 @@
 // `graph-engine replay run.jsonl`: rebuild a run from its journal in memory and check the engine writes the same one.
 // The host answers each step as the journal says it did, the clock reads each entry's time, and the run is driven by
 // the same outside calls (signals, wakes, cancel, retry, reset) in the same order.
-import { readFileSync } from "node:fs";
-import { JOURNAL_FORMAT, type Graph, type JournalEntry, type RunId, type StepRequest, type StepResult } from "@graph-engine/core";
+import { existsSync, readFileSync } from "node:fs";
+import { openSqlite } from "@graph-engine/store-sqlite";
+import { JOURNAL_FORMAT, testNodeTypes, type BlobRef, type Json, type NodeTypeInfo, type Graph, type JournalEntry, type RunId, type StepRequest, type StepResult } from "@graph-engine/core";
 import { openEnv, type Env } from "./env.ts";
-import { LocalHost } from "./host.ts";
-import type { Io } from "./main.ts";
+import { LocalHost, type Fixtures } from "./host.ts";
+import { readJsonFile, type Io } from "./main.ts";
 import { brief } from "./print.ts";
-import { need, UsageError, type Parsed } from "./util.ts";
+import { flag, need, UsageError, type Parsed } from "./util.ts";
 
 export interface Journal {
   run: RunId;
@@ -39,9 +40,18 @@ const isBlob = (v: unknown) => !!v && typeof v === "object" && typeof (v as { bl
 /** What the host answered, step by step, read back from a journal. */
 export class ReplayHost extends LocalHost {
   private answers = new Map<string, StepResult[]>();
+  private seen: Record<string, string>;
+  private given: (name: string) => NodeTypeInfo | undefined;
+  private required = new Map<string, Set<string>>();
 
-  constructor(entries: JournalEntry[], graph: Graph) {
+  /**
+   * `entries` with blobs read back; `seen` the run_started's node types (a type not in it was unknown then);
+   * `types` the node types a host file names (as the core's canned host takes them).
+   */
+  constructor(entries: JournalEntry[], graph: Graph, seen: Record<string, string>, types?: Record<string, Partial<NodeTypeInfo>>) {
     super();
+    this.seen = seen;
+    this.given = testNodeTypes(types);
     this.learn(graph);
     const nodeOf = new Map<string, string>();
     const isFlow = (step: string) => (graph.nodes.find((n) => n.id === nodeOf.get(step))?.type ?? "").startsWith("flow.");
@@ -51,13 +61,17 @@ export class ReplayHost extends LocalHost {
       if (!list) this.answers.set(step, (list = []));
       list.push(result);
     };
+    const typeOf = (step: string) => graph.nodes.find((n) => n.id === nodeOf.get(step))?.type ?? "";
     for (const e of entries) {
       if (e.type === "step_started") nodeOf.set(e.step, e.node);
       if (!("step" in e) || isFlow(e.step)) continue;
       switch (e.type) {
+        case "step_started":
+          asked.delete(e.step); // a new attempt (a person answered "retry"): the host answers it
+          break;
         case "step_done":
           if (asked.delete(e.step)) break; // settled by a person's answer, not the host
-          if (isBlob(e.outputs)) throw new UsageError(`step ${e.step}'s outputs are a blob the export doesn't carry`);
+          if (isBlob(e.outputs)) throw new UsageError(`step ${e.step}'s outputs are a blob: replay needs --db <the runs file> to read it`);
           push(e.step, { done: e.port ? { outputs: e.outputs as Record<string, never>, port: e.port } : { outputs: e.outputs as Record<string, never> } }, e.at);
           break;
         case "step_waiting":
@@ -65,7 +79,13 @@ export class ReplayHost extends LocalHost {
           push(e.step, { wait: e.wait }, e.at);
           break;
         case "step_failed": {
-          if (e.attempt === 0) break; // failed before any host call (a missing input)
+          if (e.attempt === 0) {
+            // Failed before any host call. "missing input <port>" says its type requires that port.
+            const m = /^missing input (\S+)$/.exec(e.message);
+            const type = typeOf(e.step) || graph.nodes.find((n) => n.id === e.step.replace(/^.*\./, "").replace(/\[\d+\]$/, ""))?.type;
+            if (m && type) (this.required.get(type) ?? this.required.set(type, new Set()).get(type)!).add(m[1]!);
+            break;
+          }
           const t = e.then;
           if ("ask" in t) {
             asked.add(e.step);
@@ -81,6 +101,21 @@ export class ReplayHost extends LocalHost {
           break;
       }
     }
+  }
+
+  override nodeType(name: string): NodeTypeInfo | undefined {
+    if (!Object.prototype.hasOwnProperty.call(this.seen, name)) return undefined;
+    const base = this.given(name) ?? super.nodeType(name);
+    if (!base) return undefined;
+    const required = this.required.get(name);
+    const inputs = required
+      ? [...base.inputs.map((p) => (required.has(p.name) ? { ...p, required: true } : p)), ...[...required].filter((r) => !base.inputs.some((p) => p.name === r)).map((name) => ({ name, required: true }))]
+      : base.inputs;
+    const version = this.seen[name] || base.version;
+    const info: NodeTypeInfo = { ...base, inputs };
+    if (version) info.version = version;
+    else delete info.version;
+    return info;
   }
 
   protected async answer(req: StepRequest): Promise<StepResult> {
@@ -109,16 +144,27 @@ export function sameJson(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-export async function replay(journal: Journal): Promise<ReplayResult> {
+export interface ReplayOptions {
+  /** Reads a blob back (from the runs file the journal came from): a journal keeps only big values' refs. */
+  blob?: (ref: BlobRef) => Promise<Json>;
+  /** A host file's node types and limits, for journals of test graphs that need them. */
+  host?: Pick<Fixtures, "nodeTypes"> & { limits?: Record<string, { concurrent?: number; perMinute?: number }> };
+}
+
+export async function replay(journal: Journal, opts: ReplayOptions = {}): Promise<ReplayResult> {
   const expected = journal.entries;
-  const first = expected[0] as Extract<JournalEntry, { type: "run_started" }>;
-  if (isBlob(first.input)) throw new UsageError("the run's input is a blob the export doesn't carry");
-  const host = new ReplayHost(expected, first.graph);
+  // The host's answers and the run's input, with blobs read back. Comparison stays against the journal as written.
+  const resolved = await resolveBlobs(expected, opts.blob);
+  const first = resolved[0] as Extract<JournalEntry, { type: "run_started" }>;
+  if (isBlob(first.input)) throw new UsageError("the run's input is a blob: replay needs --db <the runs file> to read it");
+  const host = new ReplayHost(resolved, first.graph, first.nodeTypes ?? {}, opts.host?.nodeTypes);
   const got: JournalEntry[] = [];
   // The clock reads the time of the entry the engine writes next, so times, deadlines and retry times come out equal.
   let floor = first.at;
   const now = () => (floor = Math.max(floor, expected[got.length]?.at ?? floor));
-  const env: Env = await openEnv({ clock: { now }, nextRunId: () => journal.run });
+  const envOpts: Parameters<typeof openEnv>[0] = { clock: { now }, nextRunId: () => journal.run };
+  if (opts.host?.limits) envOpts.limits = opts.host.limits;
+  const env: Env = await openEnv(envOpts);
   env.onAppend((run, entries) => {
     if (run === journal.run) got.push(...entries);
   });
@@ -162,6 +208,18 @@ export async function replay(journal: Journal): Promise<ReplayResult> {
   }
 }
 
+async function resolveBlobs(entries: JournalEntry[], blob: ReplayOptions["blob"]): Promise<JournalEntry[]> {
+  if (!blob) return entries;
+  const read = async (v: unknown) => (isBlob(v) ? blob(v as BlobRef) : v);
+  return Promise.all(
+    entries.map(async (e) => {
+      if (e.type === "run_started" && isBlob(e.input)) return { ...e, input: (await read(e.input)) as Json };
+      if (e.type === "step_done" && isBlob(e.outputs)) return { ...e, outputs: (await read(e.outputs)) as Record<string, Json> };
+      return e;
+    }),
+  );
+}
+
 /** A job_cancel_requested that a cancel wrote: the entries up to the next run_ended are all cancel requests. */
 function cancelsNext(expected: JournalEntry[], from: number): boolean {
   for (let i = from; i < expected.length; i++) {
@@ -186,7 +244,16 @@ export async function cmdReplay(args: Parsed, io: Io): Promise<number> {
   } catch {
     throw new UsageError(`can't read ${path}`);
   }
-  const r = await replay(parseJournal(text));
+  const opts: ReplayOptions = {};
+  const hostFile = flag(args, "host");
+  if (hostFile) opts.host = readJsonFile<Fixtures>(hostFile, "host file");
+  const db = flag(args, "db");
+  if (db) {
+    if (!existsSync(db)) throw new UsageError(`no runs file ${db}`);
+    const store = openSqlite(db).store;
+    opts.blob = async (ref) => JSON.parse(new TextDecoder().decode(await store.getBlob(ref))) as Json;
+  }
+  const r = await replay(parseJournal(text), opts);
   if (args.flags.json) {
     io.out(JSON.stringify(r));
   } else if (!r.diff) {

@@ -166,13 +166,24 @@ function follow(env: Env, run: () => RunId | undefined, io: Io, quiet: boolean):
  */
 async function settle(env: Env, run: RunId, maxWait: number, io: Io): Promise<RunView> {
   for (;;) {
-    await env.settled(run);
+    // Wait for the run to settle, but wake it if its timer comes due first (a host call past its deadline).
+    const next = env.localTimer.nextAt(run);
+    const due = next === undefined ? Infinity : Math.max(0, next - env.clock.now());
+    const settled = env.settled(run).then(() => "settled" as const);
+    let handle: ReturnType<typeof setTimeout> | undefined;
+    const first =
+      due <= maxWait ? await Promise.race([settled, new Promise<"timer">((ok) => (handle = setTimeout(() => ok("timer"), due)))]) : await settled;
+    clearTimeout(handle);
+    if (first === "timer") {
+      await env.engine.wake(run);
+      continue;
+    }
     const view = await getRun(env, run);
     if (TERMINAL.includes(view.index.status)) return view;
-    const next = env.localTimer.nextAt(run);
-    if (next === undefined || next - env.clock.now() > maxWait) return view;
-    const ms = Math.max(0, next - env.clock.now());
-    if (ms >= 2000) io.err(`… next wake at ${clockTime(next)}, in ${Math.round(ms / 1000)}s (--wait 0 leaves it for resume or dev)`);
+    const at = env.localTimer.nextAt(run);
+    if (at === undefined || at - env.clock.now() > maxWait) return view;
+    const ms = Math.max(0, at - env.clock.now());
+    if (ms >= 2000) io.err(`… next wake at ${clockTime(at)}, in ${Math.round(ms / 1000)}s (--wait 0 leaves it for resume or dev)`);
     await sleep(ms);
     await env.engine.wake(run);
   }
@@ -211,43 +222,46 @@ async function cmdRun(args: Parsed, io: Io): Promise<number> {
   // A fixtures file may carry the run's scope, workflow, input and start key (a test graph's host.json does).
   const fixtures: Fixtures = spec && !/^https?:/.test(spec) ? readJsonFile<Fixtures>(spec, "fixtures") : {};
   const inputFlag = flag(args, "input");
-  const input = inputFlag === undefined ? fixtures.input : jsonArg(inputFlag, "input");
+  // No input is {}, as the test runner has it: the event's outputs are then empty rather than {value: null}.
+  const input = inputFlag === undefined ? (fixtures.input ?? {}) : jsonArg(inputFlag, "input");
   const json = !!args.flags.json;
   const quiet = json || !!args.flags.quiet;
 
-  return withEnv(
-    args,
-    async (env) => {
-      const id = newRunId(env.clock.now());
-      let run: RunId = id;
-      const stop = follow(env, () => run, io, quiet);
-      env.ids.push(id);
-      env.hosts.prepare(id, graph, spec);
-      if (!spec && !quiet) io.err("no fixtures: every step a host would run answers done with {} (--host fixtures.json)");
-      const req: Parameters<typeof env.engine.start>[0] = { scope: flag(args, "scope") ?? fixtures.scope ?? "local", graph };
-      if (input !== undefined) req.input = input;
-      const workflow = flag(args, "workflow") ?? fixtures.workflow;
-      if (workflow) req.workflow = workflow;
-      const startKey = flag(args, "start-key") ?? fixtures.startKey ?? undefined;
-      if (startKey) req.startKey = startKey;
-      const started = await env.engine.start(req);
-      run = started.run;
-      if (started.existing && !quiet) io.out(`start key "${startKey}" is ${run}'s already: not started again`);
-      try {
-        return report(await settle(env, run, waitFlag(args), io), io, json);
-      } finally {
-        stop();
-      }
-    },
-    spec,
-  );
+  const envOpts = envOptions(args, spec);
+  if (fixtures.limits) envOpts.limits = fixtures.limits;
+  const env = await openEnv(envOpts);
+  try {
+    const id = newRunId(env.clock.now());
+    let run: RunId = id;
+    const stop = follow(env, () => run, io, quiet);
+    env.ids.push(id);
+    env.hosts.prepare(id, graph, spec);
+    if (!spec && !quiet) io.err("no fixtures: every step a host would run answers done with {} (--host fixtures.json)");
+    const req: Parameters<typeof env.engine.start>[0] = { scope: flag(args, "scope") ?? fixtures.scope ?? "local", graph };
+    if (input !== undefined) req.input = input;
+    const workflow = flag(args, "workflow") ?? fixtures.workflow;
+    if (workflow) req.workflow = workflow;
+    const startKey = flag(args, "start-key") ?? fixtures.startKey ?? undefined;
+    if (startKey) req.startKey = startKey;
+    if (fixtures.actor !== undefined) req.actor = fixtures.actor;
+    const started = await env.engine.start(req);
+    run = started.run;
+    if (started.existing && !quiet) io.out(`start key "${startKey}" is ${run}'s already: not started again`);
+    try {
+      return report(await settle(env, run, waitFlag(args), io), io, json);
+    } finally {
+      stop();
+    }
+  } finally {
+    await env.close();
+  }
 }
 
 /** Wake or signal a run, then follow it until it settles. */
 async function carryOn(env: Env, args: Parsed, io: Io, run: RunId, act: () => Promise<void>): Promise<number> {
-  const view0 = await getRun(env, run);
   const given = flag(args, "host");
-  env.hosts.prepare(run, view0.graph, given === undefined ? undefined : hostSpec(given));
+  if (given !== undefined) await env.learn(run, hostSpec(given));
+  await getRun(env, run);
   const json = !!args.flags.json;
   const stop = follow(env, () => run, io, json || !!args.flags.quiet);
   try {
@@ -284,7 +298,6 @@ async function cmdCancel(args: Parsed, io: Io): Promise<number> {
   const run = need(args, 0, "the run: graph-engine cancel <run>");
   return withEnv(args, async (env) => {
     const view0 = await getRun(env, run);
-    env.hosts.prepare(run, view0.graph);
     const json = !!args.flags.json;
     const stop = follow(env, () => run, io, json);
     try {

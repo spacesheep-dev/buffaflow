@@ -74,12 +74,12 @@ describe("FixtureHost", () => {
     expect(await new FixtureHost({}).runStep(req())).toEqual({ done: {} });
   });
 
-  it("gives one answer per call, the last repeating, counted per key", async () => {
+  it("gives one answer per call, the last repeating, counted per run", async () => {
     const host = new FixtureHost({ steps: { notify: [{ failed: { message: "busy" } }, { done: {} }] } });
     expect(await host.runStep(req())).toEqual({ failed: { message: "busy" } });
     expect(await host.runStep(req())).toEqual({ done: {} });
     expect(await host.runStep(req())).toEqual({ done: {} });
-    expect(await host.runStep(req({ key: "run_1/notify#1" }))).toEqual({ failed: { message: "busy" } });
+    expect(await host.runStep(req({ run: "run_2", key: "run_2/notify" }))).toEqual({ failed: { message: "busy" } });
   });
 
   it("echoes, throws, and fills {{refs}} from the request", async () => {
