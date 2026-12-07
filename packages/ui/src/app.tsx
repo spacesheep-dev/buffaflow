@@ -649,9 +649,11 @@ function RunScreen(p: RunScreenProps) {
           <button class="btn" disabled={!a.canEvent} onClick={a.openEvent} title="Send the run an event">
             Event <kbd>E</kbd>
           </button>
-          <button class="btn ghost danger" disabled={!a.canCancel} onClick={a.openCancel} title="Cancel the run">
-            Cancel run <kbd>C</kbd>
-          </button>
+          {a.canCancel && (
+            <button class="btn ghost danger" onClick={a.openCancel} title="Cancel the run">
+              Cancel run <kbd>C</kbd>
+            </button>
+          )}
         </div>
       </div>
       <div>
@@ -672,7 +674,7 @@ function RunScreen(p: RunScreenProps) {
           {!p.phone && <Legend />}
         </>
       )}
-      <Panel client={p.client} view={view} events={d.events} step={step} segs={step ? (p.segs.get(step.step) ?? []) : []} />
+      <Panel client={p.client} view={view} events={d.events} step={step} segs={step ? (p.segs.get(step.step) ?? []) : []} items={p.rows[p.sel.row]?.items} />
       {p.phone && <Legend />}
     </>
   );

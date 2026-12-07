@@ -3,7 +3,7 @@
 .ge{
   color-scheme: light;
   --bg:#f8f7f4; --chrome:#ffffff; --surface:#ffffff; --muted:#f4f2ee; --soft:#eeecea; --hover:#f1efeb;
-  --text:#1a1a1f; --text-muted:#3a3a42; --text-subtle:#6b6b78; --text-faint:#74716a;
+  --text:#1a1a1f; --text-muted:#3a3a42; --text-subtle:#6b6b78; --text-faint:#6b6862;
   --border:#e0ddd8; --border-strong:#d0cdc8; --border-soft:#eeecea;
   --brand:#5a5ae6; --brand-text:#5a5ae6; --brand-tint:#eeeeff; --brand-tint-border:#cfcff7;
   --ok:#2d8f5e; --ok-text:#1f7a4d; --ok-tint:#f0faf4; --ok-border:#bfe6cf;
@@ -79,6 +79,9 @@ kbd{font-family:var(--font);font-size:11px;font-weight:600;color:var(--text-subt
 .btn.primary kbd{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.3);color:#fff}
 .btn.ghost{border-color:transparent;background:transparent;color:var(--text-muted)}
 .btn.danger{color:var(--bad-text)}
+/* a keyboard focus ring on everything you can tab to: the brand colour, outside the control so it shows on any fill */
+.btn:focus-visible,.chip:focus-visible,.r:focus-visible,.search input:focus-visible{outline:2px solid var(--brand-text);outline-offset:2px}
+.btn.danger:focus-visible{outline-color:var(--bad-text)}
 
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{height:26px;border-radius:999px;border:1px solid var(--border);background:var(--surface);padding:0 10px;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--text-muted);cursor:pointer}
@@ -154,6 +157,10 @@ select.chip.on{background-image:linear-gradient(45deg,transparent 50%,var(--bg) 
 .b.span.fail{background:var(--bad);opacity:.35}
 .b.span.run{background:var(--brand-tint-border)}
 .b .in{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--on-bad);white-space:nowrap;overflow:hidden;line-height:12px}
+.tip{position:absolute;top:26px;z-index:5;display:flex;flex-direction:column;gap:2px;padding:7px 10px;border-radius:7px;background:var(--surface);border:1px solid var(--border-strong);box-shadow:var(--shadow);font-size:12px;color:var(--text-muted);white-space:nowrap;pointer-events:none;max-width:360px}
+.tip b{color:var(--text);font-weight:600}
+.tip.bad{border-color:var(--bad-border)}
+.tip.bad span:first-of-type{color:var(--bad-text);font-weight:600}
 .bt{position:absolute;top:7px;font-size:11px;color:var(--text-subtle);font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
 .lane:hover .lbl,.lane:hover{background:var(--hover)}
 .lane.sel,.lane.sel .lbl{background:var(--brand-tint)}
@@ -236,3 +243,5 @@ select.chip.on{background-image:linear-gradient(45deg,transparent 50%,var(--bg) 
 .ge.phone .lane.idle{grid-template-rows:24px}
 .ge.phone .lane.idle .track{display:none}
 .ge.phone .code{white-space:pre-wrap;word-break:break-word}
+/* motion only explains (live, loading): none for people who ask for less */
+@media (prefers-reduced-motion:reduce){.progress::after,.b.run,.skel{animation:none}}

@@ -2,7 +2,7 @@
 import type { JournalEntry, Json, RunView, StepView } from "@graph-engine/core";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, OfflineError, type Client } from "./api.ts";
-import { fmtClockS, fmtDur, stepTitle, type Seg } from "./model.ts";
+import { fmtClockS, fmtDur, itemRanges, stepTitle, type Seg } from "./model.ts";
 
 interface Props {
   client: Client;
@@ -10,9 +10,11 @@ interface Props {
   events: JournalEntry[];
   step: StepView | undefined;
   segs: Seg[];
+  /** The other For-each items on the selected row, when it packs several: numbered from 1. */
+  items?: number[];
 }
 
-export function Panel({ client, view, events, step, segs }: Props) {
+export function Panel({ client, view, events, step, segs, items }: Props) {
   if (!step) {
     return (
       <div class="drawer">
@@ -70,6 +72,14 @@ export function Panel({ client, view, events, step, segs }: Props) {
           <dd>
             <span class="mono">{step.node}</span> <span class="faint">{node?.type}</span>
           </dd>
+          {items && items.length > 1 && (
+            <>
+              <dt>Row</dt>
+              <dd>
+                Items {itemRanges(items)}, one after another
+              </dd>
+            </>
+          )}
           <dt>Step key</dt>
           <dd class="mono" title={key}>
             {key.replace(view.index.run, view.index.run.slice(-6).toLowerCase())}

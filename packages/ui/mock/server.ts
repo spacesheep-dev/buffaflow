@@ -120,11 +120,17 @@ function signal(id: string, sig: Signal): void {
   void proceed(id, after(id, s.node));
 }
 
-/** One run always going: "Triage new issue", a step every second or two, a new one 8 s after it ends. */
+/**
+ * One run always going: "Triage new issue", a step every second or two, a new one 8 s after it ends. The new one
+ * replaces the last, so the list keeps the same number of runs (stills taken minutes apart agree).
+ */
 async function liveLoop(): Promise<void> {
+  let last: string | undefined;
   for (;;) {
     const t0 = Date.now();
+    if (last) runs.delete(last);
     const j = new Journal(runId(t0));
+    last = j.run;
     j.start(t0, graphs.triage, { issue: 900 + Math.floor(Math.random() * 99), title: "Board won't load on Safari" });
     runs.set(j.run, { workflow: "Triage new issue", entries: j.entries });
     append(j.run, [{ type: "step_started", at: t0 + 5, step: "opened", node: "opened", input: {}, key: `${j.run}/opened`, attempt: 1 }]);

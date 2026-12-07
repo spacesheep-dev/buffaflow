@@ -332,6 +332,8 @@ export interface Row {
   container: boolean;
   span?: [number, number];
   meta?: string; // "11 ✓ 1 ✕ · 4 at once"
+  /** A packed row's For-each items, numbered from 1: in its hover and the step panel, not its label. */
+  items?: number[];
 }
 
 const PROBLEM = new Set<StepView["status"]>(["failed", "timed_out", "waiting", "running", "cancelled"]);
@@ -385,7 +387,8 @@ function maxConcurrent(spans: Array<[number, number]>): number {
 
 /**
  * One row per step, in start order. A For-each's items go under it: each item with a problem on a row of its own,
- * the finished ones packed onto as few rows as fit without overlapping ("Summarise 1–4").
+ * the finished ones packed onto as few rows as fit without overlapping ("Summarise · 4 items": the rows show what
+ * ran at once; which items is in the row's hover and the step panel).
  */
 export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
   const nodes = view.graph.nodes;
@@ -422,7 +425,9 @@ export function buildRows(view: RunView, segs: Map<string, Seg[]>): Row[] {
     }
     for (const lane of lanes) {
       const status = lane.every((m) => m.status === "done") ? "done" : lane[0]!.status;
-      group.push({ key: lane[0]!.step, depth, label: `${label} ${itemRanges(lane.map((m) => itemIndex(m.step)! + 1))}`, hint: "", status, steps: lane, container: false });
+      const items = lane.map((m) => itemIndex(m.step)! + 1).sort((a, b) => a - b);
+      const name = items.length === 1 ? `${label} ${items[0]}` : `${label} · ${items.length} items`;
+      group.push({ key: lane[0]!.step, depth, label: name, hint: "", status, steps: lane, container: false, items });
     }
     group.sort((a, b) => span(a.steps[0]!)[0] - span(b.steps[0]!)[0]);
 

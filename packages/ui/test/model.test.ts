@@ -105,6 +105,11 @@ describe("the timeline", () => {
     const items = rows.filter((r) => r.depth === 1);
     expect(items.flatMap((r) => r.steps)).toHaveLength(12);
     expect(items.length).toBeLessThanOrEqual(5); // 4 lanes of finished items + the failed one
+    // a packed row says how many ran one after another; which ones is in its items, not its label
+    const packed = items.filter((r) => r.items && r.items.length > 1);
+    expect(packed.length).toBeGreaterThan(0);
+    for (const r of packed) expect(r.label).toBe(`Summarise · ${r.items!.length} items`);
+    expect(items.flatMap((r) => r.items ?? []).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12]);
     const failed = rows[defaultRow(rows)]!;
     expect(failed.label).toBe("Summarise 7 · 3 tries");
     expect(stepTitle(view, failed.steps[0]!)).toBe("Summarise · 7 of 12");

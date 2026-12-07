@@ -84,6 +84,39 @@ for (const w of widths) {
       await open(page, base, theme, `#/runs/${failed}`);
       await shot(page, `run-failed-${tag}`);
     }
+    // hover and focus, wide only (a phone has neither): a hovered packed row, a hovered failed try with its
+    // tooltip, and the focus ring on each action button (Cancel run shows only on live or waiting runs)
+    if (w > 600 && want("hover")) {
+      await open(page, base, theme, `#/runs/${failed}`);
+      const lanes = page.locator("graph-runs .lane");
+      const packed = lanes.filter({ hasText: /items/ }).first();
+      await packed.locator(".lbl").hover();
+      await page.waitForTimeout(150);
+      await shot(page, `hover-row-${tag}`);
+      await page.locator("graph-runs .b.fail:not(.span)").nth(1).hover(); // try 2, not the For each's span
+      await page.waitForTimeout(150);
+      await shot(page, `hover-fail-${tag}`);
+      await page.mouse.move(0, 0);
+    }
+    if (w > 600 && want("focus")) {
+      const head = async (name: string, label: RegExp, run: string) => {
+        await open(page, base, theme, `#/runs/${run}`);
+        const b = page.locator("graph-runs .head .actions button", { hasText: label });
+        if (!(await b.isEnabled().catch(() => false))) return console.error(`focus: ${name} is not enabled on ${run}`);
+        await page.keyboard.press("Shift"); // keyboard modality, so :focus-visible matches
+        await b.focus();
+        await page.waitForTimeout(100);
+        const box = (await page.locator("graph-runs .head").boundingBox())!;
+        const file = join(out, `focus-${name}-${tag}.png`);
+        await page.screenshot({ path: file, clip: { x: box.x + box.width - 560, y: box.y, width: 560, height: box.height } });
+        shots.push(file);
+      };
+      await head("retry", /Retry step/, failed);
+      await head("reset", /Reset/, failed);
+      const waiting = await runOf("Onboard new member");
+      await head("event", /Event/, waiting);
+      await head("cancel", /Cancel run/, waiting);
+    }
     // a run with waits of days, squashed
     if (want("waits")) {
       await open(page, base, theme, `#/runs/${await runOf("Onboard new member")}`);
