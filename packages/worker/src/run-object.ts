@@ -132,8 +132,9 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; alarmAt: number | null } {
+  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; alarmAt: number | null; bytes: number } {
     return {
+      bytes: this.ctx.storage.sql.databaseSize,
       ...(this.run ? { run: this.run } : {}),
       lastSeq: this.db.lastSeq(),
       ...(this.db.getNum("timer_at") !== undefined ? { timerAt: this.db.getNum("timer_at") } : {}),

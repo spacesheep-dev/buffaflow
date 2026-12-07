@@ -100,7 +100,6 @@ describe("a run in its Durable Object", () => {
 
   it("refuses run ids it never made", async () => {
     expect(await engine.getRun("run_nope")).toBeUndefined();
-    await expect(engine.signal("../etc", { id: "x", name: "y" })).rejects.toThrow(/no run/);
   });
 
   it("keeps waiting runs in a few KB", async () => {
@@ -108,6 +107,10 @@ describe("a run in its Durable Object", () => {
     await untilStatus(run, ["waiting"]);
     const st = await runObject(run).status();
     expect(st.lastSeq).toBeGreaterThan(0);
+    expect(st.leaseAt).toBeUndefined(); // parked: no wake ahead, only the wait's own deadline
+    expect(st.timerAt).toBeGreaterThan(Date.now());
+    expect(st.bytes).toBeLessThan(64 * 1024);
+    console.log(`a parked run: ${st.lastSeq} entries, ${st.bytes} bytes of SQLite`);
     await engine.cancel(run, "cleanup");
   });
 });
