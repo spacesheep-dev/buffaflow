@@ -23,6 +23,11 @@ const CHROME =
   process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
 
 let base = baseArg > 0 ? args[baseArg + 1]! : "";
+const REAL = !!base;
+/** The seed's runs carry their workflow's id; the mock's, a name. */
+const W = REAL
+  ? { release: "release", invoice: "invoice", onboard: "onboard", triage: "triage" }
+  : { release: "Release notes", invoice: "Invoice totals", onboard: "Onboard new member", triage: "Triage new issue" };
 let mock: ReturnType<typeof spawn> | undefined;
 if (!base) {
   const port = 8900 + Math.floor(Math.random() * 90);
@@ -57,7 +62,7 @@ async function open(page: Page, engine: string, theme: string, hash = "", settle
 /** The failed run to show: "Release notes" (design B's run) when there is one, else the first failed. */
 const failedRunId = async (): Promise<string> => {
   const r = (await (await fetch(`${base}/v1/runs?status=failed&limit=50`)).json()) as { runs: Array<{ run: string; workflow?: string }> };
-  return (r.runs.find((x) => x.workflow === "Release notes") ?? r.runs[0]!).run;
+  return (r.runs.find((x) => x.workflow === W.release) ?? r.runs[0]!).run;
 };
 const runOf = async (workflow: string, status = ""): Promise<string> => {
   for (let i = 0; i < 40; i++) {
@@ -115,18 +120,18 @@ for (const w of widths) {
       };
       await head("retry", /Retry step/, failed);
       await head("reset", /Reset/, failed);
-      const waiting = await runOf("Onboard new member");
+      const waiting = await runOf(W.onboard);
       await head("event", /Event/, waiting);
       await head("cancel", /Cancel run/, waiting);
     }
     // a run with waits of days, squashed
     if (want("waits")) {
-      await open(page, base, theme, `#/runs/${await runOf("Onboard new member")}`);
+      await open(page, base, theme, `#/runs/${await runOf(W.onboard)}`);
       await shot(page, `run-waits-${tag}`);
     }
     // a live run
     if (want("live")) {
-      await open(page, base, theme, `#/runs/${await runOf("Triage new issue", "running")}`);
+      await open(page, base, theme, `#/runs/${await runOf(W.triage, "running")}`);
       await page.waitForTimeout(1500);
       await shot(page, `run-live-${tag}`);
     }

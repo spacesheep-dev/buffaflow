@@ -102,7 +102,11 @@ await check("the same start key opens the first run, not a second", async () => 
 });
 
 await check("a failed run's Graph tab colours its nodes; a node click opens its step", async () => {
-  const failed = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0];
+  // After smoke.ts the seed's failed runs are fixed; the release run Start began fails at its 7th item in a few seconds.
+  let failed: { run: string } | undefined;
+  await until("a failed run", async () => !!(failed = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0]), 30000).catch(() => {
+    throw new Error("no failed run");
+  });
   if (!failed) throw new Error("no failed run");
   await go(`#/runs/${encodeURIComponent(failed.run)}`);
   await until("the run", async () => (await count(".head h1")) > 0);
@@ -122,6 +126,43 @@ await check("Waiting on you shows each waiting step with its timer", async () =>
   if (!/(Wakes|Times out) in/.test(await text(".card .timer"))) throw new Error(`timer says "${await text(".card .timer")}"`);
   const nav = await text(".nav-i.on");
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
+});
+
+await check("an ask's choice answers it with {choice}, and the run goes on", async () => {
+  // The first step waiting on a person's answer that isn't an unknown outcome (those send {decision}).
+  type V = { graph: { nodes: Array<{ id: string; label?: string }> }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
+  let found: { run: string; step: string; label: string } | undefined;
+  const look = async () => {
+    for (const r of (await api<{ runs: Array<{ run: string }> }>("/runs?status=waiting&limit=200")).runs) {
+      const v = await api<V>(`/runs/${encodeURIComponent(r.run)}`);
+      const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && x.waitingOn.match?.where?.step !== x.step);
+      if (s) return (found = { run: r.run, step: s.step, label: v.graph.nodes.find((n) => n.id === s.node)?.label ?? s.node });
+    }
+    return undefined;
+  };
+  // An earlier pass answered the seed's ask: start another approval run (the seed's workflow), which asks again.
+  if (!(await look())) {
+    const wf = await fetch(`${base}/v1/workflows/approval`);
+    if (!wf.ok) throw new Error("no run is waiting on an answer, and there's no approval workflow to start one");
+    const { graph } = (await wf.json()) as { graph: unknown };
+    await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: "approval", graph, input: { tag: "v2.4.1" } }) });
+    await until("the new run to ask", async () => !!(await look()));
+  }
+  if (!found) throw new Error("no run is waiting on an answer");
+  await go("#/waiting");
+  const card = q(".card").filter({ hasText: found.label }).first();
+  await card.waitFor({ timeout: 10000 });
+  const label = (await card.locator(".choices .btn.primary").textContent())!.trim();
+  await card.locator(".choices .btn.primary").click();
+  await until(`${found.step} to stop waiting`, async () => {
+    const v = await api<V>(`/runs/${encodeURIComponent(found!.run)}`);
+    return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";
+  });
+  const { events } = await api<{ events: Array<{ type: string; signal?: { name: string; payload?: Record<string, unknown> } }> }>(`/runs/${encodeURIComponent(found.run)}/events?after=0&limit=5000`);
+  const sent = events.find((e) => e.type === "signal_received" && e.signal?.name === "answer")?.signal?.payload;
+  if (!sent || typeof sent.choice !== "string" || sent.choice.toLowerCase() !== label.toLowerCase() || "port" in sent) {
+    throw new Error(`sent ${JSON.stringify(sent)} for "${label}"`);
+  }
 });
 
 await check("Node types lists the engine's catalogue, flow types included", async () => {

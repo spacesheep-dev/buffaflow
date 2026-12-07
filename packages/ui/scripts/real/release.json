@@ -2,7 +2,7 @@
  "nodes": [
   {
    "id": "pr_merged",
-   "type": "test.event",
+   "type": "github.pr_merged",
    "label": "PR merged"
   },
   {

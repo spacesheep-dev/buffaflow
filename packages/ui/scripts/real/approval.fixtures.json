@@ -1,0 +1,46 @@
+{
+ "workflow": "approval",
+ "input": {
+  "tag": "v2.4.0"
+ },
+ "steps": {
+  "build": {
+   "done": {
+    "outputs": {
+     "artifact": "app-{{input.tag}}.tgz"
+    }
+   },
+   "delay": "400ms"
+  },
+  "ask": [
+   {
+    "wait": {
+     "on": "answer",
+     "match": {
+      "name": "answer",
+      "where": {
+       "ask": "deploy-{{run}}"
+      }
+     },
+     "timeout": "3d"
+    }
+   },
+   {
+    "done": {
+     "outputs": {
+      "choice": "{{signal.payload.choice}}"
+     },
+     "port": "{{signal.payload.choice}}"
+    }
+   }
+  ],
+  "ship": {
+   "done": {
+    "outputs": {
+     "url": "https://example.com/app/{{input.artifact}}"
+    }
+   },
+   "delay": "300ms"
+  }
+ }
+}

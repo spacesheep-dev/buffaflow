@@ -2,7 +2,7 @@
  "nodes": [
   {
    "id": "joined",
-   "type": "test.event",
+   "type": "slack.member_joined",
    "label": "Member joined"
   },
   {

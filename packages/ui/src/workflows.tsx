@@ -2,7 +2,6 @@
 import type { GraphNode, Json, NodeTypeInfo, PortSpec, RunIndexRow, WorkflowSummary } from "@graph-engine/core";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
-import { GraphLegend } from "./graph-legend.tsx";
 import { GraphCanvas } from "./graph-view.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
 import { fmtAge, fmtWhen, railTime, shortRun, STATUS_LABEL, stateClass } from "./model.ts";
@@ -199,7 +198,6 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
           <div class="wfbody">
             <div class="canvas-wrap">
               <GraphCanvas graph={g} types={types} mode="view" selected={node} onSelect={setNode} phone={p.phone} />
-              <GraphLegend run={false} />
             </div>
             <aside class="side">
               {sel ? <NodeDetail node={sel} type={types.find((t) => t.name === sel.type)} onClose={() => setNode(undefined)} /> : <RecentRuns runs={runs} now={now} id={id} />}
