@@ -14,7 +14,8 @@ export type { Env, Steps } from "./env.ts";
 
 /**
  * The engine, for Spacesheep's service binding: every EngineApi call over RPC, and the runs UI's HTTP routes through
- * fetch() (Spacesheep checks access and proxies them). watchRun gives a stream of JSON lines, one journal entry each.
+ * fetch() (Spacesheep checks access and proxies them). watchRun gives a stream of JSON lines, one journal entry each;
+ * a blank line is a keep-alive (run-object.ts, watch), to skip.
  */
 export class Engine extends WorkerEntrypoint<Env> {
   override async fetch(req: Request): Promise<Response> {

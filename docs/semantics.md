@@ -340,6 +340,10 @@ before the engine sees it.
   run: the dev server reads the journal a page at a time only when the socket has room; the Worker sends each new
   entry without waiting, and closes a view with over 1 MB unread (`WATCH_BUFFER_MAX`). A closed view reconnects with
   `Last-Event-ID` or `?after=<seq>` and loses nothing. A run that doesn't exist answers 404.
+  A quiet view gets a keep-alive: the SSE comment `: ping` (the Worker's every 15 s, `WATCH_PING_MS`). On the Worker
+  it is also how a reader that left is found, since workerd reports that only when a write fails: its place is
+  freed at the next ping, and a reader that takes nothing for two pings is closed. Over RPC, `watchRun`'s stream of
+  JSON lines carries the keep-alive as a blank line, to skip.
 - **The dev server answers this machine only.** It binds 127.0.0.1, refuses a request whose `Origin` or `Host` is
   not localhost (403), and sends `access-control-allow-origin` for a local origin only: a web page elsewhere can't
   start or read runs through the developer's browser. `serve({localOnly: false})` turns the check off.

@@ -42,6 +42,8 @@ const enc = new TextEncoder();
 const testHosts = new Map<RunId, CannedHost>();
 
 /** A live view's writer, and the bytes written to it that its reader hasn't taken yet. */
+const NEWLINE = new TextEncoder().encode("\n");
+
 interface Watcher {
   writer: WritableStreamDefaultWriter<Uint8Array>;
   waiting: number;
@@ -70,6 +72,7 @@ export class RunObject extends DurableObject<Env> {
   private watchers = new Set<Watcher>();
   /** Live views open, catching up or caught up: capped at WATCHERS_PER_RUN_MAX. */
   private watching = 0;
+  private watchPingMs: number;
   private lockTail: Promise<unknown> = Promise.resolve();
   private working = 0;
   private lastProgress = 0;
@@ -97,6 +100,7 @@ export class RunObject extends DurableObject<Env> {
     this.db = new RunSql(ctx.storage);
     this.run = this.db.get("run");
     this.resumeAfterMs = Number(env.RESUME_AFTER_MS ?? 10_000) || 10_000;
+    this.watchPingMs = Number(env.WATCH_PING_MS ?? 15_000) || 15_000;
     this.limits = parseLimits(env.LIMITS);
     this.testClock = env.ALLOW_TEST_CLOCK === "1" && this.db.getNum("test_now") !== undefined;
     for (const [name, t] of this.db.nodeTypes()) this.types.set(name, t.info as unknown as NodeTypeInfo);
@@ -160,6 +164,10 @@ export class RunObject extends DurableObject<Env> {
   /**
    * New journal entries as they're written, one JSON entry per line, starting after `afterSeq`. Ends after
    * run_ended. Dies with this object (a deploy, a crash): the reader reconnects with the last seq it saw.
+   *
+   * A blank line every WATCH_PING_MS is a keep-alive. workerd tells a writer its reader left only when a write
+   * fails, and a parked run writes nothing for days: without the ping, every view abandoned on it would keep its
+   * place (and its memory) until the run filled up and refused new ones.
    */
   watch(run: RunId, afterSeq = 0): ReadableStream<Uint8Array> {
     if (this.run !== run || this.db.lastSeq() === 0) throw new EngineError("not_found", `no run ${run}`);
@@ -167,9 +175,26 @@ export class RunObject extends DurableObject<Env> {
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     const w: Watcher = { writer: writable.getWriter(), waiting: 0 };
     this.watching++;
+    // One timer a view, set in its own request: a timer ends with the request that set it.
+    let unread = 0;
+    const ping = setInterval(() => {
+      if (w.left || !this.watchers.has(w)) return;
+      if (w.waiting > 0) {
+        // Two pings long with bytes it hasn't taken: stalled or gone without a word. It reconnects from its last seq.
+        if (++unread >= 2) w.writer.abort(new Error("the reader stopped reading: reconnect from the last seq")).catch(() => {});
+        return;
+      }
+      unread = 0;
+      w.waiting += 1;
+      w.writer.write(NEWLINE).then(
+        () => void (w.waiting -= 1),
+        () => {},
+      );
+    }, this.watchPingMs);
     const gone = () => {
       if (w.left) return;
       w.left = true;
+      clearInterval(ping);
       this.watchers.delete(w);
       this.watching--;
     };
@@ -196,11 +221,12 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number } {
+  status(): { run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number } {
     return {
       bytes: this.ctx.storage.sql.databaseSize,
       ...(this.run ? { run: this.run } : {}),
       lastSeq: this.db.lastSeq(),
+      watching: this.watching,
       ...(this.db.getNum("timer_at") !== undefined ? { timerAt: this.db.getNum("timer_at") } : {}),
       ...(this.db.getNum("lease_at") !== undefined ? { leaseAt: this.db.getNum("lease_at") } : {}),
       indexPending: this.db.unpushed() !== undefined,

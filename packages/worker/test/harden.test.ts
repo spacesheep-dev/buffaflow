@@ -209,6 +209,38 @@ describe("live views", () => {
   }, 90_000);
 });
 
+describe("keep-alives", () => {
+  // WATCH_PING_MS is 400 in test/wrangler.toml (15 s by default).
+  it("a quiet run's live view gets a ping, as an SSE comment over HTTP and a blank line over RPC", async () => {
+    const run = await started(asking);
+    await untilStatus(run, ["waiting"]);
+    const dec = new TextDecoder();
+    const readFor = async (stream: ReadableStream<Uint8Array>, ms: number): Promise<string> => {
+      const reader = stream.getReader();
+      let text = "";
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        const next = await Promise.race([reader.read(), sleep(end - Date.now()).then(() => undefined)]);
+        if (!next || next.done) break;
+        text += dec.decode(next.value, { stream: true });
+      }
+      await reader.cancel();
+      return text;
+    };
+    const sse = await readFor((await http(`/v1/runs/${run}/watch`)).body!, 1500);
+    expect(sse).toMatch(/^: watching\n\n/);
+    expect(sse).toMatch(/\n\n: ping\n\n/);
+    // Every entry is still whole, and nothing but entries and comments went out.
+    const blocks = sse.split("\n\n").filter(Boolean);
+    expect(blocks.filter((b) => !b.startsWith(": ")).every((b) => /^id: \d+\ndata: \{.*\}$/.test(b))).toBe(true);
+    const lines = await readFor((await engine.watchRun(run)) as unknown as ReadableStream<Uint8Array>, 1500);
+    expect(lines).toMatch(/\}\n\n/);
+    expect(lines.split("\n").filter(Boolean).every((l) => typeof (JSON.parse(l) as { seq: number }).seq === "number")).toBe(true);
+    // Both views left, and the run knows.
+    await until(async () => (await runObject(run).status()).watching === 0, 5_000, "the views to be released");
+  });
+});
+
 describe("random JSON at every route", () => {
   it("answers only 2xx or 4xx, every error in one shape (800 requests)", async () => {
     const done = await started(chain);
