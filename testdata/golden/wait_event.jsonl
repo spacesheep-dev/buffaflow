@@ -1,0 +1,13 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"wait_event","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"pause","type":"flow.wait","values":{"event":"github.pr.merged","timeout":"2d"}},{"id":"merged","type":"test.action"},{"id":"gave_up","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"pause","port":"run"}},{"from":{"node":"ev","port":"pr"},"to":{"node":"pause","port":"where"}},{"from":{"node":"pause","port":"then"},"to":{"node":"merged","port":"run"}},{"from":{"node":"pause","port":"payload"},"to":{"node":"merged","port":"pr"}},{"from":{"node":"pause","port":"timeout"},"to":{"node":"gave_up","port":"run"}}],"version":"1"},"input":{"pr":{"number":7}},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{"pr":{"number":7}},"port":"then","next":["pause"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"pause","node":"pause","input":{"event":"github.pr.merged","timeout":"2d","where":{"number":7}},"key":"run_00000000000000000000000001/pause","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_waiting","step":"pause","wait":{"on":"event","match":{"name":"github.pr.merged","where":{"number":7}},"timeout":"2d"},"deadline":1767398400000}
+{"seq":6,"at":1767225600000,"type":"signal_received","signal":{"id":"e1","name":"github.pr.merged","payload":{"number":8}}}
+{"seq":7,"at":1767229200000,"type":"signal_received","signal":{"id":"e2","name":"github.pr.merged","payload":{"number":7,"by":"ada"}}}
+{"seq":8,"at":1767229200000,"type":"signal_taken","signalId":"e2","step":"pause"}
+{"seq":9,"at":1767229200000,"type":"step_done","step":"pause","outputs":{"payload":{"number":7,"by":"ada"},"signal":"e2"},"port":"then","next":["merged"]}
+{"seq":10,"at":1767229200000,"type":"step_started","step":"merged","node":"merged","input":{"pr":{"number":7,"by":"ada"}},"key":"run_00000000000000000000000001/merged","attempt":1}
+{"seq":11,"at":1767229200000,"type":"step_done","step":"merged","outputs":{},"port":"then","next":[]}
+{"seq":12,"at":1767229200000,"type":"run_ended","status":"done"}

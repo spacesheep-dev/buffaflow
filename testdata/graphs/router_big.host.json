@@ -1,0 +1,17 @@
+{
+ "input": {
+  "order": {
+   "amount": 250,
+   "country": "DE"
+  }
+ },
+ "steps": {
+  "approve": {
+   "done": {
+    "outputs": {
+     "ok": true
+    }
+   }
+  }
+ }
+}

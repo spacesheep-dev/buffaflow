@@ -1,0 +1,98 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "greet",
+   "type": "test.action",
+   "values": {
+    "text": "Hello {{ name }}",
+    "all": "{{ name }}"
+   }
+  },
+  {
+   "id": "send",
+   "type": "test.action"
+  },
+  {
+   "id": "log",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "greet",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "greet",
+    "port": "then"
+   },
+   "to": {
+    "node": "send",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "send",
+    "port": "then"
+   },
+   "to": {
+    "node": "log",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "name"
+   },
+   "to": {
+    "node": "greet",
+    "port": "name"
+   }
+  },
+  {
+   "from": {
+    "node": "greet",
+    "port": "message"
+   },
+   "to": {
+    "node": "send",
+    "port": "body"
+   }
+  },
+  {
+   "from": {
+    "node": "send",
+    "port": "id"
+   },
+   "to": {
+    "node": "log",
+    "port": "sent"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "missing"
+   },
+   "to": {
+    "node": "log",
+    "port": "note"
+   },
+   "default": "none"
+  }
+ ],
+ "version": "1"
+}

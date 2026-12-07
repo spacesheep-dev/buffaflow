@@ -1,0 +1,13 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"retry_exhausted_failed_port","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"flaky","type":"test.action","retry":{"maxAttempts":3}},{"id":"happy","type":"test.action"},{"id":"handler","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"flaky","port":"run"}},{"from":{"node":"flaky","port":"then"},"to":{"node":"happy","port":"run"}},{"from":{"node":"flaky","port":"failed"},"to":{"node":"handler","port":"run"}},{"from":{"node":"flaky","port":"error"},"to":{"node":"handler","port":"error"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["flaky"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_failed","step":"flaky","attempt":1,"message":"boom","then":{"retryAt":1767225601000}}
+{"seq":6,"at":1767225601000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":2}
+{"seq":7,"at":1767225601000,"type":"step_failed","step":"flaky","attempt":2,"message":"boom","then":{"retryAt":1767225603000}}
+{"seq":8,"at":1767225603000,"type":"step_started","step":"flaky","node":"flaky","input":{},"key":"run_00000000000000000000000001/flaky","attempt":3}
+{"seq":9,"at":1767225603000,"type":"step_failed","step":"flaky","attempt":3,"message":"boom","then":{"port":"failed","next":["handler"]}}
+{"seq":10,"at":1767225603000,"type":"step_started","step":"handler","node":"handler","input":{"error":"boom"},"key":"run_00000000000000000000000001/handler","attempt":1}
+{"seq":11,"at":1767225603000,"type":"step_done","step":"handler","outputs":{},"port":"then","next":[]}
+{"seq":12,"at":1767225603000,"type":"run_ended","status":"done"}

@@ -1,0 +1,26 @@
+{
+ "input": {
+  "items": [
+   1,
+   2,
+   3,
+   4
+  ]
+ },
+ "steps": {
+  "even": {
+   "done": {
+    "outputs": {
+     "out": "even"
+    }
+   }
+  },
+  "odd": {
+   "done": {
+    "outputs": {
+     "out": "odd"
+    }
+   }
+  }
+ }
+}

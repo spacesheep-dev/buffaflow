@@ -1,0 +1,17 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"restart_mid_wait","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"a","type":"test.action"},{"id":"pause","type":"flow.wait","values":{"duration":"10m"}},{"id":"ask","type":"test.approval"},{"id":"b","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"a","port":"run"}},{"from":{"node":"a","port":"then"},"to":{"node":"pause","port":"run"}},{"from":{"node":"pause","port":"then"},"to":{"node":"ask","port":"run"}},{"from":{"node":"ask","port":"yes"},"to":{"node":"b","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":"","test.approval":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["a"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"a","node":"a","input":{},"key":"run_00000000000000000000000001/a","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_done","step":"a","outputs":{},"port":"then","next":["pause"]}
+{"seq":6,"at":1767225600000,"type":"step_started","step":"pause","node":"pause","input":{"duration":"10m"},"key":"run_00000000000000000000000001/pause","attempt":1}
+{"seq":7,"at":1767225600000,"type":"step_waiting","step":"pause","wait":{"on":"time","until":1767226200000},"deadline":1767226200000}
+{"seq":8,"at":1767226200000,"type":"step_done","step":"pause","outputs":{},"port":"then","next":["ask"]}
+{"seq":9,"at":1767226200000,"type":"step_started","step":"ask","node":"ask","input":{},"key":"run_00000000000000000000000001/ask","attempt":1}
+{"seq":10,"at":1767226200000,"type":"step_waiting","step":"ask","wait":{"on":"answer","match":{"name":"answer","where":{"step":"ask"}},"timeout":"1d"},"deadline":1767312600000}
+{"seq":11,"at":1767226200000,"type":"signal_received","signal":{"id":"ok","name":"answer","payload":{"step":"ask"}}}
+{"seq":12,"at":1767226200000,"type":"signal_taken","signalId":"ok","step":"ask"}
+{"seq":13,"at":1767226200000,"type":"step_done","step":"ask","outputs":{},"port":"yes","next":["b"]}
+{"seq":14,"at":1767226200000,"type":"step_started","step":"b","node":"b","input":{},"key":"run_00000000000000000000000001/b","attempt":1}
+{"seq":15,"at":1767226200000,"type":"step_done","step":"b","outputs":{},"port":"then","next":[]}
+{"seq":16,"at":1767226200000,"type":"run_ended","status":"done"}

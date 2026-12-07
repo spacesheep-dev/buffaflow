@@ -1,0 +1,11 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"side_branch","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"main","type":"test.action"},{"id":"audit","type":"test.action"},{"id":"audit2","type":"test.action"},{"id":"end","type":"test.action"}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"main","port":"run"}},{"from":{"node":"ev","port":"then"},"to":{"node":"audit","port":"run"},"side":true},{"from":{"node":"audit","port":"then"},"to":{"node":"audit2","port":"run"}},{"from":{"node":"main","port":"then"},"to":{"node":"end","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["main","audit"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"main","node":"main","input":{},"key":"run_00000000000000000000000001/main","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_started","step":"audit","node":"audit","input":{},"key":"run_00000000000000000000000001/audit","attempt":1}
+{"seq":6,"at":1767225600000,"type":"step_done","step":"main","outputs":{},"port":"then","next":["end"]}
+{"seq":7,"at":1767225600000,"type":"step_failed","step":"audit","attempt":1,"message":"audit log is down","then":{"port":"failed","next":[]}}
+{"seq":8,"at":1767225600000,"type":"step_started","step":"end","node":"end","input":{},"key":"run_00000000000000000000000001/end","attempt":1}
+{"seq":9,"at":1767225600000,"type":"step_done","step":"end","outputs":{},"port":"then","next":[]}
+{"seq":10,"at":1767225600000,"type":"run_ended","status":"done"}

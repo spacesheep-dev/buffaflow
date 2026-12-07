@@ -1,0 +1,185 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "each",
+   "type": "flow.for_each",
+   "values": {
+    "concurrency": 2
+   }
+  },
+  {
+   "id": "kind",
+   "type": "flow.router",
+   "values": {
+    "routes": [
+     {
+      "port": "even",
+      "when": {
+       "in": [
+        2,
+        4
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "even",
+   "type": "test.action"
+  },
+  {
+   "id": "odd",
+   "type": "test.action"
+  },
+  {
+   "id": "both",
+   "type": "flow.join"
+  },
+  {
+   "id": "gather",
+   "type": "flow.collect"
+  },
+  {
+   "id": "end",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "each",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "items"
+   },
+   "to": {
+    "node": "each",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "each"
+   },
+   "to": {
+    "node": "kind",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "item"
+   },
+   "to": {
+    "node": "kind",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "kind",
+    "port": "even"
+   },
+   "to": {
+    "node": "even",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "kind",
+    "port": "else"
+   },
+   "to": {
+    "node": "odd",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "even",
+    "port": "then"
+   },
+   "to": {
+    "node": "both",
+    "port": "a"
+   }
+  },
+  {
+   "from": {
+    "node": "odd",
+    "port": "then"
+   },
+   "to": {
+    "node": "both",
+    "port": "b"
+   }
+  },
+  {
+   "from": {
+    "node": "both",
+    "port": "then"
+   },
+   "to": {
+    "node": "gather",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "even",
+    "port": "out"
+   },
+   "to": {
+    "node": "gather",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "odd",
+    "port": "out"
+   },
+   "to": {
+    "node": "gather",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "then"
+   },
+   "to": {
+    "node": "end",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "list"
+   },
+   "to": {
+    "node": "end",
+    "port": "list"
+   }
+  }
+ ],
+ "version": "1"
+}

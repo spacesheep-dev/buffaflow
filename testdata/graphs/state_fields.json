@@ -1,0 +1,188 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "count",
+   "type": "test.action"
+  },
+  {
+   "id": "each",
+   "type": "flow.for_each"
+  },
+  {
+   "id": "work",
+   "type": "test.action"
+  },
+  {
+   "id": "gather",
+   "type": "flow.collect"
+  },
+  {
+   "id": "report",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "count",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "state",
+    "port": "runs"
+   },
+   "to": {
+    "node": "count",
+    "port": "before"
+   }
+  },
+  {
+   "from": {
+    "node": "count",
+    "port": "runs"
+   },
+   "to": {
+    "node": "state",
+    "port": "set runs"
+   }
+  },
+  {
+   "from": {
+    "node": "count",
+    "port": "then"
+   },
+   "to": {
+    "node": "each",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "items"
+   },
+   "to": {
+    "node": "each",
+    "port": "items"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "each"
+   },
+   "to": {
+    "node": "work",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "each",
+    "port": "item"
+   },
+   "to": {
+    "node": "work",
+    "port": "item"
+   }
+  },
+  {
+   "from": {
+    "node": "work",
+    "port": "then"
+   },
+   "to": {
+    "node": "gather",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "work",
+    "port": "item"
+   },
+   "to": {
+    "node": "gather",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "list"
+   },
+   "to": {
+    "node": "state",
+    "port": "set seen"
+   }
+  },
+  {
+   "from": {
+    "node": "gather",
+    "port": "then"
+   },
+   "to": {
+    "node": "report",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "state",
+    "port": "seen"
+   },
+   "to": {
+    "node": "report",
+    "port": "seen"
+   }
+  },
+  {
+   "from": {
+    "node": "state",
+    "port": "runs"
+   },
+   "to": {
+    "node": "report",
+    "port": "runs"
+   }
+  },
+  {
+   "from": {
+    "node": "state",
+    "port": "note"
+   },
+   "to": {
+    "node": "report",
+    "port": "note"
+   }
+  }
+ ],
+ "version": "1",
+ "state": [
+  {
+   "name": "runs",
+   "type": "number",
+   "default": 0,
+   "scope": "GRAPH_STATE_SCOPE_EVERY_RUN"
+  },
+  {
+   "name": "seen",
+   "type": "list<number>"
+  },
+  {
+   "name": "note",
+   "type": "text",
+   "default": "none"
+  }
+ ]
+}

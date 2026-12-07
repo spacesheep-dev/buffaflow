@@ -1,0 +1,59 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "make",
+   "type": "test.action"
+  },
+  {
+   "id": "use",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "make",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "make",
+    "port": "then"
+   },
+   "to": {
+    "node": "use",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "make",
+    "port": "doc"
+   },
+   "to": {
+    "node": "use",
+    "port": "doc"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "token"
+   },
+   "to": {
+    "node": "use",
+    "port": "api_token"
+   }
+  }
+ ],
+ "version": "1"
+}

@@ -1,0 +1,44 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "slow",
+   "type": "test.action",
+   "timeout": "30s",
+   "retry": {
+    "maxAttempts": 2,
+    "initialInterval": "5s"
+   }
+  },
+  {
+   "id": "after",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "slow",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "slow",
+    "port": "then"
+   },
+   "to": {
+    "node": "after",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

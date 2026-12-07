@@ -1,0 +1,42 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "strict",
+   "type": "test.action",
+   "retry": {
+    "maxAttempts": 5
+   }
+  },
+  {
+   "id": "never",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "strict",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "strict",
+    "port": "then"
+   },
+   "to": {
+    "node": "never",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}
