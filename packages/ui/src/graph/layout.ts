@@ -5,9 +5,19 @@ import { STATE, type Point, type VNode } from "./model.ts";
 
 export const COL_GAP = 84;
 export const ROW_GAP = 26;
+export const BAND_GAP = 72;
 
-/** A place for every box, keyed by node id. */
-export function autoLayout(graph: Graph, nodes: VNode[]): Map<string, Point> {
+/** The room there is to draw in, in the graph's own pixels (the canvas at 100%). */
+export interface Room {
+  w: number;
+  h: number;
+}
+
+/**
+ * A place for every box, keyed by node id. With `room`, a graph too wide for it wraps: its columns go on as many
+ * rows as it takes to fit the width, like lines of text, as long as that means less panning, not more.
+ */
+export function autoLayout(graph: Graph, nodes: VNode[], room?: Room): Map<string, Point> {
   const ids = new Map(nodes.map((n, i) => [n.id, i]));
   const out: number[][] = nodes.map(() => []);
   const back: number[][] = nodes.map(() => []);
@@ -90,29 +100,58 @@ export function autoLayout(graph: Graph, nodes: VNode[]): Map<string, Point> {
     l.push(stateAt); // under the start
   }
 
-  // places: columns as wide as their widest node, each centred on the same line
-  const at = new Map<string, Point>();
-  let x = 0;
-  for (const list of cols) {
-    if (!list.length) continue;
-    const width = Math.max(...list.map((n) => nodes[n]!.w));
-    const height = list.reduce((s, n) => s + nodes[n]!.h, 0) + ROW_GAP * (list.length - 1);
-    let y = -height / 2;
-    for (const n of list) {
-      at.set(nodes[n]!.id, { x, y: Math.round(y) });
-      y += nodes[n]!.h + ROW_GAP;
+  // places: columns as wide as their widest node, each centred on its row's line
+  const used = cols.filter((l) => l.length);
+  const widths = used.map((l) => Math.max(...l.map((n) => nodes[n]!.w)));
+  const heights = used.map((l) => l.reduce((s, n) => s + nodes[n]!.h, 0) + ROW_GAP * (l.length - 1));
+  const size = (per: number): Room => {
+    let w = 0;
+    let h = 0;
+    for (let c = 0; c < used.length; c += per) {
+      w = Math.max(w, widths.slice(c, c + per).reduce((s, x) => s + x + COL_GAP, -COL_GAP));
+      h += Math.max(...heights.slice(c, c + per)) + (c ? BAND_GAP : 0);
     }
-    x += width + COL_GAP;
+    return { w, h };
+  };
+  // how many columns to a row: the fewest rows that need the least panning (screens across times screens down,
+  // and one way is better than both)
+  let per = used.length;
+  if (room && used.length > 1) {
+    let best = Infinity;
+    for (let rows = 1; rows <= used.length; rows++) {
+      const k = Math.ceil(used.length / rows);
+      if (rows > 1 && k === Math.ceil(used.length / (rows - 1))) continue;
+      const s = size(k);
+      const across = Math.max(s.w / room.w, 1);
+      const down = Math.max(s.h / room.h, 1);
+      const cost = across * down + (across > 1 && down > 1 ? 1 : 0);
+      if (cost < best - 1e-9) (best = cost), (per = k);
+    }
+  }
+  const at = new Map<string, Point>();
+  let top = 0;
+  for (let c = 0; c < used.length; c += per) {
+    const band = Math.max(...heights.slice(c, c + per));
+    let x = 0;
+    for (let i = c; i < Math.min(c + per, used.length); i++) {
+      let y = top + (band - heights[i]!) / 2;
+      for (const n of used[i]!) {
+        at.set(nodes[n]!.id, { x, y: Math.round(y) });
+        y += nodes[n]!.h + ROW_GAP;
+      }
+      x += widths[i]! + COL_GAP;
+    }
+    top += band + BAND_GAP;
   }
   return at;
 }
 
 /** Places for the nodes that have none: the whole layout when none do, else a row under what is placed. */
-export function missingPlaces(graph: Graph, nodes: VNode[]): Map<string, Point> {
+export function missingPlaces(graph: Graph, nodes: VNode[], room?: Room): Map<string, Point> {
   const placed = nodes.filter((n) => n.node?.at);
   const loose = nodes.filter((n) => !n.node?.at);
   if (!loose.length) return new Map();
-  if (!placed.length) return autoLayout(graph, nodes);
+  if (!placed.length) return autoLayout(graph, nodes, room);
   const at = new Map<string, Point>();
   let x = Math.min(...placed.map((n) => n.node!.at!.x));
   const y = Math.max(...placed.map((n) => n.node!.at!.y + n.h)) + ROW_GAP * 2;

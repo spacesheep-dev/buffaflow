@@ -1,0 +1,203 @@
+// What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
+// graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
+import { FLOW_PORTS, typesFit, type Graph, type GraphNode, type GraphWire, type Json, type NodeTypeInfo } from "@graph-engine/core";
+import { STATE, type Point, type View, type VNode, type VPort } from "./model.ts";
+
+const ID = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** A fresh node id from the type's last word: "router", "router_2". */
+export function newId(graph: Graph, type: string): string {
+  let base = (type.split(".").pop() ?? "node").toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^[^a-z]+/, "").slice(0, 26) || "node";
+  if (base === STATE) base = "node";
+  const taken = new Set(graph.nodes.map((n) => n.id));
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base}_${i}`)) return `${base}_${i}`;
+}
+
+export function addNode(graph: Graph, type: NodeTypeInfo | string, at: Point): { graph: Graph; id: string } {
+  const name = typeof type === "string" ? type : type.name;
+  const id = newId(graph, name);
+  const node: GraphNode = { id, type: name, at: { x: Math.round(at.x), y: Math.round(at.y) } };
+  return { graph: { ...graph, nodes: [...graph.nodes, node] }, id };
+}
+
+/** Without the node and every wire that touched it. */
+export function removeNode(graph: Graph, id: string): Graph {
+  return { ...graph, nodes: graph.nodes.filter((n) => n.id !== id), wires: graph.wires.filter((w) => w.from.node !== id && w.to.node !== id) };
+}
+
+export function removeWire(graph: Graph, index: number): Graph {
+  return { ...graph, wires: graph.wires.filter((_, i) => i !== index) };
+}
+
+export function patchNode(graph: Graph, id: string, patch: Partial<GraphNode>): Graph {
+  return {
+    ...graph,
+    nodes: graph.nodes.map((n) => {
+      if (n.id !== id) return n;
+      const next: GraphNode = { ...n, ...patch };
+      for (const k of Object.keys(patch) as (keyof GraphNode)[]) if (patch[k] === undefined) delete next[k];
+      return next;
+    }),
+  };
+}
+
+/** Set a typed-in input; undefined takes it away. */
+export function setValue(graph: Graph, id: string, port: string, value: Json | undefined): Graph {
+  const node = graph.nodes.find((n) => n.id === id);
+  if (!node) return graph;
+  const values = { ...(node.values ?? {}) };
+  if (value === undefined) delete values[port];
+  else values[port] = value;
+  return patchNode(graph, id, { values: Object.keys(values).length ? values : undefined });
+}
+
+export function patchWire(graph: Graph, index: number, patch: Partial<GraphWire>): Graph {
+  return {
+    ...graph,
+    wires: graph.wires.map((w, i) => {
+      if (i !== index) return w;
+      const next: GraphWire = { ...w, ...patch };
+      if (patch.side === false) delete next.side;
+      if ("default" in patch && patch.default === undefined) delete next.default;
+      return next;
+    }),
+  };
+}
+
+/** Move nodes to new places (whole pixels). Ids that aren't nodes (the state node) are skipped. */
+export function moveNodes(graph: Graph, to: Map<string, Point>): Graph {
+  let changed = false;
+  const nodes = graph.nodes.map((n) => {
+    const p = to.get(n.id);
+    if (!p || (n.at && n.at.x === Math.round(p.x) && n.at.y === Math.round(p.y))) return n;
+    changed = true;
+    return { ...n, at: { x: Math.round(p.x), y: Math.round(p.y) } };
+  });
+  return changed ? { ...graph, nodes } : graph;
+}
+
+/** Rename a node: its id and every wire end. Undefined when the new id can't be used. */
+export function renameNode(graph: Graph, id: string, to: string): Graph | undefined {
+  if (id === to) return graph;
+  if (!ID.test(to) || to === STATE || graph.nodes.some((n) => n.id === to)) return undefined;
+  const end = (p: GraphWire["from"]) => (p.node === id ? { ...p, node: to } : p);
+  return { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, id: to } : n)), wires: graph.wires.map((w) => ({ ...w, from: end(w.from), to: end(w.to) })) };
+}
+
+export interface End {
+  node: VNode;
+  port: VPort;
+}
+
+/** A name for the port a "+" makes: a, b, c… not yet used on that side of the node. */
+export function freePort(node: VNode, side: "in" | "out"): string {
+  const used = new Set((side === "in" ? node.ins : node.outs).filter((p) => !p.add).map((p) => p.name));
+  if (node.node) for (const k of Object.keys(node.node.values ?? {})) used.add(k);
+  for (let i = 0; ; i++) {
+    const name = i < 26 ? String.fromCharCode(97 + i) : `p${i}`;
+    if (!used.has(name)) return name;
+  }
+}
+
+/**
+ * May a wire go from this output to this input? Undefined when it may, else why not, in a few words.
+ * The rules `compile` fails on (an execution wire into a value or the event, a loop, a second wire setting a state
+ * field) and the ones that only make sense: execution to execution, a value to a value of a type that fits.
+ */
+export function canConnect(view: View, graph: Graph, from: End, to: End): string | undefined {
+  if (from.port.side !== "out" || to.port.side !== "in") return "from an output to an input";
+  if (from.node === to.node) return "a node can't wire to itself";
+  if (from.port.exec) {
+    if (to.node.kind === "value" || to.node.kind === "event" || to.node.kind === "state") return "only an action or flow node can be started";
+    if (!to.port.exec) return "an execution wire starts a node: drop it on an execution input";
+    if (reaches(view, to.node.id, from.node.id)) return "that would make a loop";
+  } else {
+    if (to.port.exec) return "a value can't start a node";
+    if (!typesFit(from.port.type, to.port.type)) return `${from.port.type} doesn't fit ${to.port.type}`;
+    if (from.node.kind === "state" && to.node.kind === "state") return "state can't wire to state";
+    if (to.node.kind === "state" && graph.wires.some((w) => w.to.node === STATE && w.to.port === to.port.name)) return "one wire sets a state field";
+  }
+  if (!from.port.add && !to.port.add && graph.wires.some((w) => w.from.node === from.node.id && w.from.port === from.port.name && w.to.node === to.node.id && w.to.port === to.port.name)) {
+    return "already wired";
+  }
+  return undefined;
+}
+
+/** Can `to` be reached from `from` over execution wires? */
+function reaches(view: View, from: string, to: string): boolean {
+  const seen = new Set<string>([from]);
+  const todo = [from];
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (n === to) return true;
+    for (const w of view.wires) {
+      if (w.exec && w.from.id === n && !seen.has(w.to.id)) {
+        seen.add(w.to.id);
+        todo.push(w.to.id);
+      }
+    }
+  }
+  return false;
+}
+
+/** Add the wire. A "+" end gets a new port name. */
+export function connect(graph: Graph, from: End, to: End): Graph {
+  const wire: GraphWire = {
+    from: { node: from.node.id, port: from.port.add ? freePort(from.node, "out") : from.port.name },
+    to: { node: to.node.id, port: to.port.add ? freePort(to.node, "in") : to.port.name },
+  };
+  return { ...graph, wires: [...graph.wires, wire] };
+}
+
+/** What a typed-in value means: JSON when it reads as JSON (5, true, [1], {"a":1}, "x"), else the text itself. */
+export function parseValue(text: string, type?: string): Json | undefined {
+  if (text === "") return undefined;
+  if (type === "string" || type === "text") return text;
+  try {
+    return JSON.parse(text) as Json;
+  } catch {
+    return text;
+  }
+}
+
+/** The text that parseValue turns back into this value. */
+export function showValue(v: Json | undefined, type?: string): string {
+  if (v === undefined) return "";
+  if (typeof v !== "string") return JSON.stringify(v);
+  if (type === "string" || type === "text") return v;
+  try {
+    JSON.parse(v);
+    return JSON.stringify(v); // "5" the text, not 5 the number
+  } catch {
+    return v;
+  }
+}
+
+/** The settings a flow node keeps in `values`, which aren't inputs. */
+export const flowSettings = (type: string): string[] => {
+  const k = FLOW_PORTS[type]?.kind;
+  return k === "router" ? ["routes"] : k === "join" ? ["mode"] : k === "for_each" ? ["concurrency"] : [];
+};
+
+// ---------- undo ----------
+
+export interface History {
+  past: Graph[];
+  now: Graph;
+  future: Graph[];
+}
+const KEEP = 200;
+export const startHistory = (graph: Graph): History => ({ past: [], now: graph, future: [] });
+export function commit(h: History, graph: Graph): History {
+  if (graph === h.now) return h;
+  return { past: [...h.past.slice(-KEEP + 1), h.now], now: graph, future: [] };
+}
+export function undo(h: History): History {
+  const prev = h.past.at(-1);
+  return prev ? { past: h.past.slice(0, -1), now: prev, future: [h.now, ...h.future] } : h;
+}
+export function redo(h: History): History {
+  const next = h.future[0];
+  return next ? { past: [...h.past, h.now], now: next, future: h.future.slice(1) } : h;
+}

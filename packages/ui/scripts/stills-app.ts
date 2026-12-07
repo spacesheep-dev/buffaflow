@@ -89,7 +89,7 @@ for (const w of [1440, 390]) {
     if (want("workflow")) {
       // a node picked: its ports and settings beside the graph
       await open(page, base, theme, `#/workflows/${WF}`);
-      await page.locator("graph-engine-app .gnode", { hasText: "Summarise" }).first().click();
+      await page.locator("graph-engine-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(200);
       if (w < 600) await page.locator("graph-engine-app .side").scrollIntoViewIfNeeded();
       await shot(page, `workflow-node-${tag}`);
@@ -106,7 +106,7 @@ for (const w of [1440, 390]) {
       await page.waitForTimeout(300);
       await shot(page, `run-graph-${tag}`);
       // the same click on a node opens the same step panel
-      await page.locator("graph-engine-app .gnode", { hasText: "Summarise" }).first().click();
+      await page.locator("graph-engine-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(300);
       await shot(page, `run-graph-step-${tag}`);
     }

@@ -3,6 +3,7 @@ import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Si
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import type { RunObject } from "./run-object.ts";
+import { signalRequest, startRequest } from "@graph-engine/core";
 import { serveHttp, HttpError } from "./http.ts";
 import { newRunId, RUN_ID } from "./ids.ts";
 
@@ -21,8 +22,8 @@ export class Engine extends WorkerEntrypoint<Env> {
   }
 
   async start(req: StartRequest): Promise<{ run: RunId; existing: boolean }> {
-    if (!req || typeof req.scope !== "string" || !req.scope) throw new HttpError(400, "bad_request", "scope is required");
-    if (!req.graph || !Array.isArray(req.graph.nodes)) throw new HttpError(400, "bad_request", "graph is required");
+    // Checked here, not only in the HTTP routes: a start over RPC gets the same refusals.
+    req = startRequest(req);
     let run = newRunId();
     if (req.startKey != null) {
       // The engine looks for the key's holder in its store, but each run's journal is in its own object: claim the
@@ -34,7 +35,7 @@ export class Engine extends WorkerEntrypoint<Env> {
   }
 
   async signal(run: RunId, signal: Signal): Promise<void> {
-    await this.runObject(run).signal(run, signal);
+    await this.runObject(run).signal(run, signalRequest(signal));
   }
 
   async cancel(run: RunId, reason: string, actor?: Json): Promise<void> {
@@ -49,7 +50,7 @@ export class Engine extends WorkerEntrypoint<Env> {
   // ---------- read calls ----------
 
   async listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
-    if (!q?.scope) throw new HttpError(400, "bad_request", "listRuns needs a scope: the index is kept per scope");
+    if (!q?.scope) throw new HttpError(400, "invalid", "scope: is required (the index is kept per scope)");
     return this.index(q.scope).listRuns(q);
   }
 
