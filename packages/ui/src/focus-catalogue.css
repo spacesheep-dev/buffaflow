@@ -11,6 +11,9 @@
 .fp-ge { display: inline-block; width: 0; height: 0; border-left: 9px solid var(--brand-ink); border-top: 5px solid transparent; border-bottom: 5px solid transparent; margin-right: 6px; flex: none; }
 .ap-main .ty-list, .pbody > .ty-list { margin: 0 28px; }
 .ty-list .ap-table td:first-child .mono { font-weight: 700; font-size: 14px; }
+/* a type with a title (NodeTypeInfo.title): the title first, its name as a quiet mono line under it */
+.ty-list .ty-tt { display: block; font-weight: 700; font-size: 14px; }
+.ty-list .ap-table td:first-child .mono.ty-n { font-weight: 500; font-size: 12px; color: var(--brand-muted); }
 
 /* Settings: Limits is the main table; Host and Traces sit under it as quiet key/value rows */
 .se-limits { margin: 0 28px; padding: 18px 0 4px; }

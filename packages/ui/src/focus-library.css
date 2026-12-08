@@ -38,6 +38,10 @@
 .ge .ed-type:hover { border-color: var(--brand-accent); box-shadow: 2px 2px 0 var(--brand-accent); }
 .ge .ed-type:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
 .ge .ed-type .fx { float: right; margin: 0 0 0 6px; }
+/* a type with a title: the title in the body font, its name as a quiet mono line under it */
+.ge .ed-type.titled { font: 600 13px var(--font-body); }
+.ed-type .ed-tt, .ed-type .ed-tn { display: block; }
+.ed-type .ed-tn { margin-top: 2px; font: 500 11px var(--font-mono); color: var(--brand-muted); }
 .ed-pal-wrap .said { font-size: 13px; }
 .ed-canvas { position: relative; height: max(480px, calc(100dvh - 250px)); border-radius: 12px; border: 1px solid var(--line-soft); overflow: hidden; }
 .ed-canvas > .skel { border-radius: 9px; }

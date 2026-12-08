@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { stateClass } from "../model.ts";
 import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History } from "./edit.ts";
 import { missingPlaces, type Room } from "./layout.ts";
-import { boxes, buildView, hasState, moveView, NODE_W, STATE, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
+import { boxes, buildView, FX_ROOM, HEAD_CHROME, hasState, kindTag, moveView, NODE_W, STATE, TAG_PX, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 import { EffectMark } from "./effect.tsx";
 import { Inspector, type Selected } from "./panel.tsx";
 
@@ -695,7 +695,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const seen = new Set<string>();
     const all = [...FLOW_NODE_TYPES, ...p.types.filter((t) => t.kind !== "flow")].filter((t) => !seen.has(t.name) && seen.add(t.name));
     const q = query.trim().toLowerCase();
-    const hit = all.filter((t) => !q || t.name.toLowerCase().includes(q) || typeTitle(t.name).toLowerCase().includes(q));
+    const hit = all.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.title ?? typeTitle(t.name)).toLowerCase().includes(q));
     const groups = new Map<string, NodeTypeInfo[]>();
     for (const t of hit) {
       const g = t.group ?? (t.kind === "flow" ? "Flow" : t.name.includes(".") ? t.name.split(".")[0]! : "Other");
@@ -809,11 +809,15 @@ export function GraphCanvas(p: GraphCanvasProps) {
               <div key={group}>
                 <div class="grp">{group}</div>
                 {list.map((t) => (
-                  <button key={t.name} class={`it k-${t.kind}`} onClick={() => add(t)}>
+                  <button key={t.name} class={`it two k-${t.kind}`} onClick={() => add(t)}>
                     <i class="gn-k" />
-                    {typeTitle(t.name)}
-                    <EffectMark t={t} />
-                    <span class="mono">{t.name}</span>
+                    <span class="tt">
+                      <span class="tl">
+                        {t.title ?? typeTitle(t.name)}
+                        <EffectMark t={t} />
+                      </span>
+                      <span class="mono">{t.name}</span>
+                    </span>
                   </button>
                 ))}
               </div>
@@ -969,36 +973,9 @@ const wiresUnder = (v: View, box: { l: number; t: number; r: number; b: number }
   return false;
 };
 
-/**
- * At most how wide a text is drawn, in px: a guess from its letters that errs on the wide side. A label is only
- * clipped (and ends in …) when it may not fit: a clip on every label of 500 nodes is 3,500 clips for Chromium to
- * sort on each frame of a pan, 9 ms of the 20 it took (scripts/graph-trace.ts).
- */
-const textWidth = (text: string, px: number, mono = false) => {
-  let em = 0;
-  for (const ch of text) em += mono ? 0.62 : ch > "\u024f" ? 1.1 : /[MW@%mw]/.test(ch) ? 1 : /[A-Z0-9_#&]/.test(ch) ? 0.75 : 0.62;
-  return em * px;
-};
-/** Room for a port's name (.gp is at most 60% of the node, less its padding) and for a header's title and id. */
-const PORT_ROOM = NODE_W * 0.6 - 11;
-const HEAD_ROOM = NODE_W - 4 - 18 - 16 - 7; // borders, padding, a run's dot and its gap, the gap before the tag
-/** The header's mark for a type that changes things (.fx) and the gap before it. */
-const FX_ROOM = 16 + 7;
-
-/**
- * The word in a node's header, as the design's graph has it: "event" for a trigger, the flow's own name ("for each"),
- * else the type's family, the part before its last ("spacesheep.record.get" -> "record", "github.list_commits" -> "github").
- * The node's id stays in its title and the side panel.
- */
-const kindTag = (n: VNode): string => {
-  if (n.kind === "state") return "";
-  if (n.kind === "event") return "event";
-  if (n.flow || n.kind === "flow") return typeTitle(n.type).toLowerCase();
-  const parts = n.type.split(".");
-  return parts.length > 1 ? parts[parts.length - 2]!.replace(/_/g, " ") : n.kind;
-};
-
 const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: NodeBoxProps) {
+  // a port's name has at most 60% of the node (.gp), less its padding
+  const portRoom = n.w * 0.6 - 11;
   const port = (q: VPort) => {
     const key = portKey(q);
     const full = `${n.id}|${key}`;
@@ -1008,22 +985,25 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
     return (
       <div key={key} class={cls} data-port={key} style={{ top: `${q.dy - 11}px` }} title={title}>
         <i class="pin" />
-        <span class={!q.add && textWidth(q.name, 11.5) + (q.required ? 10 : 0) > PORT_ROOM ? "cut" : undefined}>{q.add ? "+" : q.name}</span>
+        <span class={!q.add && textWidth(q.name, 11.5) + (q.required ? 10 : 0) > portRoom ? "cut" : undefined}>{q.add ? "+" : q.name}</span>
       </div>
     );
   };
-  // the kind stays whole and the title gives way first; only a kind too long for its own cap (.gn-id) is cut too
+  // the node grew to fit its name up to NODE_W_MAX (model.ts); past that the kind stays whole and the title gives way,
+  // its whole name on hover and in the panel. Only a kind too long for its own cap (.gn-id) is cut too.
   const tag = kindTag(n);
-  const tagW = textWidth(tag, 10.5, true);
-  const room = HEAD_ROOM - (n.effect === "changes" ? FX_ROOM : 0);
-  const cut = textWidth(n.title, 14) + tagW > room ? "cut" : undefined;
+  const tagW = textWidth(tag, TAG_PX, true);
+  const room = n.w - HEAD_CHROME - (n.effect === "changes" ? FX_ROOM : 0);
+  const cut = textWidth(n.title, TITLE_PX) + tagW > room ? "cut" : undefined;
   const tagCut = tagW > room * 0.55;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
   return (
     <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text ?? (n.kind === "state" ? undefined : `${n.id} · ${n.type}`)}>
       <div class="gn-h">
         {status && <span class="dot" />}
-        <b class={cut}>{n.title}</b>
+        <b class={cut} title={cut ? n.title : undefined}>
+          {n.title}
+        </b>
         {tag && <span class={tagCut ? "gn-id cut" : "gn-id"}>{tag}</span>}
         <EffectMark t={n} />
       </div>

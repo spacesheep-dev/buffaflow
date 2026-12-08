@@ -68,7 +68,7 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
         <span class={`gn k-${v.kind}`} style={{ position: "static", border: 0, boxShadow: "none", background: "none" }}>
           <i class="gn-k" style={{ display: "block" }} />
         </span>
-        {typeTitle(node.type)}
+        {(flow ? undefined : info?.title) ?? typeTitle(node.type)}
         <button class="btn ghost" onClick={close} aria-label="Close panel">
           ✕
         </button>
@@ -84,7 +84,7 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
       <div class="two">
         <label>
           Name
-          <input type="text" value={node.label ?? ""} placeholder={typeTitle(node.type)} onChange={(e) => apply(patchNode(graph, node.id, { label: text(e) || undefined }))} />
+          <input type="text" value={node.label ?? ""} placeholder={(flow ? undefined : info?.title) ?? typeTitle(node.type)} onChange={(e) => apply(patchNode(graph, node.id, { label: text(e) || undefined }))} />
         </label>
         <label>
           Id

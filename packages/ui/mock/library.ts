@@ -19,9 +19,10 @@ const action = (name: string, inputs: PortSpec[], outputs: PortSpec[], timeout?:
 export const nodeTypes: NodeTypeInfo[] = [
   { name: "trigger", kind: "event", inputs: [], outputs: [ex("then"), d("pr", "object"), d("repo", "string"), d("dry_run", "boolean"), d("limit", "number")], version: "2", contained: true },
   // one integration's types, each saying whether it reads or changes things (NodeTypeInfo.group and .effect)
-  { ...action("record.get", [d("id", "string", true)], [d("record", "object")], "10s", "3"), group: "Records", effect: "reads" },
-  { ...action("record.set", [d("id", "string"), d("fields", "object", true)], [d("record", "object")], "10s", "3"), group: "Records", effect: "changes" },
-  { ...action("record.list", [d("query", "string")], [d("records", "array")], "30s", "2"), group: "Records", effect: "reads" },
+  // titled, as Spacesheep's host sends them (NodeTypeInfo.title); the rest have none, so both show
+  { ...action("record.get", [d("id", "string", true)], [d("record", "object")], "10s", "3"), group: "Records", effect: "reads", title: "Get a record" },
+  { ...action("record.set", [d("id", "string"), d("fields", "object", true)], [d("record", "object")], "10s", "3"), group: "Records", effect: "changes", title: "Change a record's fields" },
+  { ...action("record.list", [d("query", "string")], [d("records", "array")], "30s", "2"), group: "Records", effect: "reads", title: "Find records that match a query" },
   action("github", [d("repo", "string", true), d("action", "string", true)], [d("result", "object"), d("commits", "array")], "30s", "4"),
   action("model", [d("prompt", "string", true), d("text", "string")], [d("text", "string"), d("tokens", "number")], "60s", "7"),
   {
