@@ -2,7 +2,8 @@
 // and the four states (loading, empty, error, offline).
 import { deepActive } from "./focus.ts";
 import { Fragment, type ComponentChildren } from "preact";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useRef, useState } from "preact/hooks";
+import { Hosted } from "./hosted.tsx";
 import { OfflineError, type Client } from "./api.ts";
 import { ErrorState, InlineError } from "./app.tsx";
 import { fmtClock, fmtClockS, fmtDur } from "./model.ts";
@@ -81,6 +82,9 @@ export function Page(p: {
   onKey?: (e: KeyboardEvent) => void;
 }) {
   const now = useNow(5000);
+  // Inside a host the foot isn't a bar at the window's bottom but a line straight under the content: keep only the
+  // key hints, quietly, with no rule and no "Updated" (the host shows its own chrome; offline still has its banner).
+  const hosted = useContext(Hosted);
   const offline = p.loads.find((l) => l.offline)?.offline;
   const loading = p.loads.some((l) => l.loading);
   const ats = p.loads.map((l) => l.at).filter((x): x is number => !!x);
@@ -139,17 +143,21 @@ export function Page(p: {
       <main class="pbody" tabIndex={0} ref={body} aria-label={p.crumbs.at(-1)?.label}>
         {p.children}
       </main>
-      <footer class="foot">
-        {(p.keys ?? []).map(([k, what]) => (
-          <span key={what}>
-            <kbd>{k}</kbd> {what}
-          </span>
-        ))}
-        <span class="live">
-          <span class="dot" style={{ background: offline ? "var(--warn)" : loading ? "var(--brand)" : "var(--idle)" }} />
-          {status}
-        </span>
-      </footer>
+      {!(hosted && !p.keys?.length) && (
+        <footer class={hosted ? "foot foot-hosted" : "foot"}>
+          {(p.keys ?? []).map(([k, what]) => (
+            <span key={what}>
+              <kbd>{k}</kbd> {what}
+            </span>
+          ))}
+          {!hosted && (
+            <span class="live">
+              <span class="dot" style={{ background: offline ? "var(--warn)" : loading ? "var(--brand)" : "var(--idle)" }} />
+              {status}
+            </span>
+          )}
+        </footer>
+      )}
     </div>
   );
 }

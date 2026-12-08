@@ -559,6 +559,11 @@ await libCheck("embedded: screen titles are h2 under the host's h1; New workflow
   await page.evaluate(() => document.querySelector("buffaflow-app")!.setAttribute("route", "/workflows"));
   await until("Workflows, embedded", async () => (await count(".ap-head h2.ap-title")) > 0);
   if (await count("h1")) throw new Error("an h1 inside the host");
+  // the host's tabs name the section: its own title is for screen readers only, and the foot has no Updated line
+  const titleBox = await q(".ap-head h2.ap-title").first().boundingBox();
+  if (!titleBox || titleBox.width > 1 || titleBox.height > 1) throw new Error(`the section's title shows inside the host (${JSON.stringify(titleBox)})`);
+  if (!(await q(".ap-head h2.ap-title").first().textContent())?.trim()) throw new Error("the section's hidden title is empty");
+  if (await count(".foot .live")) throw new Error("the foot shows Updated inside the host");
   await q(".ap-head .k-btn").filter({ hasText: "New workflow" }).click();
   await until("the New workflow dialog", async () => (await count(".dialog[role=dialog]")) > 0);
   const v = await axe(page);
@@ -579,6 +584,8 @@ await libCheck("embedded: screen titles are h2 under the host's h1; New workflow
   await q(".ed-canvas button.btn.primary").click();
   await until("saved: the route drops ?new", async () => (await route()) === `/workflows/${id}`);
   await until("its page, not 'No workflow'", async () => (await count(".ap-head h2.ap-title")) > 0 && !(await count(".k-empty")));
+  // a workflow's own title isn't a section's: it stays on screen
+  if (!(await q(".ap-head h2.ap-title").first().isVisible()) || ((await q(".ap-head h2.ap-title").first().boundingBox())?.height ?? 0) < 10) throw new Error("the workflow's title is hidden inside the host");
   await until(`the saved workflow titled “${typed}”`, async () => (await title())?.trim() === typed);
   const saved = await eng.workflow(id);
   if (!saved) throw new Error(`${id} isn't in the library after the save`);

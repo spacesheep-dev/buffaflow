@@ -111,7 +111,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Waiting on you" }]} loads={[load as Loaded<unknown>]} keys={[["⇥", "next"]]}>
       <div class="fw">
         <div class="ap-head">
-          <ScreenTitle>Waiting on you</ScreenTitle>
+          <ScreenTitle section>Waiting on you</ScreenTitle>
           {load.data && items.length > 0 && (
             <p class="k-meta">
               {items.length} waiting, {counts("answer") ? "questions first, " : ""}soonest deadline first

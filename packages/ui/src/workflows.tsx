@@ -169,7 +169,7 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows" }]} loads={[list as Loaded<unknown>]} keys={[["⇥", "workflows"], ["⏎", "open"]]}>
       <div class="ap-head">
-        <ScreenTitle>Workflows</ScreenTitle>
+        <ScreenTitle section>Workflows</ScreenTitle>
         {list.data && (
           <p class="k-meta">
             {list.data.length} {list.data.length === 1 ? "workflow" : "workflows"}
@@ -236,7 +236,8 @@ function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Gr
             {nameOf(w)}
           </a>
         </h2>
-        {w.name && <span class="mono k-meta">{w.id}</span>}
+        {/* the id only when it says something the name doesn't: a catalog that names each workflow by its id shows it once */}
+        {w.name && w.name !== w.id && <span class="mono k-meta">{w.id}</span>}
       </div>
       {order?.trigger && <p class="ap-trig">{startsLine(order.trigger)}</p>}
       {strip.length > 0 && (

@@ -118,7 +118,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Node types" }]} loads={[load as Loaded<unknown>]}>
       <div class="ap-head">
-        <ScreenTitle>Node types</ScreenTitle>
+        <ScreenTitle section>Node types</ScreenTitle>
         {load.data && all.length > 0 && (
           <p class="k-meta">
             {all.length} {all.length === 1 ? "type" : "types"}: {meta} · served by the host
@@ -240,7 +240,7 @@ export function SettingsPage(p: PageProps) {
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Settings" }]} loads={[load as Loaded<unknown>]}>
       <div class="ap-head">
-        <ScreenTitle>Settings</ScreenTitle>
+        <ScreenTitle section>Settings</ScreenTitle>
         {reachable && <span class="pill pill-done">Engine reachable</span>}
         {load.offline && <span class="pill pill-wait">Engine not reachable</span>}
         <p class="k-meta">Read only here: the engine's config and environment set them</p>

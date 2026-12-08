@@ -78,7 +78,7 @@
 .fo-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0; padding: 12px 24px; border-top: 1px solid var(--line-soft); font-size: 14px; color: var(--brand-muted); }
 
 /* dialogs: an ink card */
-.ge .dialog.fr-dialog { border: 2px solid var(--brand-ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--brand-ink); padding: 22px; gap: 12px; font-size: 15px; }
+.ge .dialog.fr-dialog { border: 2px solid var(--brand-ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--brand-shadow); padding: 22px; gap: 12px; font-size: 15px; }
 .ge .dialog.fr-dialog h2 { font-size: 19px; }
 .ge .dialog.fr-dialog label { font-size: 13px; color: var(--brand-muted); }
 .ge .dialog.fr-dialog :is(input, textarea) { font-size: 15px; border: 2px solid var(--brand-ink); border-radius: 8px; padding: 8px 10px; background: var(--brand-surface); }

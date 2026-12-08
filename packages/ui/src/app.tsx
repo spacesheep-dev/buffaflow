@@ -649,7 +649,7 @@ function RunsList({ list, shown, counts, workflows, label, filter, setFilter, cu
   return (
     <div class="fr-list">
       <div class="ap-head">
-        <ScreenTitle>Runs</ScreenTitle>
+        <ScreenTitle section>Runs</ScreenTitle>
         {list.data && (
           <p class="k-meta">
             {day} since yesterday · {status}

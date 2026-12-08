@@ -9,6 +9,8 @@
   --bf-brand-ink: #3d2416; --bf-brand-hide: #9a6a40; --bf-brand-cream: #f3e6d0; --bf-brand-tile: #ffffff;
   --brand-ink: #1a1a1f; --brand-ground: #ffffff; --brand-accent: #5a5ae6; --brand-on-accent: #ffffff;
   --brand-surface: #ffffff; --brand-on-surface: #1a1a1f; --brand-muted: #6b6b78; --brand-tint: #eeeefd;
+  /* the cards' hard offset shadow: the ink in light; in dark the ink is light, so a black shadow instead */
+  --brand-shadow: var(--brand-ink);
   --wait: #93600c; --wait-tint: #fdf3d8; --line-soft: #ebebef; --line-strong: #c9c5bc;
   --line: color-mix(in srgb, currentColor 16%, transparent);
   --radius: 8px; --rule: 1px; --ease: cubic-bezier(.2, .7, .2, 1); --dur: 240ms;
@@ -20,6 +22,7 @@
 :host([data-theme="dark"]) {
   --brand-ink: #f2f4f8; --brand-ground: #1c2028; --brand-accent: #b39dff; --brand-on-accent: #1c2028;
   --brand-surface: #252a34; --brand-on-surface: #f2f4f8; --brand-muted: #a2aab8; --brand-tint: #2b2352;
+  --brand-shadow: #0b0d12;
   --wait: #ecbc63; --wait-tint: #3d341b; --line-soft: #2a303b; --line-strong: #79849a;
 }
 .ge {
@@ -63,6 +66,8 @@
 .ap-main.ap-fill { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .ap-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 22px 28px 18px; }
 .ap-head .ap-title { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+/* Inside a host, a section's title is the host's tab: kept for screen readers, not shown. */
+.ap-head .ap-title-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .ap-head > .k-btn, .ap-head > .btn-row { margin-left: auto; }
 .ap-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 0 28px 16px; }
 .ap-search { width: 280px; max-width: 100%; font: inherit; font-size: 15px; padding: 9px 12px; border: 2px solid var(--brand-ink); border-radius: 8px; background: var(--brand-surface); color: inherit; }
@@ -73,7 +78,7 @@
 .ap-n { margin-left: var(--s1); }
 
 /* ink: the card with a hard shadow */
-.ink { background: var(--brand-surface); border: 2px solid var(--brand-ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--brand-ink); }
+.ink { background: var(--brand-surface); border: 2px solid var(--brand-ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--brand-shadow); }
 
 /* status pills: one meaning, one look */
 .pill { border: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
@@ -129,7 +134,9 @@
   .k-table, .k-table tbody, .k-table tr { display: block; }
   .k-table thead { display: none; }
   .k-table tr { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
-  .k-table td { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 16px; padding: 2px 0; text-align: right; border: 0; }
+  /* a value that fits sits right of its label (space-between); one too long wraps onto its own line under the label,
+     where it starts at the left and reads left-aligned, not as a ragged right-aligned block */
+  .k-table td { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; padding: 2px 0; text-align: left; border: 0; }
   .k-table td::before { content: attr(data-label); text-align: left; opacity: .75; }
   .k-table td:first-child { display: block; text-align: left; font-weight: 600; }
   .k-table td:first-child::before { content: none; }
@@ -147,6 +154,8 @@
 .ge.page { display: flex; flex-direction: column; position: relative; }
 .ge.page > .pbody { flex: 1 1 auto; min-height: 0; }
 .ge.page > .foot { flex: none; }
+/* inside a host: the key hints only, as a quiet line in line with the content, no rule or bar */
+.ge.page > .foot.foot-hosted { border-top: 0; background: none; padding: 0 28px; }
 .ap-crumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 16px 28px 0; font-size: 14px; color: var(--brand-muted); }
 .ap-crumbs .sep { color: var(--line-strong); }
 .ap-crumbs [aria-current] { color: var(--brand-ink); font-weight: 600; }
