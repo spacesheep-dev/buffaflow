@@ -1,7 +1,9 @@
 // Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
-// rules (plan.ts), one for one and with the same words, so a graph has no error here exactly when `compile` takes it.
+// rules (plan.ts), one for one and with the same words, so a graph has no error here exactly when `compile` takes it,
+// but for one: two declared types that don't fit (typeMismatch) refuse a save while compile lets them run, so a run
+// already going, or a workflow saved before a host retyped a port, isn't failed by it.
 // The warnings are what `compile` lets through but a person should see: nodes nothing reaches, required inputs with
-// no value, ports a type doesn't have, data types that don't match. Pure, like `compile`.
+// no value, ports a type doesn't have. Pure, like `compile`.
 import type { Graph, GraphNode, GraphProblem, GraphWire, Json, NodeKind, NodeTypeInfo, PortSpec } from "./contract.ts";
 import { DEFAULT_TIMEOUT, MAX_ITEMS, runsBefore, STATE_NODE, type FlowKind } from "./plan.ts";
 import { refProblems, refsIn, type RefSources } from "./refs.ts";
@@ -74,6 +76,9 @@ export function isExecutionOutput(node: GraphNode, type: NodeTypeInfo | undefine
   if (flow.kind === "router") return port === "else" || routePorts(node).includes(port);
   return flow.outputs.some((o) => o.execution && o.name === port);
 }
+
+/** An error of checkGraph's that compile doesn't make: two declared types that don't fit. A save refuses it; a run doesn't. */
+export const typeMismatch = (p: GraphProblem): boolean => p.severity === "error" && / gives .+, but .+ (takes|is) /.test(p.message);
 
 /**
  * Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
@@ -219,7 +224,7 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
     if (spec?.execution) warn(`${said} is a value, but ${to.id}.${port} starts the node: use an execution output`, { node: to.id, port, wire });
     else if (!spec && to.flow === "join") warn(`${said} is a value, and a Join takes only execution wires`, { node: to.id, port, wire });
     else if (!spec && declares(to.type.inputs, false)) warn(`${to.id} has no input called ${port}`, { node: to.id, port, wire });
-    else if (spec && !typesFit(fromType, spec.type)) warn(`${said} gives ${fromType}, but ${to.id}.${port} takes ${spec.type}`, { node: to.id, port, wire });
+    else if (spec && !typesFit(fromType, spec.type)) err(`${said} gives ${fromType}, but ${to.id}.${port} takes ${spec.type}`, { node: to.id, port, wire });
   };
   for (const w of graph.wires) {
     if (!w?.from || !w.to || typeof w.from.node !== "string" || typeof w.to.node !== "string" || typeof w.from.port !== "string" || typeof w.to.port !== "string") {
@@ -257,7 +262,7 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
         from.stateSets.push(field);
         from.read = true;
         if (!exec && !typesFit(dataOut(from, w.from.port)?.type, f.type)) {
-          warn(`${from.id}.${w.from.port} gives ${dataOut(from, w.from.port)!.type}, but state field ${field} is ${f.type}`, { wire, node: from.id, port: w.from.port });
+          err(`${from.id}.${w.from.port} gives ${dataOut(from, w.from.port)!.type}, but state field ${field} is ${f.type}`, { wire, node: from.id, port: w.from.port });
         }
       }
       continue;

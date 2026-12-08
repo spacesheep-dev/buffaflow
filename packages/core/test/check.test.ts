@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { checkGraph, compile, FLOW_PORTS, testNodeTypes, typesFit, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
+import { checkGraph, compile, FLOW_PORTS, testNodeTypes, typeMismatch, typesFit, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
 
 const root = fileURLToPath(new URL("../../../testdata/graphs/", import.meta.url));
 const names = readdirSync(root).filter((f) => f.endsWith(".json") && !f.endsWith(".host.json")).map((f) => f.slice(0, -5)).sort();
@@ -12,7 +12,8 @@ const load = (name: string) => ({
   graph: JSON.parse(readFileSync(`${root}${name}.json`, "utf8")) as Graph,
   types: testNodeTypes((JSON.parse(readFileSync(`${root}${name}.host.json`, "utf8")) as HostFile).nodeTypes),
 });
-const errors = (g: Graph, types: (n: string) => NodeTypeInfo | undefined) => checkGraph(g, types).filter((p) => p.severity === "error");
+// compile's errors: a type mismatch is checkGraph's alone (a save refuses it, a run doesn't)
+const errors = (g: Graph, types: (n: string) => NodeTypeInfo | undefined) => checkGraph(g, types).filter((p) => p.severity === "error" && !typeMismatch(p));
 
 /** The golden graphs that are wrong on purpose, and what is wrong with each. */
 const EXPECTED: Record<string, { severity: string; message: string }[]> = {
@@ -154,12 +155,30 @@ describe("warnings: what compile lets through", () => {
       [ev, n("a", "t.typed", { values: { to: "x" } }), n("b", "t.typed", { values: { to: "x" } })],
       [w("ev.then", "a.run"), w("a.then", "b.go"), w("a.text", "b.n"), w("a.nope", "b.to"), w("a.n", "b.run")],
     );
-    expect(checkGraph(graph, types).map((p) => [p.wire, p.message])).toEqual([
-      ["a.then->b.go", "b has no input called go"],
-      ["a.text->b.n", "a.text gives string, but b.n takes number"],
-      ["a.nope->b.to", "a has no output called nope"],
-      ["a.n->b.run", "a.n is a value, but b.run starts the node: use an execution output"],
+    expect(checkGraph(graph, types).map((p) => [p.wire, p.severity, p.message])).toEqual([
+      ["a.then->b.go", "warning", "b has no input called go"],
+      ["a.text->b.n", "error", "a.text gives string, but b.n takes number"],
+      ["a.nope->b.to", "warning", "a has no output called nope"],
+      ["a.n->b.run", "warning", "a.n is a value, but b.run starts the node: use an execution output"],
     ]);
+    // two declared types that don't fit refuse a save, but a run already going (or an old saved workflow) still runs
+    expect(checkGraph(graph, types).filter(typeMismatch).map((p) => p.wire)).toEqual(["a.text->b.n"]);
+    expect(compile(graph, types).error).toBeUndefined();
+  });
+  it("a string wired into a session port is refused at save; untyped, any and json still fit it", () => {
+    const st = testNodeTypes({
+      "s.find": { kind: "action", inputs: [{ name: "run", execution: true }], outputs: [{ name: "then", execution: true }, { name: "id", type: "string" }, { name: "session", type: "session" }, { name: "raw", type: "json" }, { name: "loose" }] },
+      "s.message": { kind: "action", inputs: [{ name: "run", execution: true }, { name: "session", type: "session" }], outputs: [{ name: "then", execution: true }] },
+    });
+    const via = (port: string) => g([ev, n("f", "s.find"), n("m", "s.message")], [w("ev.then", "f.run"), w("f.then", "m.run"), w(`f.${port}`, "m.session")]);
+    expect(checkGraph(via("id"), st)).toEqual([{ node: "m", port: "session", wire: "f.id->m.session", severity: "error", message: "f.id gives string, but m.session takes session" }]);
+    expect(compile(via("id"), st).error).toBeUndefined();
+    for (const port of ["session", "raw", "loose"]) expect(checkGraph(via(port), st), port).toEqual([]);
+  });
+  it("a value set into a state field of another type is refused at save too", () => {
+    const graph = g([ev, n("a", "t.typed", { values: { to: "x" } })], [w("ev.then", "a.run"), w("a.text", "state.set count")], count);
+    const mism = checkGraph(graph, types).filter(typeMismatch);
+    expect(mism.map((p) => p.message)).toEqual(["a.text gives string, but state field count is number"]);
     expect(compile(graph, types).error).toBeUndefined();
   });
   it("list<number> fits list, and not text", () => {
