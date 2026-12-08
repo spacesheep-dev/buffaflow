@@ -1,1 +1,41 @@
 /* Focus: the catalogue screens (every-view design). Loaded after focus.css. */
+/* Node types */
+.ty-p { display: inline-flex; align-items: center; margin: 0 12px 2px 0; font-size: 14px; white-space: nowrap; }
+.ty-t { margin-left: 4px; color: var(--brand-muted); font: 12px var(--font-mono); }
+.ty-req { margin-left: 2px; color: var(--bad); font-weight: 700; }
+.ty-none { color: var(--brand-muted); }
+.ty-v { color: var(--brand-muted); font-size: 12px; }
+.ty-key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13.5px; color: var(--brand-muted); }
+.ty-key > span { display: inline-flex; align-items: center; }
+.fp-gd { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--brand-accent); border: 1.5px solid var(--brand-ink); margin-right: 6px; vertical-align: -1px; flex: none; }
+.fp-ge { display: inline-block; width: 0; height: 0; border-left: 9px solid var(--brand-ink); border-top: 5px solid transparent; border-bottom: 5px solid transparent; margin-right: 6px; flex: none; }
+.ap-main .ty-list, .pbody > .ty-list { margin: 0 28px; }
+.ty-list .ap-table td:first-child .mono { font-weight: 700; font-size: 14px; }
+
+/* Settings */
+.se-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 22px; padding: 0 28px; }
+.se-card { padding: 18px 20px; }
+.ink.se-card { border: 1px solid var(--line-strong); box-shadow: none; }
+.se-card h2 { margin: 0 0 8px; font-size: 18px; }
+.se-card dl { margin: 0; }
+.se-row { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); font-size: 15px; }
+.se-row:last-child { border-bottom: 0; }
+.se-row dt { color: var(--brand-muted); } .se-row dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.se-link { color: var(--brand-accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+
+@container (max-width: 640px) {
+  .pbody > .ty-list { margin: 0 16px; }
+  .se-grid { padding: 0 16px; grid-template-columns: minmax(0, 1fr); }
+  .ty-list .k-table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 12px 16px; }
+  .ty-list .k-table td { display: block; flex-basis: 100%; padding: 0; border: 0; text-align: left; font-size: 14px; }
+  .ty-list .k-table td::before { display: inline-block; min-width: 4.5em; color: var(--brand-muted); opacity: 1; }
+  .ty-list .k-table td:nth-child(1) { flex: 0 1 auto; font-size: 16px; font-weight: 700; }
+  .ty-list .k-table td:nth-child(2) { flex: 1 1 auto; color: var(--brand-muted); }
+  .ty-list .k-table td:nth-child(2)::before { content: none; }
+  .ty-list .k-table td:nth-child(3)::before { content: "In"; }
+  .ty-list .k-table td:nth-child(4)::before { content: "Out"; }
+  .ty-list .k-table td:nth-child(5)::before { content: "Waits"; }
+  .ty-list .k-table td:nth-child(6)::before { content: "Used in"; }
+  .ty-list .k-table td.ty-empty { display: none; }
+  .ty-list .k-table td:nth-child(6) { color: var(--brand-muted); }
+}
