@@ -375,6 +375,22 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   }, [now_, types]);
   const [said, setSaid] = useState("");
   const [whole, setWhole] = useState<number | undefined>();
+  // On a phone the graph's box ends above the fold as the page opens, so its zoom bar is in view without a scroll:
+  // the room is the screen less where the box starts (the page not scrolled) and the page's 16 px under it.
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<number | undefined>();
+  useLayoutEffect(() => {
+    if (!p.phone) return setRoom(undefined);
+    const measure = () => {
+      const el = box.current;
+      if (!el) return;
+      const scrolled = (el.closest(".pbody") as HTMLElement | null)?.scrollTop ?? 0;
+      setRoom(Math.round(window.innerHeight - (el.getBoundingClientRect().top + scrolled) - 16));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  });
 
   const save = async (g: Graph) => {
     // a new one's first save gives it its name; after that, no name keeps it
@@ -497,7 +513,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
               )}
             </div>
             {/* a graph shown whole on a phone is a short strip: the box is as tall as it, not a tall box around it */}
-            <div class={whole ? "ed-canvas ed-whole" : "ed-canvas"} style={whole ? { "--whole": `${whole}px` } : undefined}>
+            <div ref={box} class={whole ? "ed-canvas ed-whole" : "ed-canvas"} style={{ ...(whole ? { "--whole": `${whole}px` } : {}), ...(room ? { "--room": `${room}px` } : {}) }}>
               <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onWhole={setWhole} onChange={setEdited} onSave={save} unsaved={unsaved} seen={seen} />
             </div>
           </div>

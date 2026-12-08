@@ -85,6 +85,20 @@ try {
             const r = document.querySelector("buffaflow-app")!.shadowRoot!;
             return { at: r.querySelector(".pbody")!.scrollTop, line: getComputedStyle(r.querySelector(".ap-crumbs")!).boxShadow !== "none" };
           });
+        // a tall graph in one column opens readable: its box ends above the fold, the zoom bar in view
+        await shot("tall");
+        const tall = await page.evaluate(() => {
+          const r = document.querySelector("buffaflow-app")!.shadowRoot!;
+          const c = r.querySelector(".ed-canvas")!.getBoundingClientRect();
+          const z = r.querySelector(".gc-zoom")!.getBoundingClientRect();
+          return { top: Math.round(c.top), bottom: Math.round(c.bottom), zoom: Math.round(z.bottom), view: innerHeight, pct: r.querySelector(".gc-zoom .pct")?.textContent };
+        });
+        console.log(`tall-${width}-${theme}: box ${tall.top} to ${tall.bottom} of ${tall.view}, zoom bar ends at ${tall.zoom}, at ${tall.pct}`);
+        // on a short screen the box keeps its 280 px, so the page is longer than the screen and scrolls
+        await page.setViewportSize({ width, height: 560 });
+        await page.waitForTimeout(300);
+        const short = await page.evaluate(() => Math.round(document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(".ed-canvas")!.getBoundingClientRect().height));
+        console.log(`short-${width}-${theme}: at 560 tall the box is ${short} px`);
         const before = await lined();
         await page.evaluate(() => document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(".pbody")!.scrollTo(0, 114));
         await page.waitForTimeout(300);

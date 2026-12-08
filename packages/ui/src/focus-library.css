@@ -73,9 +73,10 @@
   .ap-wfs { padding: 0 16px; grid-template-columns: minmax(0, 1fr); }
   .ed { padding: 16px; grid-template-columns: minmax(0, 1fr); }
   .ed-left { max-height: none; }
-  .ed-canvas { height: 62dvh; min-height: 360px; }
-  /* opened whole: as tall as the graph, never under 280 px (room to zoom in and pan) or over the usual box */
-  .ed-canvas.ed-whole { height: clamp(280px, var(--whole), 62dvh); min-height: 0; }
+  /* the box ends above the fold as the page opens (--room: the screen under the box's top), never under 280 px (room to zoom in and pan) */
+  .ed-canvas { height: max(280px, min(62dvh, var(--room, 62dvh))); min-height: 0; }
+  /* opened whole: as tall as the graph, within the same limits */
+  .ed-canvas.ed-whole { height: clamp(280px, var(--whole), min(62dvh, var(--room, 62dvh))); }
   .st-form, .st-cli { margin-left: 16px; margin-right: 16px; }
   .st-form { padding: 18px 16px; }
 }
