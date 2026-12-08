@@ -5,8 +5,11 @@
 mod api;
 mod io;
 
+// The exports keep their names only in the wasm module. Built natively (cargo test) a `free` by that name takes the
+// place of the C library's, which the allocator calls: it then calls itself until the stack is gone.
+
 /// `len` bytes for the caller to write a request into; `call` frees them.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn alloc(len: usize) -> *mut u8 {
     Box::into_raw(vec![0u8; len].into_boxed_slice()) as *mut u8
 }
@@ -20,7 +23,7 @@ fn give(text: String) -> u64 {
 /// One request, one answer. The answer's place and length come back as one number (ptr * 2^32 + len); `free` it after.
 /// # Safety
 /// `ptr` and `len` are what `alloc` gave, filled with UTF-8 JSON.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn call(ptr: *mut u8, len: usize) -> u64 {
     let input = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)).into_vec();
     give(api::call(input))
@@ -28,7 +31,7 @@ pub unsafe extern "C" fn call(ptr: *mut u8, len: usize) -> u64 {
 
 /// # Safety
 /// `ptr` and `len` are what `call` answered.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn free(ptr: *mut u8, len: usize) {
     drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
 }
@@ -37,7 +40,7 @@ pub unsafe extern "C" fn free(ptr: *mut u8, len: usize) {
 /// # Safety
 /// As `call`.
 #[cfg(feature = "probe")]
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn job(ptr: *mut u8, len: usize) -> u64 {
     use buffaflow_core::testing::{run_fixture, test_node_type};
     use buffaflow_core::*;
@@ -100,4 +103,22 @@ fn bench(job: &buffaflow_core::json::Value) -> buffaflow_core::Result<buffaflow_
         }
         Ok(json!({ "entries": backend.store.last_seq(&kept.run)?, "status": backend.store.get_index(&kept.run)?.map(|row| row.status) }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Natively: the exports' memory given and freed, and a request answered. `call` itself packs a 32-bit address
+    /// into its answer, so only the wasm module can be called through it (crates/wasm.mjs does).
+    #[test]
+    fn memory_is_given_and_freed_and_a_request_answered() {
+        unsafe {
+            let ptr = super::alloc(64);
+            std::ptr::write_bytes(ptr, 7, 64);
+            super::free(ptr, 64);
+        }
+        let answer = String::from_utf8(super::api::call(br#"{"op":"flow_node_types"}"#.to_vec()).into_bytes()).unwrap();
+        assert!(answer.contains("\"result\"") && !answer.contains("\"error\""), "{answer}");
+        let bad = super::api::call(b"not json".to_vec());
+        assert!(bad.contains("\"error\""), "{bad}");
+    }
 }
