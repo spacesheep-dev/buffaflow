@@ -12,7 +12,7 @@ pub mod state;
 pub mod testing;
 pub mod util;
 
-pub use check::{check_graph, flow_node_types, is_type_mismatch, types_fit};
+pub use check::{check_graph, flow_node_types, is_not_a_choice, is_type_mismatch, types_fit};
 pub use contract::*;
 pub use engine::{route_matches, Deps, Engine, Options};
 pub use plan::{compile, downstream, Plan, MAX_ITEMS, MAX_ITEMS_BYTES};

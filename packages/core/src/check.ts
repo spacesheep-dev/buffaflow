@@ -1,10 +1,11 @@
 // Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
 // rules (plan.ts), one for one and with the same words, so a graph has no error here exactly when `compile` takes it,
-// but for one: two declared types that don't fit (typeMismatch) refuse a save while compile lets them run, so a run
-// already going, or a workflow saved before a host retyped a port, isn't failed by it.
+// but for two: two declared types that don't fit (typeMismatch), and a typed value a "choice" port doesn't list
+// (notAChoice), refuse a save while compile lets them run, so a run already going, or a workflow saved before a host
+// retyped a port or changed its choices, isn't failed by it.
 // The warnings are what `compile` lets through but a person should see: nodes nothing reaches, required inputs with
 // no value, ports a type doesn't have. Pure, like `compile`.
-import type { Graph, GraphNode, GraphProblem, GraphWire, Json, NodeKind, NodeTypeInfo, PortSpec } from "./contract.ts";
+import type { Graph, GraphNode, GraphProblem, GraphWire, Json, NodeKind, NodeTypeInfo, PortChoice, PortSpec } from "./contract.ts";
 import { DEFAULT_TIMEOUT, MAX_ITEMS, runsBefore, STATE_NODE, type FlowKind } from "./plan.ts";
 import { refProblems, refsIn, type RefSources } from "./refs.ts";
 import { isObject, parseDuration } from "./util.ts";
@@ -90,14 +91,23 @@ export function isExecutionOutput(node: GraphNode, type: NodeTypeInfo | undefine
 /** An error of checkGraph's that compile doesn't make: two declared types that don't fit. A save refuses it; a run doesn't. */
 export const typeMismatch = (p: GraphProblem): boolean => p.severity === "error" && / gives .+, but .+ (takes|is) /.test(p.message);
 
+/** An error of checkGraph's that compile doesn't make: a "choice" port holds a typed value that isn't one of its choices. */
+export const notAChoice = (p: GraphProblem): boolean => p.severity === "error" && / takes one of its choices, not /.test(p.message);
+
+/** The port type whose `choices` are all it takes: a typed value must be one of them. A wire into it carries a string. */
+export const CHOICE = "choice";
+
 /**
  * Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
- * the outer type of the other ("list" and "list<number>").
+ * the outer type of the other ("list" and "list<number>"). A "choice" is a string to a wire.
  */
 export function typesFit(from: string | undefined, to: string | undefined): boolean {
   // a type the graph gives that isn't a string (a ref input's or a state field's `type: 5`) counts as no type
   const open = (t: string | undefined): t is undefined => typeof t !== "string" || t === "" || t === "any" || t === "json";
-  if (open(from) || open(to) || from === to) return true;
+  if (open(from) || open(to)) return true;
+  if (from === CHOICE) from = "string";
+  if (to === CHOICE) to = "string";
+  if (from === to) return true;
   const outer = (t: string) => t.split("<")[0]!;
   return (from === outer(from) || to === outer(to)) && outer(from) === outer(to);
 }
@@ -421,6 +431,23 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
       if (!i.required || i.execution || p.dataIn.has(i.name)) continue;
       const v: Json | undefined = p.node.values && Object.hasOwn(p.node.values, i.name) ? p.node.values[i.name] : undefined;
       if (v === undefined || v === null) warn(`${p.id} needs a value or a wire for ${i.name}`, { node: p.id, port: i.name });
+    }
+    // A "choice" port takes only what it lists. A wire or a {{ ref }} is filled in by the run, so only a typed value
+    // is checked; a type listed with no choices (none to offer yet) takes anything.
+    for (const i of p.type.inputs ?? []) {
+      if (i.type !== CHOICE || i.execution || !Array.isArray(i.choices) || !i.choices.length || p.dataIn.has(i.name)) continue;
+      const typed = (name: string): Json | undefined => (p.node.values && Object.hasOwn(p.node.values, name) ? p.node.values[name] : undefined);
+      const v = typed(i.name);
+      if (v === undefined || v === null || v === "" || (typeof v === "string" && v.includes("{{"))) continue;
+      // a choice offered under another input's value counts when that input holds it, or is filled in by the run
+      const offered = (c: PortChoice): boolean => {
+        if (!isObject(c.for)) return true;
+        const held = typed(c.for.port);
+        return held === c.for.value || p.dataIn.has(c.for.port) || (typeof held === "string" && held.includes("{{"));
+      };
+      if (!i.choices.some((c) => isObject(c) && c.value === v && offered(c))) {
+        err(`${p.id}.${i.name} takes one of its choices, not ${JSON.stringify(v)}`, { node: p.id, port: i.name });
+      }
     }
   }
   return problems;

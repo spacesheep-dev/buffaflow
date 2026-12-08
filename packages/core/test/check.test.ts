@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { checkGraph, compile, FLOW_PORTS, testNodeTypes, typeMismatch, typesFit, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
+import { checkGraph, compile, FLOW_PORTS, notAChoice, testNodeTypes, typeMismatch, typesFit, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
 
 const root = fileURLToPath(new URL("../../../testdata/graphs/", import.meta.url));
 const names = readdirSync(root).filter((f) => f.endsWith(".json") && !f.endsWith(".host.json")).map((f) => f.slice(0, -5)).sort();
@@ -174,6 +174,36 @@ describe("warnings: what compile lets through", () => {
     expect(checkGraph(via("id"), st)).toEqual([{ node: "m", port: "session", wire: "f.id->m.session", severity: "error", message: "f.id gives string, but m.session takes session" }]);
     expect(compile(via("id"), st).error).toBeUndefined();
     for (const port of ["session", "raw", "loose"]) expect(checkGraph(via(port), st), port).toEqual([]);
+  });
+  it("a choice port takes only a typed value it lists; a wire, a {{ ref }}, an empty value and a port with no choices go", () => {
+    const ids = [{ value: "stripe", label: "Stripe" }, { value: "github", label: "GitHub" }];
+    const under = [{ value: "charges", label: "Charges", for: { port: "integration", value: "stripe" } }, { value: "issues", label: "Issues", for: { port: "integration", value: "github" } }];
+    const ct = testNodeTypes({
+      "c.src": { kind: "action", inputs: [{ name: "run", execution: true }], outputs: [{ name: "then", execution: true }, { name: "id", type: "string" }, { name: "n", type: "number" }] },
+      "c.call": { kind: "action", inputs: [{ name: "run", execution: true }, { name: "integration", type: "choice", choices: ids }, { name: "table", type: "choice", choices: under }, { name: "later", type: "choice" }, { name: "session", type: "session", choices: ids }], outputs: [{ name: "then", execution: true }] },
+    });
+    const at = (values: Record<string, unknown>, more: GraphWire[] = []) => g([ev, n("s", "c.src"), n("c", "c.call", { values } as Partial<GraphNode>)], [w("ev.then", "s.run"), w("s.then", "c.run"), ...more]);
+    const said = (graph: Graph) => checkGraph(graph, ct).map((p) => [p.port, p.severity, p.message]);
+    expect(said(at({ integration: "Stripe/" }))).toEqual([["integration", "error", 'c.integration takes one of its choices, not "Stripe/"']]);
+    expect(said(at({ integration: "Stripe" }))).toEqual([["integration", "error", 'c.integration takes one of its choices, not "Stripe"']]);
+    expect(said(at({ integration: 5 }))).toEqual([["integration", "error", "c.integration takes one of its choices, not 5"]]);
+    for (const ok of [{ integration: "stripe" }, { integration: "" }, { integration: null }, {}, { integration: "{{ which }}" }, { later: "anything" }, { session: "ses_old" }]) expect(said(at(ok)).filter((p) => p[1] === "error"), JSON.stringify(ok)).toEqual([]);
+    // a wire fills it in at run time: a string fits a choice, a number doesn't
+    expect(said(at({ integration: "Stripe/" }, [w("s.id", "c.integration")]))).toEqual([]);
+    expect(said(at({}, [w("s.n", "c.integration")]))).toEqual([["integration", "error", "s.n gives number, but c.integration takes choice"]]);
+    // a choice offered under another input's value: only while that input holds it, or the run fills that input in
+    expect(said(at({ integration: "stripe", table: "charges" }))).toEqual([]);
+    expect(said(at({ integration: "github", table: "charges" }))).toEqual([["table", "error", 'c.table takes one of its choices, not "charges"']]);
+    expect(said(at({ table: "charges" }))).toEqual([["table", "error", 'c.table takes one of its choices, not "charges"']]);
+    expect(said(at({ integration: "{{ which }}", table: "charges" })).filter((p) => p[1] === "error")).toEqual([]);
+    expect(said(at({ table: "issues" }, [w("s.id", "c.integration")]))).toEqual([]);
+    // a save refuses it; a run already going, or a workflow saved before the choices changed, still runs
+    const bad = at({ integration: "Stripe/" });
+    expect(checkGraph(bad, ct).filter(notAChoice).map((p) => p.port)).toEqual(["integration"]);
+    expect(checkGraph(bad, ct).filter(typeMismatch)).toEqual([]);
+    expect(compile(bad, ct).error).toBeUndefined();
+    expect(typesFit("string", "choice") && typesFit("choice", "string") && typesFit("choice", "choice")).toBe(true);
+    expect(typesFit("number", "choice") || typesFit("choice", "session")).toBe(false);
   });
   it("a value set into a state field of another type is refused at save too", () => {
     const graph = g([ev, n("a", "t.typed", { values: { to: "x" } })], [w("ev.then", "a.run"), w("a.text", "state.set count")], count);

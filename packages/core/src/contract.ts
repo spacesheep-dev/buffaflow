@@ -86,7 +86,10 @@ export interface PortSpec {
   type?: string;
   required?: boolean;
   description?: string;
-  /** Values the editor offers in a picker for this input (a host's sessions, say); the field still takes typed text, a {{ ref }} or a wire. */
+  /**
+   * Values the editor offers in a picker for this input (a host's sessions, say); the field still takes typed text, a {{ ref }} or a wire.
+   * On a port of type "choice" they are all it takes: a save refuses a typed value that isn't one of them (a {{ ref }} or a wire still goes).
+   */
   choices?: PortChoice[];
 }
 

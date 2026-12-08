@@ -412,6 +412,7 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
 
   /**
    * Values the editor offers in a picker for this input; the field still takes typed text, a {{ ref }} or a wire.
+   * On a port of type "choice" they are all it takes: a save refuses a typed value that isn't one of them.
    *
    * @generated from field: repeated buffaflow.v1.PortChoice choices = 6;
    */

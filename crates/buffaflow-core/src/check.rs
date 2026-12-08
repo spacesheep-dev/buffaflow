@@ -1,9 +1,10 @@
 //! Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
-//! rules (plan.rs), one for one and with the same words, but for one: two declared types that don't fit
-//! (is_type_mismatch) refuse a save while compile lets them run, so a run already going, or a workflow saved before a
-//! host retyped a port, isn't failed by it. The warnings are what `compile` lets through but a person should see.
+//! rules (plan.rs), one for one and with the same words, but for two: two declared types that don't fit
+//! (is_type_mismatch), and a typed value a "choice" port doesn't list (is_not_a_choice), refuse a save while compile
+//! lets them run, so a run already going, or a workflow saved before a host retyped a port or changed its choices,
+//! isn't failed by it. The warnings are what `compile` lets through but a person should see.
 //! A port of packages/core/src/check.ts. Pure, like `compile`.
-use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortSpec};
+use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortChoiceFor, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
 use crate::refs::{ref_input, ref_problems, refs_in, runs_before, RefSources};
 use crate::util::{js_string, parse_duration, to_json};
@@ -48,8 +49,6 @@ fn route_ports(node: &Value) -> Vec<&str> {
     routes.into_iter().flatten().filter_map(|r| r.as_object()?.get("port")?.as_str()).collect()
 }
 
-/// Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
-/// the outer type of the other ("list" and "list<number>").
 /// An error of check_graph's that compile doesn't make: two declared types that don't fit. A save refuses it; a run
 /// doesn't. TS's typeMismatch: / gives .+, but .+ (takes|is) /.
 pub fn is_type_mismatch(p: &GraphProblem) -> bool {
@@ -61,8 +60,20 @@ pub fn is_type_mismatch(p: &GraphProblem) -> bool {
     p.severity == "error" && fits(rest)
 }
 
+/// An error of check_graph's that compile doesn't make: a "choice" port holds a typed value that isn't one of its
+/// choices. TS's notAChoice.
+pub fn is_not_a_choice(p: &GraphProblem) -> bool {
+    p.severity == "error" && p.message.contains(" takes one of its choices, not ")
+}
+
+/// The port type whose `choices` are all it takes: a typed value must be one of them. A wire into it carries a string.
+pub const CHOICE: &str = "choice";
+
+/// Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
+/// the outer type of the other ("list" and "list<number>"). A "choice" is a string to a wire.
 pub fn types_fit(from: Option<&str>, to: Option<&str>) -> bool {
     let open = |t: Option<&str>| matches!(t, None | Some("" | "any" | "json"));
+    let (from, to) = (from.map(|t| if t == CHOICE { "string" } else { t }), to.map(|t| if t == CHOICE { "string" } else { t }));
     let outer = |t: &str| t.split('<').next().unwrap_or("").to_string();
     match (from, to) {
         (Some(f), Some(t)) if !open(from) && !open(to) && f != t => (f == outer(f) || t == outer(t)) && outer(f) == outer(t),
@@ -458,6 +469,20 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
         for i in p.ty.inputs.iter().filter(|i| p.known && i.required && !i.execution && !p.data_in.iter().any(|d| d.0 == i.name)) {
             if p.node.get("values").and_then(|v| v.get(&i.name)).is_none_or(Value::is_null) {
                 out.warn(format!("{} needs a value or a wire for {}", p.id, i.name), Some(p.id), Some(&i.name), None);
+            }
+        }
+        // A "choice" port takes only what it lists. A wire or a {{ ref }} is filled in by the run, so only a typed
+        // value is checked; a type listed with no choices (none to offer yet) takes anything.
+        let wired = |name: &str| p.data_in.iter().any(|d| d.0 == name);
+        let typed = |name: &str| p.node.get("values").and_then(|v| v.get(name));
+        let filled = |v: Option<&Value>| matches!(v, Some(Value::String(s)) if s.contains("{{"));
+        for i in p.ty.inputs.iter().filter(|i| p.known && i.ty.as_deref() == Some(CHOICE) && !i.execution && !wired(&i.name)) {
+            let Some(choices) = i.choices.as_deref().filter(|c| !c.is_empty()) else { continue };
+            let Some(v) = typed(&i.name).filter(|v| !v.is_null() && v.as_str() != Some("") && !filled(Some(v))) else { continue };
+            // a choice offered under another input's value counts when that input holds it, or is filled in by the run
+            let offered = |f: &PortChoiceFor| typed(&f.port).and_then(Value::as_str) == Some(f.value.as_str()) || wired(&f.port) || filled(typed(&f.port));
+            if !choices.iter().any(|c| v.as_str() == Some(c.value.as_str()) && c.for_.as_ref().is_none_or(offered)) {
+                out.err(format!("{}.{} takes one of its choices, not {}", p.id, i.name, crate::json::to_string(v)), Some(p.id), Some(&i.name), None);
             }
         }
     }

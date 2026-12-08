@@ -1,7 +1,7 @@
 //! Types that don't fit: the cases of packages/core/test/check.test.ts, with their words. A save refuses them
 //! (check_graph's error); compile still takes them, so a run already going isn't failed.
 use buffaflow_core::testing::test_node_type;
-use buffaflow_core::{check_graph, compile, is_type_mismatch, GraphProblem, NodeTypeInfo};
+use buffaflow_core::{check_graph, compile, is_not_a_choice, is_type_mismatch, types_fit, GraphProblem, NodeTypeInfo};
 use buffaflow_core::json::{json, Value};
 
 fn n(id: &str, ty: &str, values: Value) -> Value {
@@ -24,6 +24,14 @@ fn typed() -> Value {
         },
         "s.find": { "kind": "action", "inputs": [{ "name": "run", "execution": true }], "outputs": [{ "name": "then", "execution": true }, { "name": "id", "type": "string" }, { "name": "session", "type": "session" }, { "name": "raw", "type": "json" }, { "name": "loose" }] },
         "s.message": { "kind": "action", "inputs": [{ "name": "run", "execution": true }, { "name": "session", "type": "session" }], "outputs": [{ "name": "then", "execution": true }] },
+        "c.src": { "kind": "action", "inputs": [{ "name": "run", "execution": true }], "outputs": [{ "name": "then", "execution": true }, { "name": "id", "type": "string" }, { "name": "n", "type": "number" }] },
+        "c.call": { "kind": "action", "inputs": [
+            { "name": "run", "execution": true },
+            { "name": "integration", "type": "choice", "choices": [{ "value": "stripe", "label": "Stripe" }, { "value": "github", "label": "GitHub" }] },
+            { "name": "table", "type": "choice", "choices": [{ "value": "charges", "label": "Charges", "for": { "port": "integration", "value": "stripe" } }, { "value": "issues", "label": "Issues", "for": { "port": "integration", "value": "github" } }] },
+            { "name": "later", "type": "choice" },
+            { "name": "session", "type": "session", "choices": [{ "value": "stripe", "label": "Stripe" }, { "value": "github", "label": "GitHub" }] },
+        ], "outputs": [{ "name": "then", "execution": true }] },
     })
 }
 fn check(graph: &Value) -> (Vec<GraphProblem>, Option<String>) {
@@ -81,4 +89,34 @@ fn only_an_error_that_says_gives_but_takes_or_is_is_a_type_mismatch() {
     assert!(!is_type_mismatch(&p("warning", "a.text gives string, but b.n takes number")));
     assert!(!is_type_mismatch(&p("error", "b has no input called go")));
     assert!(!is_type_mismatch(&p("error", "a gives , but b takes ")));
+}
+
+/// The cases of check.test.ts's "a choice port takes only a typed value it lists", with their words.
+#[test]
+fn a_choice_port_takes_only_a_typed_value_it_lists() {
+    let at = |values: Value, more: Vec<Value>| g(vec![n("s", "c.src", json!({})), n("c", "c.call", values)], [vec![w("ev.then", "s.run"), w("s.then", "c.run")], more].concat());
+    let said = |graph: &Value| check(graph).0.iter().filter(|p| p.severity == "error").map(|p| (p.port.clone().unwrap_or_default(), p.message.clone())).collect::<Vec<_>>();
+    let one = |port: &str, message: &str| vec![(port.to_string(), message.to_string())];
+    assert_eq!(said(&at(json!({ "integration": "Stripe/" }), vec![])), one("integration", r#"c.integration takes one of its choices, not "Stripe/""#));
+    assert_eq!(said(&at(json!({ "integration": "Stripe" }), vec![])), one("integration", r#"c.integration takes one of its choices, not "Stripe""#));
+    assert_eq!(said(&at(json!({ "integration": 5 }), vec![])), one("integration", "c.integration takes one of its choices, not 5"));
+    for ok in [json!({ "integration": "stripe" }), json!({ "integration": "" }), json!({ "integration": null }), json!({}), json!({ "integration": "{{ which }}" }), json!({ "later": "anything" }), json!({ "session": "ses_old" })] {
+        assert_eq!(said(&at(ok.clone(), vec![])), vec![], "{ok}");
+    }
+    // a wire fills it in at run time: a string fits a choice, a number doesn't
+    assert_eq!(check(&at(json!({ "integration": "Stripe/" }), vec![w("s.id", "c.integration")])).0, vec![]);
+    assert_eq!(said(&at(json!({}), vec![w("s.n", "c.integration")])), one("integration", "s.n gives number, but c.integration takes choice"));
+    // a choice offered under another input's value: only while that input holds it, or the run fills that input in
+    assert_eq!(check(&at(json!({ "integration": "stripe", "table": "charges" }), vec![])).0, vec![]);
+    assert_eq!(said(&at(json!({ "integration": "github", "table": "charges" }), vec![])), one("table", r#"c.table takes one of its choices, not "charges""#));
+    assert_eq!(said(&at(json!({ "table": "charges" }), vec![])), one("table", r#"c.table takes one of its choices, not "charges""#));
+    assert_eq!(said(&at(json!({ "integration": "{{ which }}", "table": "charges" }), vec![])), vec![]);
+    assert_eq!(check(&at(json!({ "table": "issues" }), vec![w("s.id", "c.integration")])).0, vec![]);
+    // a save refuses it; a run already going, or a workflow saved before the choices changed, still runs
+    let (problems, error) = check(&at(json!({ "integration": "Stripe/" }), vec![]));
+    assert_eq!(problems.iter().filter(|p| is_not_a_choice(p)).map(|p| p.port.as_deref().unwrap_or("")).collect::<Vec<_>>(), ["integration"]);
+    assert!(!problems.iter().any(is_type_mismatch));
+    assert_eq!(error, None);
+    assert!(types_fit(Some("string"), Some("choice")) && types_fit(Some("choice"), Some("string")) && types_fit(Some("choice"), Some("choice")));
+    assert!(!types_fit(Some("number"), Some("choice")) && !types_fit(Some("choice"), Some("session")));
 }
