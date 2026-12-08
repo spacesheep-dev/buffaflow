@@ -74,7 +74,7 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
         </button>
       </h2>
       <div class="mono faint">{node.type}{v.known ? "" : " · unknown type"}</div>
-      {info?.contained && v.kind === "event" && <p class="fx-line">Runs started by this event are contained</p>}
+      {info?.contained && v.kind === "event" && <p class="fx-line">Other people can start this, so its runs can't use your account tools, and pages it publishes stay private.</p>}
       {info?.effect && v.kind !== "flow" && (
         <p class={`fx-line${info.effect === "changes" ? " changes" : ""}`}>
           {info.effect === "changes" ? <EffectMark t={info} words={effectSays(info)} /> : effectSays(info)}
