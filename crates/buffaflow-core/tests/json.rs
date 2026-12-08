@@ -108,3 +108,27 @@ fn the_macro_writes_what_it_reads() {
     assert!(v["nope"]["deeper"][3].is_null());
     assert_eq!(json::to_string_pretty(&json_of!({ "a": [1, {}], "b": {} })), "{\n  \"a\": [\n    1,\n    {}\n  ],\n  \"b\": {}\n}");
 }
+
+/// What the serde readers refused and a hand-written one could let through (found by reading the same random texts
+/// with both): a field of the wrong type where null has a meaning, and a whole number past its type's end.
+#[test]
+fn contract_readers_refuse_what_serde_refused() {
+    use buffaflow_core::{BlobRef, StepView};
+    let view = |deadline: &str| json::from_str::<StepView>(&format!(r#"{{"step":"a","node":"n","status":"waiting","attempts":1{deadline}}}"#));
+    assert_eq!(view("").unwrap().deadline, None);
+    assert_eq!(view(r#","deadline":null"#).unwrap().deadline, Some(None));
+    assert_eq!(view(r#","deadline":12.5"#).unwrap().deadline, Some(Some(12.5)));
+    assert_eq!(json::to_string(&view(r#","deadline":null"#).unwrap()), r#"{"step":"a","node":"n","status":"waiting","attempts":1,"deadline":null}"#);
+    for wrong in ["false", "\"soon\"", "{}", "[1]"] {
+        assert!(view(&format!(r#","deadline":{wrong}"#)).is_err(), "{wrong}");
+    }
+    let bytes = |n: &str| json::from_str::<BlobRef>(&format!(r#"{{"blob":"b","bytes":{n}}}"#)).map(|b| b.bytes);
+    assert_eq!(bytes("4294967296.0").unwrap(), 4294967296);
+    assert_eq!(bytes("-0.0").unwrap(), 0);
+    assert_eq!(bytes("9007199254740992").unwrap(), 9007199254740992);
+    for wrong in ["18446744073709551616", "1e300", "1.5", "-1", "\"1\"", "null"] {
+        assert!(bytes(wrong).is_err(), "{wrong}");
+    }
+    assert!(json::from_str::<StepView>(r#"{"step":"a","node":"n","status":"s","attempts":4294967296}"#).is_err());
+    assert_eq!(json::from_str::<StepView>(r#"{"step":"a","node":"n","status":"s","attempts":4294967295}"#).unwrap().attempts, u32::MAX);
+}

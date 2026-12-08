@@ -939,7 +939,11 @@ impl FromJson for StepView {
             last_seq: t.maybe("lastSeq")?,
             waiting_on: t.maybe("waitingOn")?,
             // There with null: a wait with no deadline. Not there: no wait.
-            deadline: t.any("deadline").map(|d| d.as_f64()),
+            deadline: match t.any("deadline") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(at) => Some(Some(f64::from_value(at)?)),
+            },
             error: t.maybe("error")?,
             items: t.maybe("items")?,
         })

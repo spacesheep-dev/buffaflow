@@ -60,7 +60,8 @@ macro_rules! number_from {
         impl FromJson for $t {
             fn from_value(v: Value) -> Result<$t> {
                 match &v {
-                    Value::Number(n) if n.0 == (n.0 as $t) as f64 => Ok(n.0 as $t),
+                    // A number past the type's end is cast to its end, and 2^64 as f64 is that end again: refused by its size.
+                    Value::Number(n) if n.0 == (n.0 as $t) as f64 && ((n.0 as $t) != <$t>::MAX || n.0 < 9.2e18) => Ok(n.0 as $t),
                     _ => Err(Error::wrong(&v, "a whole number")),
                 }
             }
