@@ -105,8 +105,8 @@ for (const w of [1440, 390]) {
       await open(page, base, theme, `#/runs/${failed}`);
       await page.waitForTimeout(300);
       await shot(page, `run-${tag}`);
-      // a click on a node opens its step panel
-      await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
+      // a click on a node opens its step panel (one in view: the canvas doesn't scroll to a node off its edge)
+      await page.locator("buffaflow-app .gn.s-done").first().click();
       await page.waitForTimeout(300);
       if (w < 600) await page.locator("buffaflow-app .drawer").scrollIntoViewIfNeeded();
       await shot(page, `run-step-${tag}`);
