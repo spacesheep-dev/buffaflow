@@ -7,8 +7,10 @@
 # 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
 #    clock off), each binding only itself.
 # 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
+#    GET /bench/rev once a second until the new version answers (up to 3 min). That poll touches neither the Engine nor
+#    a run object: its first new answer is the front door's own cold start, and the run object stays unstarted. Then
 #    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm.
-#    A rep whose first answer came from the old deploy is shown and left out of the medians.
+#    A rep whose first POST still came from the old deploy is shown and left out of the medians.
 # 3. For each 10,000 (concurrency 20): one warm-up each, then REPS reps, the engines alternating (ts first on odd reps,
 #    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
 #    kept slot, how long it waited for the limiter, and what is left of the run's time.
@@ -87,6 +89,25 @@ grep -q '"buffaflow-bench-wasm"' "$CFG" && [ "$(grep -c '^workers_dev = true' "$
 
 URL_ts="" URL_wasm="" STARTUP=""   # macOS's bash 3.2: no associative arrays
 url() { if [ "$1" = ts ]; then echo "$URL_ts"; else echo "$URL_wasm"; fi; }
+ms() { awk -v s="$1" 'BEGIN { printf "%d", s * 1000 }'; }
+# wait_rev ts|wasm REV: GET /bench/rev once a second, up to 3 min, until the deploy just made answers. Sets WAITED (s),
+# DOOR (first byte of its first answer: a new isolate starting, plus DNS and TLS) and DOOR_WARM (the next answer's, so
+# DNS and TLS alone: curl makes a new connection each time). Returns 1 if the new version never answered.
+WAITED="" DOOR="" DOOR_WARM=""
+wait_rev() {
+  local t0=$SECONDS out i
+  for i in $(seq 180); do
+    out=$(curl -s -w '\n%{time_starttransfer}' "$(url "$1")/bench/rev")
+    if [ "$(printf '%s\n' "$out" | head -1)" = "$2" ]; then
+      WAITED=$((SECONDS - t0)) DOOR=$(ms "$(printf '%s\n' "$out" | tail -1)")
+      DOOR_WARM=$(ms "$(curl -s -o /dev/null -w '%{time_starttransfer}' "$(url "$1")/bench/rev")")
+      return 0
+    fi
+    sleep 1
+  done
+  WAITED=$((SECONDS - t0)) DOOR="" DOOR_WARM=""
+  return 1
+}
 deploy() { # deploy ts|wasm REV [KEY:VALUE, another var]
   local out s u extra=(--var "BENCH_REV:$2")
   [ -z "${3:-}" ] || extra+=(--var "$3")
@@ -110,8 +131,10 @@ echo "Deployed: $URL_ts $URL_wasm"
 
 [ "$MODE" = split ] || for rep in 1 2 3 4 5; do
   for e in ts wasm; do
-    deploy $e "$e-$rep"; sleep 5
-    node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$e-$rep" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep"
+    deploy $e "$e-$rep"
+    # Not answering in 3 min isn't fatal here: the POST's own x-bench-rev then marks the rep, as before.
+    wait_rev $e "$e-$rep" || echo "cold $e $rep: $e-$rep didn't answer in ${WAITED} s"
+    node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$e-$rep" --waited-s "$WAITED" --door-ms "${DOOR:--1}" --door-warm-ms "${DOOR_WARM:--1}" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep"
     echo "cold $e $rep: $(tail -1 "$RES") $STARTUP"
   done
 done
@@ -135,7 +158,8 @@ done
 if [ "$MODE" = split ]; then
   # No "*" and only bench.capped's own limit: bench.step, the step the For each runs, has no limit, so no limiter calls.
   for e in ts wasm; do deploy $e "$e-nolimit" 'LIMITS:{"bench.capped": {"concurrent": 4}}'; done
-  sleep 5
+  # The old deploy's limits would put the limiter back in: wait until both answer as the new one.
+  for e in ts wasm; do wait_rev $e "$e-nolimit" || fail "$e-nolimit didn't answer in ${WAITED} s"; done
   foreach_reps off
 fi
 
@@ -148,6 +172,9 @@ jq -rs '
       if length == 0 then "-" else "\(map(.[$f]) | med)  (\(map(.[$f] | tostring) | join(" ")))" end));
   def row($label; $mode; $f; $fresh): row($label; $mode; $f; $fresh; "on");
   ["", "ts", "wasm"],
+  row("Cold: waited for the new version (s)"; "cold"; "waitedS"; true),
+  row("Cold: front door, first answer to first byte"; "cold"; "doorMs"; true),
+  row("  its next answer (DNS and TLS only)"; "cold"; "doorWarmMs"; true),
   row("Cold: first POST to first byte"; "cold"; "firstByteMs"; true),
   row("Cold: first 10-step run, end to end"; "cold"; "firstRunMs"; true),
   row("Cold: first 10-step run, on the Worker"; "cold"; "firstRunServerMs"; true),

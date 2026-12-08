@@ -34,10 +34,13 @@ export class BenchSteps extends WorkerEntrypoint {
 
 /** The bench's front door: /v1 goes to the Engine over its service binding (the deployed Worker has no public route).
  *  /bench/spent/<run> is that run object's own account of its waits (RunObject.status), for bench/cloud.ts.
- *  BENCH_REV (bench/cloud.sh sets it on each deploy) comes back as x-bench-rev, so a cold rep knows the new deploy answered. */
+ *  BENCH_REV (bench/cloud.sh sets it on each deploy) comes back as x-bench-rev, so a cold rep knows the new deploy answered.
+ *  GET /bench/rev answers it alone, touching neither the Engine nor a run object: cloud.sh polls it after a deploy until
+ *  the new version answers, so the cold rep after it meets a new run object, not the old deploy. */
 export default {
   async fetch(req: Request, env: { ENGINE: Fetcher; RUN: DurableObjectNamespace; BENCH_REV?: string }): Promise<Response> {
     const path = new URL(req.url).pathname;
+    if (path === "/bench/rev") return new Response(env.BENCH_REV ?? "", { headers: { "x-bench-rev": env.BENCH_REV ?? "" } });
     if (path.startsWith("/bench/spent/")) {
       // A failure comes back as JSON with its message, not as Cloudflare's error page, so cloud.ts can say what it was.
       try {

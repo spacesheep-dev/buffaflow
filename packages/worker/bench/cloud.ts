@@ -1,7 +1,8 @@
 // The measuring half of bench/cloud.sh, against a deployed bench Worker. Prints one `CLOUDBENCH {json}` line.
 //   node bench/cloud.ts cold --base https://… --rev <BENCH_REV of the deploy just made> --engine ts|wasm
-//     a new process (so a new connection), right after a deploy (so a new isolate): the first POST /v1/runs to its
-//     first byte, that first 10-step run end to end, then the same chain warm (median of 3).
+//       [--waited-s S --door-ms D --door-warm-ms W]   (cloud.sh's wait for the new version, carried into the line)
+//     a new process (so a new connection), right after a deploy (so a new run object on a new version): the first
+//     POST /v1/runs to its first byte, that first 10-step run end to end, then the same chain warm (median of 3).
 //   node bench/cloud.ts foreach --base https://… --engine ts|wasm
 //     one For each over 10,000 (concurrency 20), end to end and on the Worker's clock, and the run object's own
 //     account of it (/bench/spent): its calls to the limiter and the time it waited for their answers (and how often the
@@ -24,6 +25,7 @@ const base = arg("base");
 const engine = arg("engine");
 const tag = `${engine}_${Date.now().toString(36)}`;
 const r = (x: number) => Math.round(x);
+const num = (name: string) => (process.argv.includes(`--${name}`) ? Number(arg(name)) : -1);
 
 if (mode === "cold") {
   const rev = arg("rev");
@@ -31,7 +33,8 @@ if (mode === "cold") {
   const warm = [];
   for (let i = 0; i < 3; i++) warm.push(await once(base, `cold_${tag}_warm_${i}`, linear(10), 50));
   // A first answer from the old deploy means the isolate wasn't new: the rep is marked, not counted.
-  console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, rev: first.rev, fresh: first.rev === rev, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))) })}`);
+  const waited = { waitedS: num("waited-s"), doorMs: num("door-ms"), doorWarmMs: num("door-warm-ms") };
+  console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, rev: first.rev, fresh: first.rev === rev, ...waited, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))) })}`);
 } else if (mode === "foreach") {
   const t = await once(base, `foreach_${tag}`, forEach(10_000, 20), 50);
   const s = await readJson<{ entries: number; host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept?: number; pokes?: number; index: number; indexCalls: number; error?: string }>(
