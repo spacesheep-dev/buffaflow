@@ -36,6 +36,11 @@ export interface GraphCanvasProps {
   onSave?: (graph: Graph) => Promise<GraphProblem[] | void>;
   /** Edit mode: the graph was never saved (a new workflow), so Save is on before any change. */
   unsaved?: boolean;
+  /**
+   * A phone given "edit": the height the canvas needs to show the whole graph when it opened it whole (as wide as
+   * the box lets it be), so the box around it can be that tall and no taller. undefined when it opened readable.
+   */
+  onWhole?: (height: number | undefined) => void;
   /** Edit mode: what the workflow's last run gave (seenPaths), so a {{ ref can offer keys its types don't name. */
   seen?: Seen;
 }
@@ -276,6 +281,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const wholeRef = useRef(false);
   wholeRef.current = !!p.phone && p.mode === "edit";
   const lastW = useRef(0);
+  const onWhole = useRef(p.onWhole);
+  onWhole.current = p.onWhole;
   const fit = useCallback(() => {
     const el = root.current;
     if (!el || !el.clientWidth) return;
@@ -302,7 +309,13 @@ export function GraphCanvas(p: GraphCanvasProps) {
     // a phone's look at a workflow placed on a wider screen: readable, its steps would be cut at the side with
     // nothing to say so, so it opens whole, as the Fit button gives it. One laid out for this screen (a single
     // column) fits the width and opens readable at its start, as below.
-    if (wholeRef.current && b.w * READABLE_K > w - 48 + 0.5) return fit();
+    if (wholeRef.current && b.w * READABLE_K > w - 48 + 0.5) {
+      // what the graph takes at the size its width allows, with the strips heightOf leaves clear: the box follows
+      const kw = clamp((w - padOf(el) * 2) / Math.max(b.w, 1), MIN_K, 1.15);
+      onWhole.current?.(Math.ceil(b.h * kw + PAD_Y * 2 + topOf(el) + (el.clientWidth < 600 ? 64 : 52)) + 2);
+      return fit();
+    }
+    if (wholeRef.current) onWhole.current?.(undefined);
     // the margin gives way before the size does: a graph that fits readable within a narrow margin (the side panel
     // open beside three columns) is shown whole, not panned with a column under the panel
     const pad = b.w * READABLE_K <= w - 48 ? Math.min(padOf(el), Math.max(24, (w - b.w * READABLE_K) / 2)) : padOf(el);

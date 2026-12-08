@@ -374,6 +374,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
     return checkGraph(now_, (n) => lookup.get(n));
   }, [now_, types]);
   const [said, setSaid] = useState("");
+  const [whole, setWhole] = useState<number | undefined>();
 
   const save = async (g: Graph) => {
     // a new one's first save gives it its name; after that, no name keeps it
@@ -495,8 +496,9 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
                 <Palette types={types} />
               )}
             </div>
-            <div class="ed-canvas">
-              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onChange={setEdited} onSave={save} unsaved={unsaved} seen={seen} />
+            {/* a graph shown whole on a phone is a short strip: the box is as tall as it, not a tall box around it */}
+            <div class={whole ? "ed-canvas ed-whole" : "ed-canvas"} style={whole ? { "--whole": `${whole}px` } : undefined}>
+              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onWhole={setWhole} onChange={setEdited} onSave={save} unsaved={unsaved} seen={seen} />
             </div>
           </div>
           {!p.phone && <p class="ed-hint ed-foot">Click a step to open it · Drag from a port to wire it · Delete removes the picked step</p>}

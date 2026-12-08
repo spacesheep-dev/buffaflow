@@ -58,9 +58,16 @@ try {
       await shot("cards");
       await page.goto(`${origin}/?theme=${theme}&base=${encodeURIComponent(origin)}#/workflows/${MADE[0][0]}`);
       await has(page, ".gc .gn");
-      await page.locator(".ed-canvas").scrollIntoViewIfNeeded();
+      // as the page opens, not scrolled: the header's row of buttons, the line of problems and the graph's box
       await page.waitForTimeout(500);
       await shot("graph");
+      const box = await page.evaluate(() => {
+        const r = document.querySelector("buffaflow-app")!.shadowRoot!;
+        const c = r.querySelector(".ed-canvas")!.getBoundingClientRect();
+        const ns = [...r.querySelectorAll(".gc .gn")].map((n) => n.getBoundingClientRect());
+        return { top: Math.round(c.top), height: Math.round(c.height), whole: ns.every((b) => b.left >= c.left && b.right <= c.right && b.top >= c.top && b.bottom <= c.bottom), view: innerHeight };
+      });
+      console.log(`graph-${width}-${theme}: box ${box.height} px tall at ${box.top} of ${box.view}, every step in it: ${box.whole}`);
       await ctx.close();
     }
   }

@@ -74,6 +74,8 @@
   .ed { padding: 16px; grid-template-columns: minmax(0, 1fr); }
   .ed-left { max-height: none; }
   .ed-canvas { height: 62dvh; min-height: 360px; }
+  /* opened whole: as tall as the graph, never under 280 px (room to zoom in and pan) or over the usual box */
+  .ed-canvas.ed-whole { height: clamp(280px, var(--whole), 62dvh); min-height: 0; }
   .st-form, .st-cli { margin-left: 16px; margin-right: 16px; }
   .st-form { padding: 18px 16px; }
 }

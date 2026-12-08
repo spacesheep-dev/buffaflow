@@ -86,6 +86,7 @@ function Demo() {
             mode={mode}
             states={mode === "run" ? data.states : undefined}
             seen={data.seen}
+            onWhole={(h) => (document.documentElement.dataset.whole = h === undefined ? "" : String(h))}
             selected={sel}
             onSelect={setSel}
             phone={phone}

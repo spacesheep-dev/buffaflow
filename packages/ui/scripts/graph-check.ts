@@ -558,6 +558,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await open(page, "graph=demo&mode=edit&theme=light");
   check("phone: asked to edit, it only shows", (await count(page, ".gc.view")) === 1 && (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
   const o = await opened(page);
+  check("phone: opened readable, it asks for no height", (await page.evaluate(() => document.documentElement.dataset.whole)) === "");
   check("phone: opens readable, one column, at its start", o.font >= 11 && o.start && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn:not(.k-state)")].map((n) => (n as HTMLElement).style.left)).size)) === 1, JSON.stringify(o));
   await page.locator(".gc-zoom .btn", { hasText: "Fit" }).tap();
   check("phone: Fit shows the whole graph", await allInView(page));
@@ -566,6 +567,15 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await open(page, "graph=demo&placed=1&mode=edit&theme=light");
   check("phone: a graph placed on a wide screen opens whole, with no tap on Fit", await allInView(page), await page.locator(".gc-zoom .pct").innerText());
   check("phone: opened whole, the zoom bar covers no node", (await covered(page)).length === 0, (await covered(page)).join(", "));
+  {
+    // the height it asks its box for: the graph at the size shown, the margins and the zoom strip, and no more
+    const said = Number(await page.evaluate(() => document.documentElement.dataset.whole));
+    const tall = await page.evaluate(() => {
+      const bs = [...document.querySelectorAll(".gn")].map((n) => n.getBoundingClientRect());
+      return Math.max(...bs.map((b) => b.bottom)) - Math.min(...bs.map((b) => b.top));
+    });
+    check("phone: opened whole, it says how tall its box need be", said >= tall + 100 && said <= tall + 160, `graph ${Math.round(tall)} px, asked ${said}`);
+  }
   for (let i = 0; i < 6; i++) await page.locator('.gc-zoom .btn[aria-label="Zoom in"]').tap();
   const zoomedIn = !(await allInView(page));
   await page.setViewportSize({ width: 700, height: 390 });
