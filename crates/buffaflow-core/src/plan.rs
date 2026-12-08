@@ -1,6 +1,7 @@
 //! A graph, compiled once per run into what the walker needs: each node's wires by port, the For each bodies,
 //! what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
 use crate::contract::{NodeKind, NodeTypeInfo, PortSpec};
+use crate::refs::{ref_problems, runs_before, RefSources};
 use crate::util::{field, js_string, parse_duration, to_json, FastMap, Obj};
 use serde_json::Value;
 use std::cell::OnceCell;
@@ -525,6 +526,29 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
         }
     }
     if let Some(e) = value_error {
+        fail!("{e}");
+    }
+
+    // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
+    let mut ref_error = None;
+    for (i, (p, node)) in plan.nodes.iter().zip(nodes).enumerate() {
+        if field(node, "refInputs").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+            continue;
+        }
+        let sources = RefSources {
+            wired: |to: &str, from: &str, port: &str| {
+                let from = if from == STATE_NODE { None } else { plan.by_id.get(from).copied() };
+                data_in[i].iter().any(|(name, list)| name == to && list.iter().any(|w| w.from == from && w.port == port))
+            },
+            field: |name: &str| plan.field(name).is_some(),
+            before: |id: &str| plan.by_id.get(id).map(|&s| plan.nodes[s].kind == NodeKind::Value || runs_before(s, i, plan.nodes.len(), |n| plan.nodes[n].all_exec.iter().map(|t| t.node))),
+        };
+        if let Some((_, message)) = ref_problems(&p.id, node, sources).into_iter().next() {
+            ref_error = Some(message);
+            break;
+        }
+    }
+    if let Some(e) = ref_error {
         fail!("{e}");
     }
 

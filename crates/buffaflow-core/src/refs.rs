@@ -1,0 +1,121 @@
+//! `{{ node.port }}` refs in a node's text values. A ref reads another node's output: the node has a ref input named
+//! "node.port" (`refInputs`) and a data wire from node.port into it, and the text keeps `{{ node.port }}`, which the
+//! engine fills from that input (docs/semantics.md, 4). A port of packages/core/src/refs.ts: what `check_graph` and
+//! `compile` both ask. Keeping ref inputs in step with the text as it's typed (syncRefInputs) is the editor's, in TS.
+use crate::engine::placeholder;
+use crate::plan::{valid_id, STATE_NODE};
+use crate::util::to_json;
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ref<'a> {
+    /// "find.record": the ref input's name, and what the text says between the braces.
+    pub name: &'a str,
+    pub node: &'a str,
+    pub port: &'a str,
+}
+
+/// What JS's `\s` takes as a space.
+fn js_space(c: char) -> bool {
+    matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
+/// A ref input's name split into node and port; None when it isn't node.port.
+pub fn parse_ref(name: &str) -> Option<Ref<'_>> {
+    let (node, port) = name.split_once('.')?;
+    (valid_id(node) && !port.is_empty() && !port.chars().any(js_space)).then_some(Ref { name, node, port })
+}
+
+/// The node.port refs in a node's text values (the engine fills only top-level text), each once, in order.
+pub fn refs_in(node: &Value) -> Vec<Ref<'_>> {
+    let mut out: Vec<Ref> = Vec::new();
+    let values: Box<dyn Iterator<Item = &Value> + '_> = match node.get("values") {
+        Some(Value::Object(o)) => Box::new(o.values()),
+        Some(Value::Array(a)) => Box::new(a.iter()),
+        _ => return out,
+    };
+    for text in values.filter_map(Value::as_str) {
+        let mut rest = text;
+        while let Some(at) = rest.find("{{") {
+            rest = &rest[at..];
+            let Some((name, len)) = placeholder(rest) else {
+                rest = &rest[1..];
+                continue;
+            };
+            if let Some(r) = parse_ref(name).filter(|r| !out.iter().any(|o| o.name == r.name)) {
+                out.push(r);
+            }
+            rest = &rest[len..];
+        }
+    }
+    out
+}
+
+/// A node's ref input called `port`, as far as the graph's JSON gives one: (starts the node, its type).
+pub fn ref_input<'a>(node: &'a Value, port: &str) -> Option<(bool, Option<&'a str>)> {
+    let spec = node.get("refInputs")?.as_array()?.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(port))?;
+    let execution = !matches!(spec.get("execution"), None | Some(Value::Null | Value::Bool(false))) && spec["execution"] != "" && spec["execution"].as_f64() != Some(0.0);
+    Some((execution, spec.get("type").and_then(Value::as_str)))
+}
+
+/// `to` can be reached from `from` over execution wires: `from` has run by the time `to` starts.
+pub fn runs_before<I: IntoIterator<Item = usize>>(from: usize, to: usize, count: usize, next: impl Fn(usize) -> I) -> bool {
+    let mut seen = vec![false; count];
+    seen[from] = true;
+    let mut todo = vec![from];
+    while let Some(at) = todo.pop() {
+        for t in next(at) {
+            if t == to {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[t], true) {
+                todo.push(t);
+            }
+        }
+    }
+    false
+}
+
+/// What a graph knows about a ref's source: `check_graph` and `compile` each answer from their own model.
+pub struct RefSources<W, F, B> {
+    /// A data wire from `from`.`port` ends at the ref input `to`: (to, from, port).
+    pub wired: W,
+    pub field: F,
+    /// None: no node with that id; else whether it has run when the reader starts (upstream of it, or a value node).
+    pub before: B,
+}
+
+/// Each way a node's ref inputs are wrong, (port, message), with the words `check_graph` and `compile` both use.
+pub fn ref_problems<W, F, B>(id: &str, node: &Value, src: RefSources<W, F, B>) -> Vec<(String, String)>
+where
+    W: Fn(&str, &str, &str) -> bool,
+    F: Fn(&str) -> bool,
+    B: Fn(&str) -> Option<bool>,
+{
+    let mut out = Vec::new();
+    for r in node.get("refInputs").and_then(Value::as_array).into_iter().flatten() {
+        let name = r.get("name").and_then(Value::as_str).unwrap_or("");
+        let Some(re) = parse_ref(name) else {
+            out.push((name.to_string(), format!("{id}: ref input {} must be node.port", to_json(name))));
+            continue;
+        };
+        let at = format!("{id}: {{{{ {name} }}}}");
+        let state = re.node == STATE_NODE;
+        let before = if state { None } else { (src.before)(re.node) };
+        if state && !(src.field)(re.port) {
+            out.push((name.to_string(), format!("{at} reads state field {}, which isn't in the graph", re.port)));
+            continue;
+        }
+        if !state && before.is_none() {
+            out.push((name.to_string(), format!("{at} reads {}, which isn't in the graph", re.node)));
+            continue;
+        }
+        if !(src.wired)(name, re.node, re.port) {
+            out.push((name.to_string(), format!("{at} needs a wire from {name}")));
+        }
+        if before == Some(false) {
+            out.push((name.to_string(), format!("{at} reads {}, which doesn't run before {id}", re.node)));
+        }
+    }
+    out
+}

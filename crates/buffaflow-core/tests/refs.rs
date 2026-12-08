@@ -1,0 +1,75 @@
+//! `{{ node.port }}` refs: the cases of packages/core/test/check.test.ts and refs.test.ts (refsIn), with their words.
+use buffaflow_core::testing::test_node_type;
+use buffaflow_core::{check_graph, compile, refs_in};
+use serde_json::{json, Value};
+
+fn types(name: &str) -> Option<buffaflow_core::NodeTypeInfo> {
+    test_node_type(None, name)
+}
+fn n(id: &str, ty: &str, more: Value) -> Value {
+    let mut node = json!({ "id": id, "type": ty });
+    node.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+    node
+}
+fn a(id: &str) -> Value {
+    n(id, "test.action", json!({}))
+}
+/// "a.out" to "b.a.out": the first dot ends the source node, the next the target node.
+fn w(from: &str, to: &str) -> Value {
+    let (f, t) = (from.split_once('.').unwrap(), to.split_once('.').unwrap());
+    json!({ "from": { "node": f.0, "port": f.1 }, "to": { "node": t.0, "port": t.1 } })
+}
+fn g(mut nodes: Vec<Value>, wires: Vec<Value>) -> Value {
+    nodes.insert(0, n("ev", "test.event", json!({})));
+    json!({ "version": "1", "nodes": nodes, "wires": wires, "state": [{ "name": "count", "type": "number" }] })
+}
+fn refs(names: &[&str]) -> Value {
+    let text: Vec<String> = names.iter().map(|r| format!("{{{{ {r} }}}}")).collect();
+    json!({ "values": { "text": text.join(" and ") }, "refInputs": names.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>() })
+}
+/// (severity, port, message) of every problem, and compile's error.
+fn both(graph: &Value) -> (Vec<(String, String, String)>, Option<String>) {
+    let problems = check_graph(graph, &types).into_iter().map(|p| (p.severity, p.port.unwrap_or_default(), p.message)).collect();
+    (problems, compile(graph, &types).error)
+}
+fn error(port: &str, message: &str) -> (Vec<(String, String, String)>, Option<String>) {
+    (vec![("error".into(), port.into(), message.into())], Some(message.into()))
+}
+
+#[test]
+fn every_way_a_ref_input_is_wrong_is_checks_error_and_compiles() {
+    let b = |name: &str| n("b", "test.action", json!({ "refInputs": [{ "name": name }] }));
+    let line = vec![w("ev.then", "a.run"), w("a.then", "b.run")];
+    assert_eq!(both(&g(vec![a("a"), b("nodot")], line.clone())), error("nodot", "b: ref input \"nodot\" must be node.port"));
+    assert_eq!(both(&g(vec![a("a"), b("gone.out")], line.clone())), error("gone.out", "b: {{ gone.out }} reads gone, which isn't in the graph"));
+    assert_eq!(both(&g(vec![a("a"), b("state.nope")], line.clone())), error("state.nope", "b: {{ state.nope }} reads state field nope, which isn't in the graph"));
+    assert_eq!(both(&g(vec![a("a"), b("a.out")], line)), error("a.out", "b: {{ a.out }} needs a wire from a.out"));
+    // b runs first and a after it: a.out has no value when b fills in its text
+    let after = g(vec![a("a"), n("b", "test.action", refs(&["a.out"]))], vec![w("ev.then", "b.run"), w("b.then", "a.run"), w("a.out", "b.a.out")]);
+    assert_eq!(both(&after), error("a.out", "b: {{ a.out }} reads a, which doesn't run before b"));
+    // side by side isn't before either
+    let wires = vec![w("ev.then", "p.run"), w("p.one", "a.run"), w("p.two", "b.run"), w("a.out", "b.a.out")];
+    let side = g(vec![n("p", "flow.parallel", json!({})), a("a"), n("b", "test.action", refs(&["a.out"]))], wires);
+    assert_eq!(both(&side), error("a.out", "b: {{ a.out }} reads a, which doesn't run before b"));
+}
+
+#[test]
+fn a_ref_checks_clean_when_its_source_runs_before_it_and_is_wired_in() {
+    let wires = vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out"), w("v.out", "b.v.out"), w("state.count", "b.state.count")];
+    let graph = g(vec![a("a"), n("v", "test.value", json!({})), n("b", "test.action", refs(&["a.out", "v.out", "state.count"]))], wires);
+    assert_eq!(both(&graph), (vec![], None));
+}
+
+#[test]
+fn a_ref_with_no_ref_input_warns_that_it_fills_in_empty() {
+    let graph = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ a.out }}" } }))], vec![w("ev.then", "a.run"), w("a.then", "b.run")]);
+    assert_eq!(both(&graph), (vec![("warning".into(), "a.out".into(), "b: {{ a.out }} has no wire, so it fills in empty".into())], None));
+}
+
+#[test]
+fn refs_in_reads_node_port_refs_from_text_values_each_once() {
+    let node = json!({ "id": "b", "type": "t", "values": { "text": "{{ a.out }} {{a.out}} {{ name }} {{ ev.who }}", "n": 3, "deep": { "t": "{{ a.x }}" } } });
+    let found = refs_in(&node);
+    assert_eq!(found.iter().map(|r| r.name).collect::<Vec<_>>(), ["a.out", "ev.who"]);
+    assert_eq!((found[0].node, found[0].port), ("a", "out"));
+}

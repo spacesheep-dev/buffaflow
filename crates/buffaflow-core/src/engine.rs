@@ -1466,7 +1466,7 @@ fn matches(step: &Step, signal: &Signal) -> bool {
 }
 
 /// The `{{ port }}` at the start of `text`, if one is there: its name and its length.
-fn placeholder(text: &str) -> Option<(&str, usize)> {
+pub(crate) fn placeholder(text: &str) -> Option<(&str, usize)> {
     let inner = text.strip_prefix("{{")?;
     let end = inner.find(['{', '}'])?;
     if end == 0 || !inner[end..].starts_with("}}") {

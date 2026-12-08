@@ -3,6 +3,7 @@
 //! should see. A port of packages/core/src/check.ts. Pure, like `compile`.
 use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
+use crate::refs::{ref_input, ref_problems, refs_in, runs_before, RefSources};
 use crate::util::{js_string, parse_duration, to_json};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -226,7 +227,9 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
                 Some((_, list)) => list.push((from, from_port.to_string())),
                 None => n.data_in.push((to_port.to_string(), vec![(from, from_port.to_string())])),
             }
-            let spec = n.ty.inputs.iter().find(|i| i.name == to_port);
+            // A ref input ({{ node.port }} in a text value) is one of the node's inputs too.
+            let ref_spec = ref_input(n.node, to_port).map(|(execution, ty)| PortSpec { name: to_port.into(), execution, ty: ty.map(String::from), ..Default::default() });
+            let spec = n.ty.inputs.iter().find(|i| i.name == to_port).or(ref_spec.as_ref());
             let message = match spec {
                 _ if !n.known => return,
                 Some(s) if s.execution => format!("{said} is a value, but {}.{to_port} starts the node: use an execution output", n.id),
@@ -408,6 +411,24 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
         // ---- state sets only from outside every For each ----
         if !p.state_sets.is_empty() && p.chain.len() as i32 - (p.flow == Some(Flow::Collect)) as i32 > 0 {
             out.err(format!("state field {} is set inside a For each ({}): set it from a Collect", p.state_sets[0], p.id), Some(p.id), None, None);
+        }
+    }
+    // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
+    for (i, p) in nodes.iter().enumerate() {
+        let sources = RefSources {
+            wired: |to: &str, from: &str, port: &str| {
+                let from = if from == STATE_NODE { None } else { by_id.get(from).copied() };
+                p.data_in.iter().any(|(name, list)| name == to && list.iter().any(|w| w.0 == from && w.1 == port))
+            },
+            field: |name: &str| fields.contains_key(name),
+            before: |id: &str| by_id.get(id).map(|&s| nodes[s].ty.kind == NodeKind::Value || runs_before(s, i, nodes.len(), |n| nodes[n].all_exec.iter().copied())),
+        };
+        for (port, message) in ref_problems(p.id, p.node, sources) {
+            out.err(message, Some(p.id), Some(&port), None);
+        }
+        // A ref with no wire into it is never filled in: the engine gives it nothing.
+        for r in refs_in(p.node).iter().filter(|r| !p.data_in.iter().any(|d| d.0 == r.name)) {
+            out.warn(format!("{}: {{{{ {} }}}} has no wire, so it fills in empty", p.id, r.name), Some(p.id), Some(r.name), None);
         }
     }
     // ---- what compile lets through ----
