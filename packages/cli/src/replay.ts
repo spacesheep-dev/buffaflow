@@ -40,6 +40,8 @@ const isBlob = (v: unknown) => !!v && typeof v === "object" && typeof (v as { bl
 /** What the host answered, step by step, read back from a journal. */
 export class ReplayHost extends LocalHost {
   private answers = new Map<string, StepResult[]>();
+  /** Set: each call's answer is held here until the journal's next entry is that step's (see `replay`). */
+  held: { step: string; give: () => void }[] | undefined;
   private seen: Record<string, string>;
   private given: (name: string) => NodeTypeInfo | undefined;
   private required = new Map<string, Set<string>>();
@@ -119,8 +121,13 @@ export class ReplayHost extends LocalHost {
   }
 
   protected async answer(req: StepRequest): Promise<StepResult> {
-    const next = this.answers.get(req.step)?.shift();
-    return next ?? { failed: { message: `replay: the journal has no more answers for ${req.step}`, retryable: false } };
+    const held = this.held;
+    if (!held) return this.next(req.step);
+    return new Promise((resolve) => held.push({ step: req.step, give: () => resolve(this.next(req.step)) }));
+  }
+
+  private next(step: string): StepResult {
+    return this.answers.get(step)?.shift() ?? { failed: { message: `replay: the journal has no more answers for ${step}`, retryable: false } };
   }
 }
 
@@ -157,7 +164,24 @@ export async function replay(journal: Journal, opts: ReplayOptions = {}): Promis
   const resolved = await resolveBlobs(expected, opts.blob);
   const first = resolved[0] as Extract<JournalEntry, { type: "run_started" }>;
   if (isBlob(first.input)) throw new UsageError("the run's input is a blob: replay needs --db <the runs file> to read it");
+  // A host in the engine's process answers each step at once; one over HTTP answers later, in any order. The journal
+  // doesn't say which it was, so try the first and, when that differs, the second: the closer one counts.
+  const atOnce = await attempt(journal, resolved, opts, false);
+  if (!atOnce.diff) return atOnce;
+  try {
+    const later = await attempt(journal, resolved, opts, true);
+    return !later.diff || later.matched > atOnce.matched ? later : atOnce;
+  } catch {
+    return atOnce;
+  }
+}
+
+async function attempt(journal: Journal, resolved: JournalEntry[], opts: ReplayOptions, later: boolean): Promise<ReplayResult> {
+  const expected = journal.entries;
+  const first = resolved[0] as Extract<JournalEntry, { type: "run_started" }>;
   const host = new ReplayHost(resolved, first.graph, first.nodeTypes ?? {}, opts.host?.nodeTypes);
+  const held: NonNullable<ReplayHost["held"]> | undefined = later ? [] : undefined;
+  host.held = held;
   const got: JournalEntry[] = [];
   // The clock reads the time of the entry the engine writes next, so times, deadlines and retry times come out equal.
   let floor = first.at;
@@ -181,14 +205,24 @@ export async function replay(journal: Journal, opts: ReplayOptions = {}): Promis
     if (first.workflow) req.workflow = first.workflow;
     if (first.startKey) req.startKey = first.startKey;
     if (first.actor !== undefined) req.actor = first.actor;
+    // Settled, but for the answers held back: the engine has nothing else in flight for the run.
+    const quiet = async (): Promise<void> => {
+      if (!held) return env.settled(run);
+      for (let still = 0; still < 2; ) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        still = env.engine.busy(run) <= held.length ? still + 1 : 0;
+      }
+    };
     await env.engine.start(req);
     for (;;) {
-      await env.settled(run);
+      await quiet();
       const at = firstDiff(expected, got);
       if (at !== undefined || got.length >= expected.length) break;
       const next = expected[got.length]!;
       const before = got.length;
-      if (next.type === "signal_received") await env.engine.signal(run, next.signal);
+      const answer = held && (next.type === "step_done" || next.type === "step_failed" || next.type === "step_waiting") ? held.findIndex((h) => h.step === next.step) : -1;
+      if (answer >= 0) held!.splice(answer, 1)[0]!.give();
+      else if (next.type === "signal_received") await env.engine.signal(run, next.signal);
       else if (next.type === "step_reset") {
         if (next.by === "retry") await env.engine.retryStep(run, next.step, next.actor);
         else await env.engine.resetToNode(run, nodeOf.get(next.step) ?? next.step, next.actor);
@@ -196,7 +230,12 @@ export async function replay(journal: Journal, opts: ReplayOptions = {}): Promis
         const end = expected.slice(got.length).find((e) => e.type === "run_ended") as Extract<JournalEntry, { type: "run_ended" }> | undefined;
         await env.engine.cancel(run, end?.reason ?? "cancelled");
       } else await env.engine.wake(run);
-      await env.settled(run);
+      await quiet();
+      // Nothing moved and the host still owes an answer: give the oldest, so the diff shows what it leads to.
+      if (got.length === before && held?.length) {
+        held.shift()!.give();
+        await quiet();
+      }
       if (got.length === before) break; // nothing moved: the diff below says where
     }
     const view = await env.engine.getRun(run);
@@ -205,6 +244,7 @@ export async function replay(journal: Journal, opts: ReplayOptions = {}): Promis
     if (at !== undefined) result.diff = { seq: at + 1, expected: expected[at], got: got[at] };
     return result;
   } finally {
+    for (const h of held?.splice(0) ?? []) h.give(); // nobody waits for them now: let the calls end before closing
     await env.close();
   }
 }

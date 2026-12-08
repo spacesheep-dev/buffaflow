@@ -53,3 +53,23 @@ describe("replay with big values", () => {
     expect(withDb.out, withDb.err).toContain("✓");
   });
 });
+
+describe("replay of side-by-side steps", () => {
+  it("replays steps that ended out of the order they started in", { timeout: 20_000 }, async () => {
+    const dir = tmp();
+    const db = join(dir, "runs.sqlite");
+    // a starts first and ends last; c ends at once; b ends between them, so b2 starts before a ends.
+    const fixtures = JSON.parse(readFileSync(join(root, "testdata/graphs/parallel_join.host.json"), "utf8")) as Fixtures;
+    fixtures.steps = { ...fixtures.steps, a: { ...(fixtures.steps!.a as object), delay: "400ms" } as never, b: { done: { outputs: {} }, delay: "150ms" } };
+    writeFileSync(join(dir, "fixtures.json"), JSON.stringify(fixtures));
+    const ran = await cli("run", join(root, "testdata/graphs/parallel_join.json"), "--db", db, "--host", join(dir, "fixtures.json"));
+    expect(ran.out, ran.err).toContain("■ run done");
+    const file = join(dir, "run.jsonl");
+    writeFileSync(file, (await cli("export", runIdIn(ran.out)!, "--db", db)).out);
+    const ended = parseJournal(readFileSync(file, "utf8")).entries.flatMap((e) => (e.type === "step_done" && ["a", "b", "c"].includes(e.step) ? [e.step] : []));
+    expect(ended).toEqual(["c", "b", "a"]);
+    const r = await cli("replay", file, "--db", db);
+    expect(r.out, r.err).toContain("✓");
+    expect(r.code).toBe(0);
+  });
+});
