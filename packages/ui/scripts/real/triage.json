@@ -9,7 +9,7 @@
    "id": "classify",
    "type": "model",
    "label": "Classify",
-   "timeout": "30m"
+   "timeout": "1800s"
   },
   {
    "id": "label",
