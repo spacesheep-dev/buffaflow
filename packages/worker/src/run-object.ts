@@ -114,7 +114,7 @@ export class RunObject extends DurableObject<Env> {
     // The one call that makes this object's tables: every other finds none for an id nobody started, and leaves none.
     this.db.create();
     this.bind(run);
-    await this.loadNodeTypes(req.graph, undefined);
+    await this.loadNodeTypes(req.graph, undefined, req.actor, req.scope);
     return this.working_(() => this.engine.start(req));
   }
 
@@ -430,7 +430,7 @@ export class RunObject extends DurableObject<Env> {
     if (this.run === undefined) this.run = this.db.get("run") ?? run;
     if (this.run === run) {
       const first = this.db.first();
-      if (first?.type === "run_started") await this.loadNodeTypes(first.graph, first.nodeTypes);
+      if (first?.type === "run_started") await this.loadNodeTypes(first.graph, first.nodeTypes, first.actor, first.scope);
     }
     return this.working_(fn);
   }
@@ -516,7 +516,11 @@ export class RunObject extends DurableObject<Env> {
   }
   private remoteHost: ConnectHost | undefined;
 
-  private async loadNodeTypes(graph: Graph, pinned: Record<string, string> | undefined): Promise<void> {
+  /**
+   * The types this run's graph uses, from the host, into this object's cache. The cache is this run's alone, so a host
+   * that answers per maker (by the run's actor and scope) never has one run's answer served to another.
+   */
+  private async loadNodeTypes(graph: Graph, pinned: Record<string, string> | undefined, actor: Json | undefined, scope: string): Promise<void> {
     if (this.run && testHosts.has(this.run)) return;
     const now = Date.now();
     const cached = this.db.nodeTypes();
@@ -532,9 +536,11 @@ export class RunObject extends DurableObject<Env> {
     if (stale.length === 0) return;
     try {
       // Over Connect too the host is asked for these names only. A host that ignores them lists every type it has:
-      // keep the ones asked for.
+      // keep the ones asked for. Both paths pass the run's actor and scope.
       const remote = this.connectHost();
-      const infos = remote ? (await remote.loadNodeTypes(stale)).filter((t) => stale.includes(t.name)) : await this.env.HOST.nodeTypes(stale);
+      const infos = remote
+        ? (await remote.loadNodeTypes(stale, { actor, scope })).filter((t) => stale.includes(t.name))
+        : await this.env.HOST.nodeTypes(stale, actor, scope);
       for (const info of infos) {
         this.db.putNodeType(info.name, info as unknown as Json, now);
         this.types.set(info.name, info);

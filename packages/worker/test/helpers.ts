@@ -99,6 +99,6 @@ export function fanOut(n: number): Graph {
   return { version: "v1", nodes, wires };
 }
 
-export async function start(graph: Graph, input: Json = {}, scope = "space_test", extra: { startKey?: string; workflow?: string } = {}) {
-  return engine.start({ scope, graph, input, workflow: extra.workflow ?? "wf", ...(extra.startKey ? { startKey: extra.startKey } : {}) });
+export async function start(graph: Graph, input: Json = {}, scope = "space_test", extra: { startKey?: string; workflow?: string; actor?: Json } = {}) {
+  return engine.start({ scope, graph, input, workflow: extra.workflow ?? "wf", ...(extra.startKey ? { startKey: extra.startKey } : {}), ...(extra.actor !== undefined ? { actor: extra.actor } : {}) });
 }

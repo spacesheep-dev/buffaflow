@@ -83,6 +83,11 @@ message CancelJobResponse {}
 message ListNodeTypesRequest {
   // Only these types; a name the host doesn't have is left out of the answer. Empty: every type.
   repeated string names = 1;
+  // The run's, from its run_started, when the engine asks for a run's graph: so a host can answer per maker. A host
+  // that doesn't need them ignores them; both are unset when nothing asks for a run.
+  string scope = 2;
+  // Opaque: who the run acts as, as the caller gave it at start.
+  google.protobuf.Value actor = 3;
 }
 
 message ListNodeTypesResponse {

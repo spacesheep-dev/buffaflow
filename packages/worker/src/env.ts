@@ -1,4 +1,4 @@
-import type { NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@buffaflow/core";
+import type { Json, NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@buffaflow/core";
 import type { IndexObject } from "./index-object.ts";
 import type { LimiterObject } from "./limiter-object.ts";
 import type { RunObject } from "./run-object.ts";
@@ -10,8 +10,11 @@ import type { RunObject } from "./run-object.ts";
  */
 export interface Steps {
   run(req: StepRequest): Promise<StepResult>;
-  /** The types asked for that the host knows; unknown names are left out. */
-  nodeTypes(names: string[]): Promise<NodeTypeInfo[]>;
+  /**
+   * The types asked for that the host knows; unknown names are left out. `actor` and `scope` are the run's, from its
+   * run_started (the start call's), so a host can answer per maker; a host that doesn't need them ignores them.
+   */
+  nodeTypes(names: string[], actor?: Json, scope?: string): Promise<NodeTypeInfo[]>;
   /** Optional: stop a hand-off (a box or machine job) when its run is cancelled. */
   cancelJob?(req: { run: RunId; step: StepId; job: string; key: string }): Promise<void>;
 }

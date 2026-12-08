@@ -1,7 +1,7 @@
 // HostService (host.proto): the engine's side, a Host that calls it, and a host's side for one written in JS.
 import { create } from "@bufbuild/protobuf";
 import { createClient, type ConnectRouter, type Transport } from "@connectrpc/connect";
-import { nodeTypeFromProto, nodeTypeToProto, stepRequestFromProto, stepRequestToProto, stepResultFromProto, stepResultToProto, type Host, type NodeTypeInfo, type StepRequest, type StepResult } from "@buffaflow/core";
+import { nodeTypeFromProto, nodeTypeToProto, stepRequestFromProto, stepRequestToProto, stepResultFromProto, stepResultToProto, valueFromProto, valueToProto, type Host, type Json, type NodeTypeInfo, type StepRequest, type StepResult } from "@buffaflow/core";
 import { CancelJobResponseSchema, HostService, ListNodeTypesResponseSchema } from "@buffaflow/proto";
 import { connectError } from "./errors.ts";
 
@@ -9,9 +9,10 @@ import { connectError } from "./errors.ts";
 export interface ConnectHost extends Required<Host> {
   /**
    * ListNodeTypes: the named types (a graph's), or every type the host has when no names are given. Call it before
-   * the engine walks a graph, and again to see new types. With names, the types learnt before are kept.
+   * the engine walks a graph, and again to see new types. With names, the types learnt before are kept. `run` is the
+   * run's actor and scope (from its run_started), for a host that answers per maker.
    */
-  loadNodeTypes(names?: string[]): Promise<NodeTypeInfo[]>;
+  loadNodeTypes(names?: string[], run?: { actor?: Json; scope?: string }): Promise<NodeTypeInfo[]>;
 }
 
 /**
@@ -34,8 +35,9 @@ export function connectHost(transport: Transport): ConnectHost {
       await client.cancelJob(req);
     },
     nodeType: (name) => types.get(name),
-    async loadNodeTypes(names = []) {
-      const list = (await client.listNodeTypes({ names })).types.map(nodeTypeFromProto);
+    async loadNodeTypes(names = [], run = {}) {
+      const req = { names, ...(run.scope ? { scope: run.scope } : {}), ...(run.actor !== undefined ? { actor: valueToProto(run.actor) } : {}) };
+      const list = (await client.listNodeTypes(req)).types.map(nodeTypeFromProto);
       if (names.length === 0) types.clear();
       for (const t of list) types.set(t.name, t);
       return list;
@@ -47,8 +49,11 @@ export function connectHost(transport: Transport): ConnectHost {
 export interface HostCalls {
   runStep(req: StepRequest): Promise<StepResult>;
   cancelJob?(req: { run: string; step: string; job: string; key: string }): Promise<void>;
-  /** The named types, or all of them for no names. Names it doesn't answer for are left out; extra types are dropped. */
-  nodeTypes(names: string[]): NodeTypeInfo[] | Promise<NodeTypeInfo[]>;
+  /**
+   * The named types, or all of them for no names. Names it doesn't answer for are left out; extra types are dropped.
+   * `actor` and `scope` are the run's when the engine asks for a run's graph (unset otherwise); a host may ignore them.
+   */
+  nodeTypes(names: string[], actor?: Json, scope?: string): NodeTypeInfo[] | Promise<NodeTypeInfo[]>;
 }
 
 /** HostService's routes for a ConnectRouter. */
@@ -67,7 +72,7 @@ export function hostRoutes(host: HostCalls): (router: ConnectRouter) => void {
       return create(CancelJobResponseSchema);
     }));
     router.rpc(HostService.method.listNodeTypes, call(async (req) => {
-      const types = await host.nodeTypes(req.names);
+      const types = await host.nodeTypes(req.names, req.actor ? valueFromProto(req.actor) : undefined, req.scope || undefined);
       const asked = req.names.length > 0 ? new Set(req.names) : undefined;
       return create(ListNodeTypesResponseSchema, { types: (asked ? types.filter((t) => asked.has(t.name)) : types).map(nodeTypeToProto) });
     }));
