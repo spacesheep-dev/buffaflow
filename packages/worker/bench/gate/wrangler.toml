@@ -1,0 +1,23 @@
+# Where a Durable Object's step waits on Cloudflare (worker.ts). A Worker of its own, so it's deployed, run and deleted
+# alone. Locally: `wrangler dev -c bench/gate/wrangler.toml` from packages/worker, then `node bench/gate/run.ts --base
+# http://localhost:8787`. On Cloudflare: `wrangler deploy -c bench/gate/wrangler.toml`, `node bench/gate/run.ts --base
+# <its workers.dev URL>`, then `wrangler delete -c bench/gate/wrangler.toml`.
+name = "buffaflow-gate"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+minify = true
+workers_dev = true
+
+# The host, as the bench's: an entrypoint of this Worker, reached over a service binding.
+[[services]]
+binding = "HOST"
+service = "buffaflow-gate"
+entrypoint = "GateHost"
+
+[[durable_objects.bindings]]
+name = "GATE"
+class_name = "GateObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GateObject"]
