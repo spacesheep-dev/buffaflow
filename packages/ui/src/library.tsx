@@ -75,6 +75,7 @@ export function Page(p: {
   crumbs: Crumb[];
   loads: Array<Loaded<unknown>>;
   keys?: Array<[string, string]>;
+  /** @deprecated Focus has no top bar: put search and filters in the screen's own .ap-tools row. Ignored. */
   tools?: ComponentChildren;
   children: ComponentChildren;
   onKey?: (e: KeyboardEvent) => void;
@@ -102,25 +103,25 @@ export function Page(p: {
   }, []);
   return (
     <div class={`ge page${p.phone ? " phone" : ""}`} data-theme={p.theme} ref={root} onKeyDown={p.onKey}>
-      <header class="top">
-        <nav class={`crumbs${p.crumbs.length > 1 ? " has-up" : ""}`} aria-label="Where you are">
-          <span class="ws">aurelio</span>
+      {/* Focus: no top bar. The shell's rail says the section; a nested page (a workflow, its start) gets a back
+          row; each screen draws its own .ap-head (h1, meta, primary action) and .ap-tools (chips, search). */}
+      {p.crumbs.length > 1 && (
+        <nav class="ap-crumbs" aria-label="Where you are">
           {p.crumbs.map((c, i) => (
             <Fragment key={i}>
-              <span class="sep">/</span>
+              {i > 0 && <span class="sep">/</span>}
               {c.href && i < p.crumbs.length - 1 ? (
-                <a class={`crumb${i === p.crumbs.length - 2 ? " up" : ""}`} href={c.href}>
-                  {p.phone && i === p.crumbs.length - 2 ? `‹ ${c.label}` : c.label}
+                <a class="ap-link" href={c.href}>
+                  {c.label}
                 </a>
               ) : (
-                <span class="crumb-last">{c.label}</span>
+                <span aria-current="page">{c.label}</span>
               )}
             </Fragment>
           ))}
         </nav>
-        {p.tools}
-        {loading && <div class="progress" aria-label="Refreshing" />}
-      </header>
+      )}
+      {loading && <div class="progress" aria-label="Refreshing" />}
       {offline ? (
         <div class="banner" role="status">
           <span class="dot" style={{ background: "var(--warn)" }} />
