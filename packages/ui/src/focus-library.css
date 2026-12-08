@@ -12,8 +12,8 @@
 .ap-wf h2 .ap-link::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
 .ap-wf:hover { border-color: var(--brand-accent); box-shadow: 5px 5px 0 var(--brand-accent); }
 .ap-wf:hover h2 .ap-link { text-decoration: underline; }
-.ap-wf h2 .ap-link:focus-visible { outline: 0; }
-.ap-wf:has(h2 .ap-link:focus-visible) { outline: 3px solid var(--brand-accent); outline-offset: 3px; }
+/* the ring is the link's own (the card is its click target, not its focus) */
+.ap-wf h2 .ap-link:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 3px; border-radius: 4px; }
 .ap-wf .k-meta { margin: 0; }
 .ap-trig { margin: 0; color: var(--brand-muted); font-size: 14.5px; }
 .ap-strip { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 0; }
@@ -56,7 +56,8 @@
 .st-pin { margin: 0; font-size: 14px; color: var(--brand-muted); }
 .st-bad { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--bad-tint); color: var(--bad); font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .st-cli { margin: 22px 28px 0; font-size: 14px; color: var(--brand-muted); max-width: 760px; }
-.st-cli code { font-family: var(--font-mono); color: var(--brand-ink); display: block; max-width: 100%; margin-top: 4px; white-space: nowrap; overflow-x: auto; padding-bottom: 4px; }
+/* it wraps rather than scrolls: a scrolling line would need a tab stop of its own */
+.st-cli code { font-family: var(--font-mono); color: var(--brand-ink); display: block; max-width: 100%; margin-top: 4px; overflow-wrap: anywhere; user-select: all; }
 
 @container (max-width: 640px) {
   .ap-wfs { padding: 0 16px; grid-template-columns: minmax(0, 1fr); }
