@@ -100,7 +100,9 @@
 .k-btn.line { background: transparent; color: var(--brand-accent); }
 .k-btn.line:hover { background: color-mix(in srgb, var(--brand-accent) 10%, transparent); }
 .k-btn.quiet { background: transparent; border-color: transparent; color: var(--brand-ink); text-decoration: underline; text-underline-offset: 3px; }
-.k-btn.quiet:hover { background: color-mix(in srgb, var(--brand-ink) 8%, transparent); }
+/* its hover fill has to read as a change on a white page: 8% of the ink does on the dark ground, not on the light one */
+.k-btn.quiet:hover { background: color-mix(in srgb, var(--brand-ink) 14%, transparent); }
+.ge[data-theme="dark"] .k-btn.quiet:hover { background: color-mix(in srgb, var(--brand-ink) 8%, transparent); }
 .ap-note > .k-btn { margin-left: 6px; }
 .k-btn.danger { background: transparent; color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
 .k-btn:is(:disabled, [aria-disabled="true"]) { opacity: .45; cursor: not-allowed; }
