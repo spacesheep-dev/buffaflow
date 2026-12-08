@@ -33,3 +33,35 @@ new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
 LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}}'
 # A run whose object stops mid-step (a crash, a deploy) is woken again after this long without progress.
 RESUME_AFTER_MS = "10000"
+
+# ENGINE = "wasm": the same Worker on the Rust core as wasm, chosen at build time (`wrangler deploy --env wasm`), so the
+# bundle carries one core. The default build above is ENGINE = "ts". Bindings aren't inherited by an env: repeated here.
+[env.wasm]
+name = "buffaflow-wasm"
+main = "src/index-wasm.ts"
+
+
+[[env.wasm.services]]
+binding = "HOST"
+service = "spacesheep-app"
+entrypoint = "GraphSteps"
+
+[[env.wasm.durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[env.wasm.durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[env.wasm.durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[env.wasm.migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
+
+[env.wasm.vars]
+LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}}'
+RESUME_AFTER_MS = "10000"

@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { connectHost, fetchTransport, type ConnectHost } from "@buffaflow/connect";
-import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf, withoutChoices } from "@buffaflow/core";
+import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, entryLine } from "@buffaflow/core";
+import { core } from "./engine-core.ts";
 import type {
   CannedHost,
   EngineApi,
@@ -41,6 +42,11 @@ const enc = new TextEncoder();
  * runFixture does, so answers that come together are journaled together. Module scope: it outlives an abort.
  */
 const testHosts = new Map<RunId, CannedHost>();
+/** core's cannedHost, handed in by the test Worker (test/test-worker.ts), so a deployed Worker never carries it. */
+let makeTestHost: ((file: HostFile) => CannedHost) | undefined;
+export function useTestHosts(make: (file: HostFile) => CannedHost): void {
+  makeTestHost = make;
+}
 
 /** A live view's writer, and the bytes written to it that its reader hasn't taken yet. */
 const NEWLINE = new TextEncoder().encode("\n");
@@ -105,7 +111,7 @@ export class RunObject extends DurableObject<Env> {
     this.limits = parseLimits(env.LIMITS);
     this.testClock = env.ALLOW_TEST_CLOCK === "1" && this.db.getNum("test_now") !== undefined;
     for (const [name, t] of this.db.nodeTypes()) this.types.set(name, t.info as unknown as NodeTypeInfo);
-    this.engine = createEngine(this.options());
+    this.engine = core().createEngine(this.options());
   }
 
   // ---------- the engine's calls, for the Engine entrypoint ----------
@@ -259,8 +265,8 @@ export class RunObject extends DurableObject<Env> {
 
   /** Answer this run's steps with core's canned host for `file` (a .host.json), in this isolate. */
   testUseHost(run: RunId, file: string): void {
-    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test host is off");
-    testHosts.set(run, cannedHost(JSON.parse(file) as HostFile));
+    if (this.env.ALLOW_TEST_CLOCK !== "1" || !makeTestHost) throw new Error("the test host is off");
+    testHosts.set(run, makeTestHost(JSON.parse(file) as HostFile));
   }
 
   /** The canned host's calls that will never be answered (their deadlines), and every call it got. */
@@ -394,15 +400,9 @@ export class RunObject extends DurableObject<Env> {
   /** The index row again, from the journal alone. */
   private rebuildIndex(): void {
     try {
-      let st: ReturnType<typeof apply> | undefined;
-      for (let seq = 0; ; ) {
-        const page = this.db.read(seq, 2000);
-        if (page.length === 0) break;
-        for (const e of page) st = apply(st, e);
-        seq = page[page.length - 1]!.seq;
-      }
-      if (st) {
-        this.db.putIndex(indexRowOf(st));
+      const row = core().indexRow((afterSeq) => this.db.read(afterSeq, 2000));
+      if (row) {
+        this.db.putIndex(row);
         this.db.set("index_rebuilds", (this.db.getNum("index_rebuilds") ?? 0) + 1);
         return;
       }
@@ -543,7 +543,7 @@ export class RunObject extends DurableObject<Env> {
         : await this.env.HOST.nodeTypes(stale, actor, scope);
       for (const got of infos) {
         // a port's picker choices are the editor's: the run doesn't keep them
-        const info = withoutChoices(got);
+        const info = core().withoutChoices(got);
         this.db.putNodeType(info.name, info as unknown as Json, now);
         this.types.set(info.name, info);
       }
@@ -746,11 +746,7 @@ export class RunObject extends DurableObject<Env> {
     if (!this.holds) {
       const first = this.db.first();
       if (first?.type !== "run_started") return undefined;
-      const holds = new Map<string, number>();
-      for (const p of compile(first.graph, (name) => this.types.get(name)).nodes.values()) {
-        holds.set(p.type.name, Math.max(holds.get(p.type.name) ?? 0, p.timeoutMs));
-      }
-      this.holds = holds;
+      this.holds = core().holds(first.graph, (name) => this.types.get(name));
     }
     return this.holds.get(nodeType);
   }

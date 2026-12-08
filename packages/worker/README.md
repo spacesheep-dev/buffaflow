@@ -33,6 +33,25 @@ interface Steps {
 The engine needs a node type synchronously, so a run fetches the types its graph uses before each engine call and
 keeps them in its SQLite. It fetches again when one is missing, five minutes old, or not the version the run started on.
 
+## The engine: ENGINE = "ts" | "wasm"
+
+The Worker runs one core, chosen when it is built, never both:
+
+| Build | Entry | Core |
+|---|---|---|
+| `wrangler deploy` (default) | `src/index.ts` | the TypeScript core (`@buffaflow/core`) |
+| `wrangler deploy --env wasm` | `src/index-wasm.ts` | the Rust core as wasm (`crates/buffaflow-wasm`) |
+
+Everything else (`src/worker.ts`, the run, index and limiter objects) reaches the engine only through
+`EngineCore` in `src/engine-core.ts`, which the entry sets. From `@buffaflow/core` the rest of the Worker takes only
+types, request parsing (`requests.ts`), the proto converters (`wire.ts`) and small helpers (`util.ts`):
+`node bench/bundle.ts` builds both, prints their upload size, and fails if any TS engine module (engine, plan,
+check, state, refs, telemetry, memory, testing) reaches the wasm build. `@buffaflow/core` is `"sideEffects": false`
+for this. The test Worker hands core's `cannedHost` to the run objects (`useTestHosts`), so no deployed build
+carries it.
+
+The wasm build isn't wired yet: `src/engine-wasm.ts` refuses every call until the wasm API is built.
+
 ## The alarm
 
 A run has one alarm, set to the earliest of:
