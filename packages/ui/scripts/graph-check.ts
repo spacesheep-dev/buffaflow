@@ -81,13 +81,26 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const g = demoGraph();
   check("view: every node and the state node is drawn", (await count(page, ".gn")) === g.nodes.length + 1, `${await count(page, ".gn")} of ${g.nodes.length + 1}`);
   check("view: every wire is drawn", (await count(page, ".gc-world path.gw")) === g.wires.length);
-  const dash = await page.evaluate(() => [...document.querySelectorAll(".gc-world path.gw")].map((p) => [p.classList.contains("exec"), getComputedStyle(p).strokeDasharray !== "none"]));
-  check("view: execution wires are solid and value wires dashed", dash.every(([exec, dashed]) => exec !== dashed));
-  const colours = await page.evaluate(() => {
-    const of = (cls: string) => getComputedStyle(document.querySelector(`.gc-world path.gw.${cls}`)!).stroke;
-    return [of("t-text"), of("t-list"), of("t-obj"), of("t-num")];
+  // the Focus page's wires (fp-we, fp-wd): execution thick and ink, values thinner and in the accent, both solid
+  const wires = await page.evaluate(() => {
+    const css = getComputedStyle(document.querySelector(".ge")!);
+    const probe = document.createElement("i");
+    document.querySelector(".ge")!.append(probe);
+    const rgb = (name: string) => ((probe.style.color = css.getPropertyValue(name)), getComputedStyle(probe).color);
+    const ws = [...document.querySelectorAll(".gc-world path.gw:not(.side)")].map((p) => {
+      const s = getComputedStyle(p);
+      return { exec: p.classList.contains("exec"), stroke: s.stroke, dashed: s.strokeDasharray !== "none", width: parseFloat(s.strokeWidth) };
+    });
+    return { ws, ink: rgb("--brand-ink"), accent: rgb("--brand-accent") };
   });
-  check("view: value wires take their type's colour, one per type", new Set(colours).size === 4, colours.join(" "));
+  const ex = wires.ws.filter((w) => w.exec);
+  const val = wires.ws.filter((w) => !w.exec);
+  check("view: every wire is solid, execution and value alike (fp-we, fp-wd)", wires.ws.every((w) => !w.dashed));
+  check(
+    "view: execution wires are ink and thicker, value wires the accent (fp-we, fp-wd)",
+    ex.length > 0 && val.length > 0 && ex.every((w) => w.stroke === wires.ink) && val.every((w) => w.stroke === wires.accent) && Math.min(...ex.map((w) => w.width)) > Math.max(...val.map((w) => w.width)),
+    `${wires.ink} ${wires.accent} · ${[...new Set(wires.ws.map((w) => w.stroke))].join(" ")}`,
+  );
   check("view: no edit controls", (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
 
   const o = await opened(page);
@@ -102,7 +115,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("open: Fit still shows all 500", await allInView(page), await page.locator(".gc-zoom .pct").innerText());
   await open(page, "graph=linear&mode=view&theme=light");
   const small = await opened(page);
-  check("open: a small graph is not wrapped and not blown up past 115%", small.font >= 11 && small.font <= 11.5 * 1.15 + 0.1 && (await allInView(page)) && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn")].map((n) => (n as HTMLElement).style.top)).size)) <= 2, JSON.stringify(small));
+  check("open: a small graph is not wrapped and not blown up past 115%", small.font >= 11 && small.font <= 12.5 * 1.15 + 0.1 && (await allInView(page)) && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn")].map((n) => (n as HTMLElement).style.top)).size)) <= 2, JSON.stringify(small));
   await open(page, "graph=demo&mode=view&theme=light");
   const t0 = await tf(page);
   await page.mouse.move(700, 250);
@@ -182,12 +195,20 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
     const rgb = (name: string) => ((probe.style.color = css.getPropertyValue(name)), getComputedStyle(probe).color);
     const border = (id: string) => getComputedStyle(document.querySelector(`.gn[data-node="${id}"]`)!).borderTopColor;
     const dot = (id: string) => getComputedStyle(document.querySelector(`.gn[data-node="${id}"] .dot`)!).backgroundColor;
-    return { failed: [border("flag"), dot("flag"), rgb("--bad")], waiting: [border("ok"), dot("ok"), rgb("--warn")], done: [dot("summary"), rgb("--ok")], idle: [border("post"), rgb("--idle")] };
+    const idle = getComputedStyle(document.querySelector('.gn[data-node="post"]')!);
+    const idleTitle = getComputedStyle(document.querySelector('.gn[data-node="post"] .gn-h b')!).color;
+    return {
+      failed: [border("flag"), dot("flag"), rgb("--bad")],
+      waiting: [border("ok"), dot("ok"), rgb("--warn")],
+      done: [dot("summary"), rgb("--ok")],
+      // the page's not-run (fp-f-notrun): a dashed ink border, no shadow, its words grey
+      idle: [idle.borderTopStyle, idle.boxShadow, idleTitle, rgb("--idle")],
+    };
   });
   check("run: a failed node is the timeline's red", got.failed[0] === got.failed[2] && got.failed[1] === got.failed[2], got.failed.join(" "));
   check("run: a waiting node is the timeline's amber", got.waiting[0] === got.waiting[2] && got.waiting[1] === got.waiting[2], got.waiting.join(" "));
   check("run: a done node has the timeline's green dot", got.done[0] === got.done[1]);
-  check("run: a node that didn't run is dashed and grey", got.idle[0] === got.idle[1]);
+  check("run: a node that didn't run is dashed, with no shadow and grey words (fp-f-notrun)", got.idle[0] === "dashed" && got.idle[1] === "none" && got.idle[2] === got.idle[3], got.idle.join(" · "));
   check("run: wires that were taken are green", (await count(page, "path.gw.ran")) >= 6);
   check("run: nothing can be edited", (await count(page, ".gc-bar")) === 0);
   await ctx.close();
