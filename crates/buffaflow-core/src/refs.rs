@@ -33,15 +33,16 @@ pub fn parse_ref(name: &str) -> Option<Ref<'_>> {
     node_port_path(name).filter(|r| r.1.is_none()).map(|r| r.0)
 }
 
-/// The node.port refs in a node's text values (the engine fills only top-level text), each port once, in order.
+/// The node.port refs in a node's text values, each port once, in order. A value's texts are its own, or those at
+/// any depth of an object or list (the engine fills them all); keys aren't read.
 pub fn refs_in(node: &Value) -> Vec<Ref<'_>> {
-    let mut out: Vec<Ref> = Vec::new();
-    let values: Box<dyn Iterator<Item = &Value> + '_> = match node.get("values") {
-        Some(Value::Object(o)) => Box::new(o.values()),
-        Some(Value::Array(a)) => Box::new(a.iter()),
-        _ => return out,
-    };
-    for text in values.filter_map(Value::as_str) {
+    fn walk<'a>(v: &'a Value, out: &mut Vec<Ref<'a>>) {
+        let text = match v {
+            Value::String(text) => text.as_str(),
+            Value::Array(a) => return a.iter().for_each(|x| walk(x, out)),
+            Value::Object(o) => return o.values().for_each(|x| walk(x, out)),
+            _ => return,
+        };
         let mut rest = text;
         while let Some(at) = rest.find("{{") {
             rest = &rest[at..];
@@ -54,6 +55,11 @@ pub fn refs_in(node: &Value) -> Vec<Ref<'_>> {
             }
             rest = &rest[len..];
         }
+    }
+    let mut out: Vec<Ref> = Vec::new();
+    match node.get("values") {
+        Some(v @ (Value::Object(_) | Value::Array(_))) => walk(v, &mut out),
+        _ => {}
     }
     out
 }

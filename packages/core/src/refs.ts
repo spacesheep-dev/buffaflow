@@ -23,18 +23,24 @@ export function parseRef(name: string): Ref | undefined {
   return m && m[3] === undefined ? { name, node: m[1]!, port: m[2]! } : undefined;
 }
 
-/** The node.port refs in a node's text values (the engine fills only top-level text), each port once, in order. */
+/**
+ * The node.port refs in a node's text values, each port once, in order. A value's texts are its own, or those at any
+ * depth of an object or list (the engine fills them all); keys aren't read.
+ */
 export function refsIn(node: GraphNode): Ref[] {
   const out: Ref[] = [];
-  for (const k of Object.keys(node.values ?? {})) {
-    const v = node.values![k];
-    if (typeof v !== "string" || !v.includes("{{")) continue;
-    for (const m of v.matchAll(TEMPLATE)) {
-      const p = NODE_PORT_PATH.exec(m[1]!);
-      const name = p && `${p[1]}.${p[2]}`;
-      if (p && !out.some((o) => o.name === name)) out.push({ name: name!, node: p[1]!, port: p[2]! });
-    }
-  }
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      if (!v.includes("{{")) return;
+      for (const m of v.matchAll(TEMPLATE)) {
+        const p = NODE_PORT_PATH.exec(m[1]!);
+        const name = p && `${p[1]}.${p[2]}`;
+        if (p && !out.some((o) => o.name === name)) out.push({ name: name!, node: p[1]!, port: p[2]! });
+      }
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (typeof v === "object" && v !== null) for (const k of Object.keys(v)) walk((v as Record<string, unknown>)[k]);
+  };
+  for (const k of Object.keys(node.values ?? {})) walk(node.values![k]);
   return out;
 }
 

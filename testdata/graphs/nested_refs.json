@@ -1,0 +1,121 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "a",
+   "type": "test.action"
+  },
+  {
+   "id": "b",
+   "type": "test.action",
+   "values": {
+    "body": {
+     "title": "Re: {{ a.out.title }}",
+     "count": "{{ a.n }}",
+     "record": {
+      "whole": "{{ a.out }}",
+      "id": "{{ a.out.id }}"
+     },
+     "{{ a.who }}": "a key stays",
+     "self": "{{ body }}",
+     "mixed": "{{ body }} by {{ a.who }}",
+     "none": "{{ a.out.nope }}",
+     "plain": true,
+     "n": 3
+    },
+    "list": [
+     "{{ a.n }}",
+     "n={{ a.n }}",
+     [
+      "{{ a.who }}",
+      {
+       "deep": "{{ a.out.title }}"
+      }
+     ],
+     null,
+     4
+    ],
+    "wired": {
+     "lost": "{{ a.who }}"
+    }
+   },
+   "refInputs": [
+    {
+     "name": "a.out"
+    },
+    {
+     "name": "a.n"
+    },
+    {
+     "name": "a.who"
+    }
+   ]
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "then"
+   },
+   "to": {
+    "node": "b",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "out"
+   },
+   "to": {
+    "node": "b",
+    "port": "a.out"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "n"
+   },
+   "to": {
+    "node": "b",
+    "port": "a.n"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "who"
+   },
+   "to": {
+    "node": "b",
+    "port": "a.who"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "out"
+   },
+   "to": {
+    "node": "b",
+    "port": "wired"
+   }
+  }
+ ],
+ "version": "1"
+}

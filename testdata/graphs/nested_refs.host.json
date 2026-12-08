@@ -1,0 +1,19 @@
+{
+ "steps": {
+  "a": {
+   "done": {
+    "outputs": {
+     "out": {
+      "id": "rec_7",
+      "title": "Ship it"
+     },
+     "who": "ada",
+     "n": 7
+    }
+   }
+  },
+  "b": {
+   "echo": true
+  }
+ }
+}

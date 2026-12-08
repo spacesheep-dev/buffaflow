@@ -19,8 +19,22 @@ const b = (g: Graph) => g.nodes.find((n) => n.id === "b")!;
 describe("refsIn", () => {
   it("reads node.port refs from text values, each once, and leaves a node's own {{ port }} alone", () => {
     const node: GraphNode = { id: "b", type: "t", values: { text: "{{ a.out }} {{a.out}} {{ name }} {{ ev.who }}", n: 3, deep: { t: "{{ a.x }}" } } };
-    expect(refsIn(node).map((r) => r.name)).toEqual(["a.out", "ev.who"]);
+    expect(refsIn(node).map((r) => r.name)).toEqual(["a.out", "ev.who", "a.x"]);
     expect(refsIn(node)[0]).toEqual({ name: "a.out", node: "a", port: "out" });
+  });
+
+  it("reads the texts at any depth of an object or list value, in order, and never a key", () => {
+    const node: GraphNode = { id: "b", type: "t", values: { body: { "{{ k.ey }}": "x", title: "Re: {{ a.out.title }}", tags: ["{{ ev.who }}", 3, [{ deep: "{{ a.n }}" }]] }, list: ["{{ a.out }}", null] } };
+    expect(refsIn(node).map((r) => r.name)).toEqual(["a.out", "ev.who", "a.n"]);
+  });
+
+  it("a nested ref gets its ref input and wire, and one to a node that isn't there is check's to name", () => {
+    const g = syncRefInputs(graph({ values: { body: { title: "{{ a.out.title }}", tags: ["{{ gone.out }}"] } } }));
+    expect(b(g).refInputs).toEqual([{ name: "a.out" }]);
+    expect(refWires(g)).toEqual([{ from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } }]);
+    expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ gone.out }} has no wire, so it fills in empty"]);
+    const said = { ...g, nodes: g.nodes.map((n) => (n.id === "b" ? { ...n, refInputs: [...n.refInputs!, { name: "gone.out" }] } : n)) };
+    expect(checkGraph(said, testNodeTypes()).filter((p) => p.severity === "error").map((p) => p.message)).toEqual(["b: {{ gone.out }} reads gone, which isn't in the graph"]);
   });
 });
 

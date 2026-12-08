@@ -20,7 +20,7 @@ const fixture = (name: string) => ({
 });
 
 describe("wire: the journal", () => {
-  it("has all 38 goldens", () => expect(names.length).toBe(38));
+  it("has all 39 goldens", () => expect(names.length).toBe(39));
 
   let entries = 0;
   for (const name of names) {
@@ -36,7 +36,7 @@ describe("wire: the journal", () => {
     });
   }
   it("covered every golden entry and every entry type", () => {
-    expect(entries).toBe(622);
+    expect(entries).toBe(630);
   });
 
   it("keeps what the goldens don't have: a trace, a null deadline, an actor on a reset", () => {

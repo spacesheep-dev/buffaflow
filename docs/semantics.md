@@ -91,6 +91,11 @@ A step's `input` holds every port in the node's `values` and every port a data w
    whose source isn't in the graph, isn't wired in, or doesn't run before the node is an error (`compile` and check).
    A ref may go on with a path, `{{ node.port.a.b }}`: the first dot after the node ends the port, and the rest is dug
    out of that input's value as `where` paths are (missing: nothing). Refs to one port share its ref input and wire.
+   An object or list value is filled the same way: every text at any depth of it is a template, `{{ port }}` and
+   `{{ node.port }}` alike, and one that is exactly one `{{ port }}` becomes the value itself there too
+   (`{"count": "{{ a.n }}"}` gives `{"count": 7}`). Keys are never filled. A `{{ port }}` naming the port the value
+   is typed on stays as written, at any depth. A wire into the port wins over the whole value (rule 1): nothing of
+   the typed value is used. `compile` and check read nested refs as they read a text's.
 4. A `required` input of the node type that is missing or null: the step fails without a host call
    (`step_failed {attempt: 0, message: "missing input <port>"}`), not retried.
 

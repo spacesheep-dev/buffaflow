@@ -70,8 +70,26 @@ fn a_ref_with_no_ref_input_warns_that_it_fills_in_empty() {
 fn refs_in_reads_node_port_refs_from_text_values_each_once() {
     let node = json!({ "id": "b", "type": "t", "values": { "text": "{{ a.out }} {{a.out}} {{ name }} {{ ev.who }}", "n": 3, "deep": { "t": "{{ a.x }}" } } });
     let found = refs_in(&node);
-    assert_eq!(found.iter().map(|r| r.name).collect::<Vec<_>>(), ["a.out", "ev.who"]);
+    assert_eq!(found.iter().map(|r| r.name).collect::<Vec<_>>(), ["a.out", "ev.who", "a.x"]);
     assert_eq!((found[0].node, found[0].port), ("a", "out"));
+}
+
+#[test]
+fn refs_in_reads_the_texts_at_any_depth_of_an_object_or_list_value_and_never_a_key() {
+    let node = json!({ "id": "b", "type": "t", "values": { "body": { "{{ k.ey }}": "x", "title": "Re: {{ a.out.title }}", "tags": ["{{ ev.who }}", 3, [{ "deep": "{{ a.n }}" }]] }, "list": ["{{ a.out }}", null] } });
+    assert_eq!(refs_in(&node).iter().map(|r| r.name).collect::<Vec<_>>(), ["a.out", "ev.who", "a.n"]);
+}
+
+#[test]
+fn a_nested_ref_to_a_node_that_isnt_there_is_a_problem() {
+    let values = json!({ "body": { "title": "{{ a.out.title }}", "tags": ["{{ gone.out }}"] } });
+    let wires = || vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")];
+    let graph = g(vec![a("a"), n("b", "test.action", json!({ "values": values, "refInputs": [{ "name": "a.out" }] }))], wires());
+    assert_eq!(both(&graph), (vec![("warning".into(), "gone.out".into(), "b: {{ gone.out }} has no wire, so it fills in empty".into())], None));
+    let graph = g(vec![a("a"), n("b", "test.action", json!({ "values": values, "refInputs": [{ "name": "a.out" }, { "name": "gone.out" }] }))], wires());
+    let (problems, compiled) = both(&graph);
+    assert!(problems.contains(&("error".into(), "gone.out".into(), "b: {{ gone.out }} reads gone, which isn't in the graph".into())), "{problems:?}");
+    assert!(compiled.is_some(), "compile refuses it too");
 }
 
 #[test]

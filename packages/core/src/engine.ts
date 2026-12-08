@@ -740,7 +740,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       for (const k of Object.keys(values)) {
         const v = values[k]!;
         input[k] = v;
-        if (typeof v === "string" && v.includes("{{")) (templates ??= []).push(k);
+        if (hasTemplate(v)) (templates ??= []).push(k);
       }
     }
     for (const [port, wires] of plan.dataIn) {
@@ -767,7 +767,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     if (templates) {
       for (const k of templates) {
         if (input[k] !== values![k]) continue; // a wire gave this port its value
-        input[k] = template(values![k] as string, input, k);
+        input[k] = fill(values![k]!, input, k);
       }
     }
     for (const r of plan.required) {
@@ -1582,6 +1582,29 @@ function nothing(): void {}
 
 /** A step span that ended at its call's deadline, before the host answered. */
 const TIMED_OUT: unique symbol = Symbol("timed out");
+
+/** Has this typed value a {{ in a text of its own, or in one at any depth of an object or list? Keys don't count. */
+function hasTemplate(v: Json): boolean {
+  if (typeof v === "string") return v.includes("{{");
+  if (Array.isArray(v)) return v.some(hasTemplate);
+  if (isObject(v)) {
+    for (const k of Object.keys(v)) if (hasTemplate(v[k]!)) return true;
+  }
+  return false;
+}
+
+/**
+ * A typed value with its templates filled: a text as `template` fills it, and every text at any depth of an object or
+ * list the same way (`self` is still the port's name). Keys are never filled. A copy: the graph's value is left alone.
+ */
+function fill(v: Json, input: Record<string, Json>, self: string): Json {
+  if (typeof v === "string") return v.includes("{{") ? template(v, input, self) : v;
+  if (Array.isArray(v)) return v.map((x) => fill(x, input, self));
+  if (!isObject(v)) return v;
+  const out: Record<string, Json> = {};
+  for (const k of Object.keys(v)) setOwn(out, k, fill(v[k]!, input, self));
+  return out;
+}
 
 function template(text: string, input: Record<string, Json>, self: string): Json {
   const whole = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(text);

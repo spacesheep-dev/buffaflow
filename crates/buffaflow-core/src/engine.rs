@@ -815,6 +815,7 @@ impl Engine {
         let graph = ctx.st.graph.clone();
         let values = field(&graph["nodes"][node], "values").and_then(Value::as_object);
         let mut input = values.cloned().unwrap_or_default();
+        let mut wired: Vec<&str> = Vec::new();
         for (port, wires) in &p.data_in {
             let mut found = false;
             for w in wires {
@@ -826,6 +827,7 @@ impl Engine {
                     }
                     Read::Has(v) => {
                         input.insert(port.clone(), v);
+                        wired.push(port.as_str());
                     }
                 }
                 found = true;
@@ -833,15 +835,18 @@ impl Engine {
             }
             if let (false, Some(default)) = (found, wires.iter().find_map(|w| w.default.as_ref())) {
                 input.insert(port.clone(), default.clone());
+                wired.push(port.as_str());
             }
         }
         if out.blocked || out.error.is_some() {
             return Ok(out);
         }
         for (k, v) in values.into_iter().flatten() {
-            // A text with {{ port }} in it, unless a wire gave this port its value.
-            if let Some(text) = v.as_str().filter(|t| t.contains("{{") && input.get(k) == Some(v)) {
-                let filled = template(text, &input, k);
+            // A value with {{ port }} in a text of it, unless a wire gave this port its value. TS asks whether the
+            // input is still the typed value itself: a wire's text that equals it is, an equal object or list isn't.
+            let typed = if v.is_string() { input.get(k) == Some(v) } else { !wired.contains(&k.as_str()) };
+            if typed && has_template(v) {
+                let filled = fill(v, &input, k);
                 input.insert(k.clone(), filled);
             }
         }
@@ -1792,6 +1797,27 @@ pub(crate) fn placeholder(text: &str) -> Option<(&str, usize)> {
     let name = inner[..end].trim();
     let name = if name.is_empty() { &inner[end - inner[..end].chars().next_back()?.len_utf8()..end] } else { name };
     Some((name, end + 4))
+}
+
+/// Has this typed value a `{{` in a text of its own, or in one at any depth of an object or list? Keys don't count.
+fn has_template(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.contains("{{"),
+        Value::Array(a) => a.iter().any(has_template),
+        Value::Object(o) => o.values().any(has_template),
+        _ => false,
+    }
+}
+
+/// A typed value with its templates filled: a text as `template` fills it, and every text at any depth of an object
+/// or list the same way (`own` is still the port's name). Keys are never filled.
+fn fill(v: &Value, input: &Obj, own: &str) -> Value {
+    match v {
+        Value::String(s) if s.contains("{{") => template(s, input, own),
+        Value::Array(a) => Value::Array(a.iter().map(|x| fill(x, input, own)).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), fill(x, input, own))).collect()),
+        _ => v.clone(),
+    }
 }
 
 /// A typed text value with its `{{ port }}`s filled in. A text that is exactly one becomes the value itself.
