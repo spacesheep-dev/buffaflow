@@ -84,6 +84,7 @@ const RUN_STATUS = names<RunStatus>("run status", ["", "running", "waiting", "do
 const STEP_STATUS = names<StepView["status"]>("step status", ["", "not_run", "running", "waiting", "done", "failed", "timed_out", "cancelled", "skipped"]);
 const WAIT_ON = names<WaitSpec["on"]>("wait", ["", "answer", "event", "job", "time"]);
 const NODE_KIND = names<NodeKind>("node kind", ["", "event", "action", "value", "flow"]);
+const NODE_EFFECT = names<NonNullable<NodeTypeInfo["effect"]>>("node effect", ["", "reads", "changes"]);
 const RESET_BY = names<"retry" | "reset">("reset", ["", "retry", "reset"]);
 
 export const runStatusToProto = (s: RunStatus): pb.RunStatus => RUN_STATUS.to(s);
@@ -193,6 +194,9 @@ export function nodeTypeToProto(t: NodeTypeInfo): pb.NodeType {
     title: t.title ?? "",
     ...(t.timeout !== undefined ? { timeout: durationToProto(t.timeout) } : {}),
     version: t.version ?? "",
+    effect: t.effect ? NODE_EFFECT.to(t.effect) : 0,
+    group: t.group ?? "",
+    contained: t.contained ?? false,
   });
 }
 export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
@@ -201,6 +205,9 @@ export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
   if (t.version) out.version = t.version;
   if (t.title) out.title = t.title;
   if (t.mayWait.length) out.mayWait = t.mayWait.map((w) => (w.timeout ? { on: WAIT_ON.from(w.on), timeout: durationFromProto(w.timeout) } : { on: WAIT_ON.from(w.on) }));
+  if (t.effect) out.effect = NODE_EFFECT.from(t.effect);
+  if (t.group) out.group = t.group;
+  if (t.contained) out.contained = true;
   return out;
 }
 
