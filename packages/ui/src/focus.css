@@ -5,7 +5,7 @@
 .ge {
   container-type: inline-size;
   /* the brand: the buffalo's colours (stand-ins until the brand kit lands), used only by the bar and the mark */
-  --bf-brand-ink: #3d2416; --bf-brand-hide: #9a6a40; --bf-brand-cream: #f3e6d0; --bf-brand-tile: #fff8e8;
+  --bf-brand-ink: #3d2416; --bf-brand-hide: #9a6a40; --bf-brand-cream: #f3e6d0; --bf-brand-tile: #ffffff;
   --brand-ink: #1a1a1f; --brand-ground: #ffffff; --brand-accent: #5a5ae6; --brand-on-accent: #ffffff;
   --brand-surface: #ffffff; --brand-on-surface: #1a1a1f; --brand-muted: #6b6b78; --brand-tint: #eeeefd;
   --ok: #1f7a4d; --ok-tint: #f0faf4; --bad: #b4453a; --bad-tint: #fbefed; --wait: #93600c; --wait-tint: #fdf3d8;
