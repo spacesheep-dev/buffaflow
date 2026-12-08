@@ -1,5 +1,5 @@
 export * from "./contract.ts";
-export { createEngine, routeMatches, type CoreOptions, type Engine } from "./engine.ts";
+export { createEngine, routeMatches, watchAfter, type CoreOptions, type Engine } from "./engine.ts";
 export { apply, replay, runStatus, nextWake, indexRowOf, InJournal, KEEP_IN_STATE_CHARS, type RunState, type Step, type Phase, type NodeTypes } from "./state.ts";
 export { compile, downstream, MAX_ITEMS, MAX_ITEMS_BYTES, type Plan, type NodePlan } from "./plan.ts";
 export {

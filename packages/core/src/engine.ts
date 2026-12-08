@@ -1640,3 +1640,66 @@ export function routeMatches(value: Json | undefined, when: Record<string, Json>
   }
   return true;
 }
+
+/**
+ * A watch with something to do first (check the run exists, count the reader), for whoever wraps watchRun. Not an
+ * async generator around it: a generator waiting on the watch's next() queues a return() behind that next(), so a
+ * reader that leaves a quiet run would never reach the watch, and its place would be held for good. Here return()
+ * goes straight to the watch. `before` may answer a function to call once when the watch is over, however it ends.
+ */
+export function watchAfter<T>(before: () => Promise<void | (() => void)>, open: () => AsyncIterable<T>): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator]() {
+      let inner: AsyncIterator<T> | undefined;
+      let release: void | (() => void);
+      let opening: Promise<void> | undefined;
+      let left = false;
+      const over = (): void => {
+        const r = release;
+        release = undefined;
+        r?.();
+      };
+      const start = async (): Promise<void> => {
+        release = await before();
+        if (!left) inner = open()[Symbol.asyncIterator]();
+      };
+      const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
+      const leave = async (): Promise<void> => {
+        left = true;
+        try {
+          await opening;
+        } catch {
+          // before() failed: the next() that started it has the error
+        }
+        try {
+          await inner?.return?.();
+        } finally {
+          over();
+        }
+      };
+      return {
+        async next(): Promise<IteratorResult<T, undefined>> {
+          try {
+            await (opening ??= start());
+            if (!inner) return over(), done;
+            const r = await inner.next();
+            if (!r.done) return r;
+            over();
+            return done;
+          } catch (err) {
+            over();
+            throw err;
+          }
+        },
+        async return(): Promise<IteratorResult<T, undefined>> {
+          await leave();
+          return done;
+        },
+        async throw(err?: unknown): Promise<IteratorResult<T, undefined>> {
+          await leave();
+          throw err;
+        },
+      };
+    },
+  };
+}
