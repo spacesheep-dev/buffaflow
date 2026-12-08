@@ -5,7 +5,7 @@ use buffaflow_core::*;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// A value bound to a `?`.
@@ -71,9 +71,32 @@ impl Row<'_> {
     }
 }
 
+/// Group commit, as the TS store's: one commit per append instead of two. A `put_index` that changes only `steps`
+/// and `updated_at` is kept here and written inside the next append's transaction, or by `flush_index` (a list, the
+/// app going idle, the connection closing), whichever is first; this connection reads it back at once. Any other
+/// change (a status, an end, a summary, a run's first row) is written before `put_index` returns. So after a crash
+/// a run's index row may be one append behind its journal, never ahead; the append marked it, and the next open
+/// rebuilds it.
+#[derive(Default)]
+struct Group {
+    /// Index rows not yet written, and the journal seq each stands for.
+    pending: BTreeMap<String, (RunIndexRow, u64)>,
+    /// The last row this connection was given per run: tells a steps-only change from one that must be written now.
+    last: HashMap<String, RunIndexRow>,
+    /// The journal's last seq per run as this connection last saw it: the seq an index row stands for.
+    known: HashMap<String, u64>,
+}
+
 /// One connection, with its statements kept prepared by their SQL.
 pub struct Db {
+    // Before `conn`: dropping a Db writes the index rows still in memory, then closes.
+    group: RefCell<Group>,
     conn: rusqlite::Connection,
+}
+impl Drop for Db {
+    fn drop(&mut self) {
+        let _ = self.flush_index();
+    }
 }
 fn failed(what: &str, e: rusqlite::Error) -> Error {
     Error::Store(format!("sqlite: {what}: {e}"))
@@ -83,7 +106,7 @@ impl Db {
         let conn = rusqlite::Connection::open(path).map_err(|e| failed(&format!("can't open {path}"), e))?;
         conn.busy_timeout(std::time::Duration::from_secs(10)).map_err(|e| failed("busy_timeout", e))?;
         conn.set_prepared_statement_cache_capacity(128);
-        Ok(Db { conn })
+        Ok(Db { group: Default::default(), conn })
     }
     pub fn exec(&self, sql: &str) -> Result<()> {
         self.conn.execute_batch(sql).map_err(|e| failed(sql.split_whitespace().take(3).collect::<Vec<_>>().join(" ").as_str(), e))
@@ -122,6 +145,64 @@ impl Db {
                 Err(e)
             }
         }
+    }
+
+    fn journal_end(&self, run: &str) -> Result<u64> {
+        Ok(self.one("SELECT coalesce(max(seq), 0) FROM journal WHERE run = ?", &[P::T(run)], |r| r.int(0))?.unwrap_or(0) as u64)
+    }
+    fn know(&self, run: &str, seq: u64) {
+        let known = &mut self.group.borrow_mut().known;
+        if known.len() > 50_000 {
+            known.clear();
+        }
+        known.insert(run.into(), seq);
+    }
+    /// Inside a transaction: write a row that stands for the journal up to `seq`; it never replaces one that stands
+    /// for more.
+    fn write_index(&self, r: &RunIndexRow, seq: u64) -> Result<()> {
+        let (ended, summary) = (r.ended_at.map_or(P::N, num), r.summary.as_deref().map_or(P::N, P::T));
+        // The usual change (a step went by) touches no indexed column: this leaves the five indexes alone. No row
+        // changed: the full statement below runs.
+        let touched = self.change(
+            "UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?
+             WHERE run = ? AND seq <= ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?",
+            &[num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), P::T(&r.run), P::I(seq as i64), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), num(r.started_at)],
+        )?;
+        if touched == 1 {
+            return Ok(());
+        }
+        self.change(
+            "INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, stale)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+             ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
+               graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
+               started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
+               summary = excluded.summary, steps = excluded.steps, seq = excluded.seq
+             WHERE runs.seq <= excluded.seq",
+            &[P::T(&r.run), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), P::I((r.status == "failed") as i64), num(r.started_at), num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64)],
+        )?;
+        self.change("DELETE FROM unindexed WHERE run = ?", &[P::T(&r.run)])?;
+        Ok(())
+    }
+    /// Inside a transaction: the row has caught up with the journal.
+    fn settle(&self, run: &str) -> Result<()> {
+        self.change("UPDATE runs SET stale = 0 WHERE run = ? AND stale = 1 AND seq >= (SELECT coalesce(max(seq), 0) FROM journal WHERE run = ?)", &[P::T(run), P::T(run)]).map(|_| ())
+    }
+    /// Write the index rows still in memory (group commit). Dropping the connection calls it. Err (busy): they stay
+    /// in memory for the next append, list or call.
+    pub fn flush_index(&self) -> Result<()> {
+        if self.group.borrow().pending.is_empty() {
+            return Ok(());
+        }
+        self.tx(|| {
+            for (run, (row, seq)) in &self.group.borrow().pending {
+                self.write_index(row, *seq)?;
+                self.settle(run)?;
+            }
+            Ok(())
+        })?;
+        self.group.borrow_mut().pending.clear();
+        Ok(())
     }
 }
 
@@ -188,39 +269,24 @@ fn index_row(r: &Row) -> RunIndexRow {
 
 pub struct SqliteStore(pub Rc<Db>);
 impl SqliteStore {
-    /// Inside a transaction: write a row that stands for the journal up to `seq`; it never replaces one that stands
-    /// for more.
-    fn write_index(&self, r: &RunIndexRow, seq: u64) -> Result<()> {
-        let (ended, summary) = (r.ended_at.map_or(P::N, num), r.summary.as_deref().map_or(P::N, P::T));
-        self.0.change(
-            "INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, stale)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-             ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
-               graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
-               started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-               summary = excluded.summary, steps = excluded.steps, seq = excluded.seq
-             WHERE runs.seq <= excluded.seq",
-            &[P::T(&r.run), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), P::I((r.status == "failed") as i64), num(r.started_at), num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64)],
-        )?;
-        self.0.change("DELETE FROM unindexed WHERE run = ?", &[P::T(&r.run)])?;
-        self.0.change("UPDATE runs SET stale = 0 WHERE run = ? AND stale = 1 AND seq >= (SELECT coalesce(max(seq), 0) FROM journal WHERE run = ?)", &[P::T(&r.run), P::T(&r.run)])?;
-        Ok(())
-    }
-
     /// Rebuild, from its journal, every index row an append left behind. Returns how many rows it wrote.
     pub fn reconcile(&self) -> Result<usize> {
         let mut behind = Vec::new();
         self.0.run("SELECT run FROM unindexed UNION SELECT run FROM runs WHERE stale = 1", &[], &mut |r| Ok(behind.push(r.text(0).to_string())))?;
         let mut mended = 0;
         for run in behind {
+            if self.0.group.borrow().pending.contains_key(&run) {
+                continue; // its row is in memory, on its way
+            }
             let Ok(entries) = self.read(&run, 0, None) else { continue };
             let Ok(Some(st)) = replay(entries.iter(), &permissive) else { continue };
             let seq = entries.last().map_or(0, |e| e.seq);
             mended += self.0.tx(|| {
-                if self.last_seq(&run)? != seq {
+                if self.0.journal_end(&run)? != seq {
                     return Ok(0); // another process is writing it: its own index write is on its way
                 }
-                self.write_index(&st.index_row(), seq).map(|_| 1)
+                self.0.write_index(&st.index_row(), seq)?;
+                self.0.settle(&run).map(|_| 1)
             })?;
         }
         Ok(mended)
@@ -235,10 +301,19 @@ impl Store for SqliteStore {
     fn append(&self, run: &str, entries: &[Entry], expect_seq: u64) -> Result<u64> {
         // Serialized before the transaction, so nothing is half written.
         let lines: Vec<(i64, String)> = entries.iter().map(|e| (e.seq as i64, e.line())).collect();
-        self.0.tx(|| {
-            let actual = self.last_seq(run)?;
-            if actual != expect_seq {
-                return Err(Error::JournalConflict { run: run.into(), expected: expect_seq, actual });
+        // Index rows waiting to be written go in this transaction too. They stay written when the append conflicts.
+        let end = self.0.tx(|| {
+            let actual = self.0.journal_end(run)?;
+            let conflict = actual != expect_seq;
+            for (id, (row, seq)) in &self.0.group.borrow().pending {
+                self.0.write_index(row, *seq)?;
+                // This run's row is about to fall behind again: its mark stays.
+                if conflict || id != run {
+                    self.0.settle(id)?;
+                }
+            }
+            if conflict {
+                return Ok(Err(actual));
             }
             for (seq, line) in &lines {
                 self.0.change("INSERT INTO journal (run, seq, entry) VALUES (?, ?, ?)", &[P::T(run), P::I(*seq), P::T(line)])?;
@@ -250,8 +325,11 @@ impl Store for SqliteStore {
                 }
                 self.0.change("UPDATE runs SET stale = 1 WHERE run = ? AND stale = 0", &[P::T(run)])?;
             }
-            Ok(expect_seq + lines.len() as u64)
-        })
+            Ok(Ok(expect_seq + lines.len() as u64))
+        })?;
+        self.0.group.borrow_mut().pending.clear();
+        self.0.know(run, end.unwrap_or_else(|actual| actual));
+        end.map_err(|actual| Error::JournalConflict { run: run.into(), expected: expect_seq, actual })
     }
     fn read(&self, run: &str, after_seq: u64, limit: Option<usize>) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
@@ -267,16 +345,46 @@ impl Store for SqliteStore {
         Ok(true)
     }
     fn last_seq(&self, run: &str) -> Result<u64> {
-        Ok(self.0.one("SELECT coalesce(max(seq), 0) FROM journal WHERE run = ?", &[P::T(run)], |r| r.int(0))?.unwrap_or(0) as u64)
+        let seq = self.0.journal_end(run)?;
+        self.0.know(run, seq);
+        Ok(seq)
     }
     fn put_index(&self, row: &RunIndexRow) -> Result<()> {
-        self.0.tx(|| self.write_index(row, self.last_seq(&row.run)?))
+        let known = self.0.group.borrow().known.get(&row.run).copied();
+        let seq = match known {
+            Some(seq) => seq,
+            None => self.last_seq(&row.run)?,
+        };
+        // Only steps and updated_at moved: it can wait for the next append's transaction. Anything a list filters or
+        // shows a person (a status, an end, a summary), and a run's first row, is in the file before this returns.
+        let small = {
+            let last = &mut self.0.group.borrow_mut().last;
+            if last.len() > 20_000 {
+                last.clear();
+            }
+            last.insert(row.run.clone(), row.clone()).is_some_and(|prev| {
+                prev.status == row.status && prev.ended_at == row.ended_at && prev.summary == row.summary && prev.scope == row.scope && prev.workflow == row.workflow && prev.graph_version == row.graph_version && prev.started_at == row.started_at
+            })
+        };
+        if small {
+            self.0.group.borrow_mut().pending.insert(row.run.clone(), (row.clone(), seq));
+            return Ok(());
+        }
+        self.0.group.borrow_mut().pending.remove(&row.run);
+        self.0.tx(|| {
+            self.0.write_index(row, seq)?;
+            self.0.settle(&row.run)
+        })
     }
     fn get_index(&self, run: &str) -> Result<Option<RunIndexRow>> {
+        if let Some((row, _)) = self.0.group.borrow().pending.get(run) {
+            return Ok(Some(row.clone()));
+        }
         self.0.one(&format!("SELECT {INDEX_COLUMNS} FROM runs WHERE run = ?"), &[P::T(run)], index_row)
     }
     /// Newest first (failed first when asked), by keyset: the cursor is the last row's place, as the TS store's.
     fn list_runs(&self, q: &ListRunsQuery) -> Result<RunsPage> {
+        self.0.flush_index()?;
         let mut wher: Vec<String> = Vec::new();
         let mut params: Vec<P> = Vec::new();
         if let Some(scope) = &q.scope {

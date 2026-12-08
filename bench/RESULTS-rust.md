@@ -98,25 +98,29 @@ tried and taken out: better on linear (3.9 against 4.1 ms), worse on the replay 
 
 ## On a SQLite file
 
-One run of each, one after the other, on 2026-12-08 09:32 UTC, main `53d8213`, on AC (34%, charging), load average 5
-to 6 (a browser and the desktop apps; no other build or bench):
+Two rounds, TypeScript then Rust in each, on 2026-12-08 09:38 to 09:41 UTC, main `5228f1f` with the Rust store's
+group commit, on AC (42%, charging), load average 4.8 at the start and 8.0 at the end (a browser, the desktop apps
+and other agents' work; no other bench):
 
 - TypeScript: `node bench/run.ts --only sqlite --no-write` (store-sqlite, node:sqlite)
 - Rust: `crates/target/release/examples/bench` of the `buffaflow` crate (`crates/buffaflow/examples/bench.rs`): the
   memory bench above with the journal in the binary's SQLite store (rusqlite 0.43.0, bundled), a fresh file for each
-  run, opened outside the timer. Both stores: WAL, synchronous = NORMAL.
+  run, opened outside the timer. Both stores: WAL, synchronous = NORMAL, group commit.
 
-| Median (p95), ms | TypeScript | Rust | n |
-|---|--:|--:|--:|
-| linear 1,000 | 48.8 (65.8) | 103 (125) | 30 |
-| for_each 10,000 | 529 (577) | 1,083 (1,207) | 15 |
-| for_each 10,000, concurrency 100 | 139 (145) | 108 (143) | 15 |
-| resume 10,001-entry run: new engine, wake | 19.9 (23.6) | 13.2 (14.3) | 30 |
-| resume 10,001-entry run: reopen file, new engine, wake | 19.3 (21.2) | 14.3 (15.2) | 30 |
+| Median (p95), ms, round 1 / round 2 | TypeScript | Rust | Rust / TS, better medians | n |
+|---|--:|--:|--:|--:|
+| linear 1,000 | 48.9 (52.4) / 48.0 (56.6) | 39.9 (44.9) / 40.1 (125) | 0.83 | 30 |
+| for_each 10,000 | 555 (593) / 562 (581) | 449 (472) / 472 (760) | 0.81 | 15 |
+| for_each 10,000, concurrency 100 | 147 (158) / 149 (165) | 109 (468) / 104 (111) | 0.71 | 15 |
+| resume 10,001-entry run: new engine, wake | 20.3 (23.8) / 25.4 (33.3) | 16.7 (22.2) / 14.8 (19.5) | 0.73 | 30 |
+| resume 10,001-entry run: reopen file, new engine, wake | 21.6 (23.7) / 26.2 (30.3) | 15.2 (16.2) / 16.5 (18.7) | 0.70 | 30 |
 
-**On a file, Rust takes about twice TypeScript's time where steps run one at a time (2.1×, 2.0×), and less where
-they don't: 0.78 with 100 at once, 0.66 to 0.74 on a replay.** A run one step at a time is the store's commits, not
-the core: the TS store commits once per append (group commit: an index row whose steps and updated_at alone moved
-waits in memory for the next append's transaction, or the end of the tick), and the Rust store commits twice, the
-append and then `put_index` in a transaction of its own. With 100 steps at once an append carries many entries, so
-commits are few and the core's time shows. The Rust store has no group commit yet.
+**On a file, Rust takes 0.70 to 0.83 of TypeScript's time.** One step at a time it was 2.1× before the Rust store
+had group commit (103 ms and 1,083 ms for the first two rows, one run on main `53d8213`): a run one step at a time
+is the store's commits, and the Rust store committed twice per append, the append and then `put_index` in a
+transaction of its own. Now both stores commit once: an index row whose steps and updated_at alone moved waits in
+memory for the next append's transaction (the TS store also writes it when the tick ends; the Rust store on a list,
+when the binary has nothing waiting, before it lends a run, and when the connection closes), and a row with no
+indexed column changed is one UPDATE that leaves the five indexes alone. After a crash a run's index row may be one
+append behind its journal, never ahead; the append marked it and the next open rebuilds it
+(`crates/buffaflow/tests/group_commit.rs`). The p95s of 125, 760 and 468 are one slow run each under the load.

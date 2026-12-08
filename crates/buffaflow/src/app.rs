@@ -369,6 +369,8 @@ impl App {
         }
         for run in self.leases.held() {
             if self.host.out.borrow().get(&run).copied().unwrap_or(0) == 0 {
+                // Its index row, if one is still in memory, is in the file before another process may take the run.
+                let _ = self.store.0.flush_index();
                 self.leases.give_back(&run);
             }
         }
@@ -378,6 +380,12 @@ impl App {
     fn wait(&mut self, ms: f64) {
         self.leases.renew();
         let ms = ms.min(sqlite::LEASE_MS / 4.0);
+        // Group commit: with more to do at once, the index rows in memory go in the next append's transaction;
+        // with nothing waiting, they are written now (the TS store writes them when its tick ends).
+        if let Ok(msg) = self.rx.try_recv() {
+            return self.take(msg);
+        }
+        let _ = self.store.0.flush_index();
         match self.rx.recv_timeout(Duration::from_millis(ms.clamp(0.0, 3_600_000.0) as u64)) {
             Ok(msg) => self.take(msg),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
