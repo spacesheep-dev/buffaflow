@@ -421,6 +421,52 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await ctx.close();
 }
 
+// ---------- the {{ list in an object or list value's JSON ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // the demo with Ask's `who` (an object) unwired, so it takes a typed value
+  const g = demoGraph();
+  g.wires = g.wires.filter((w) => !(w.to.node === "ok" && w.to.port === "who"));
+  await page.route("http://engine.test/**", (route) => {
+    const json = (body: unknown) => route.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+    return new URL(route.request().url()).pathname === "/v1/node-types" ? json({ types: demoTypes }) : json({ id: "notes", graph: g, updatedAt: 1 });
+  });
+  await open(page, "base=http://engine.test&workflow=notes&mode=edit&theme=light");
+  await page.locator('.gn[data-node="ok"] .gn-h').click();
+  const who = page.locator(".gc-side label", { hasText: "who" }).locator("input");
+  const ok = async () => (await page.evaluate(() => window.geDemo.graph))?.nodes.find((n) => n.id === "ok");
+  const type = async (t: string) => {
+    await who.fill("");
+    await who.click();
+    await who.pressSequentially(t);
+    return page.locator(".gc-refs li .ref").allInnerTexts();
+  };
+
+  let refs = await type('{"name": {{own');
+  await who.press("ArrowDown");
+  await who.press("ArrowUp");
+  await who.press("Enter");
+  await page.waitForTimeout(50);
+  let o = await ok();
+  check("json refs: {{ where an object's value goes lists the refs; the pick goes in as a string and the JSON is closed", refs[0] === "owner.record" && JSON.stringify(o?.values?.who) === '{"name":"{{ owner.record }}"}' && !!o?.refInputs?.some((r) => r.name === "owner.record"), `${refs.join(", ")} -> ${JSON.stringify(o?.values?.who)}`);
+  await who.press("Escape");
+
+  refs = await type('{"a": {"b": [1, "x {{own');
+  await who.press("Tab");
+  await page.waitForTimeout(50);
+  o = await ok();
+  check("json refs: at any depth, inside a string too", refs[0] === "owner.record" && JSON.stringify(o?.values?.who) === '{"a":{"b":[1,"x {{ owner.record }}"]}}', JSON.stringify(o?.values?.who));
+
+  refs = await type('{"{{own');
+  check("json refs: never in a key (the engine doesn't fill keys)", refs.length === 0 && (await who.getAttribute("aria-expanded")) === "false", refs.join(", "));
+  await who.press("Escape");
+  check("json refs: no errors in the page", errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
 // ---------- save over HTTP: PUT /v1/workflows/:id ----------
 {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
