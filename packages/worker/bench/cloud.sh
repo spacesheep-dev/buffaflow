@@ -3,8 +3,8 @@
 #   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
 #   bench/cloud.sh split        only step 3 (no cold reps), then again with the limiter off: where a For each's time goes
 #   REPS=<n>                    For each reps per engine in step 3, each half (default 3)
-#   POLL=status                 the For each reps ask for the run's status alone every 50 ms and read the whole view
-#                               once at the end (default view: the whole view every 50 ms, as a runs page would)
+#   POLL=view                   the For each reps ask for the whole run view every 50 ms, to measure what a poller
+#                               costs the run (default status: the status alone, and the whole view once at the end)
 #   LIMITS=default              each cold rep also with the Worker's own LIMITS (wrangler.toml: "*" counted per minute,
 #                               so every step asks the limiter), first, then with the bench's; its rows are added
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
@@ -42,7 +42,7 @@ case "${LIMITS:-}" in
   default) [ -n "$DEFAULT_LIMITS" ] || { echo "No LIMITS in wrangler.toml"; exit 1; }; COLD_LIMITS="default on" ;;  # on last: step 3 runs on it
   *) echo "LIMITS must be default or unset: $LIMITS"; exit 1 ;;
 esac
-POLL="${POLL:-view}"
+POLL="${POLL:-status}"
 [ "$POLL" = view ] || [ "$POLL" = status ] || { echo "POLL must be view or status: $POLL"; exit 1; }
 [[ "$REPS" =~ ^[1-9][0-9]*$ ]] || { echo "REPS must be a whole number from 1: $REPS"; exit 1; }
 # The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.

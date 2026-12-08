@@ -12,9 +12,10 @@
 //     account of it (/bench/spent): its calls to the limiter and the time it waited for their answers (and how often the
 //     limiter asked for its slots back, pokes: another run waited), the same for
 //     the host (20 steps wait at once, so their sum is more than the run took) and the index, and the journal's length.
-//     [--poll view|status]   what is asked every 50 ms while it runs: the whole view (GET /v1/runs/<run>, the default,
-//     which grows to ~3 MB and is made by the run object, on the thread the run is on), or the status alone
-//     (/bench/state/<run>) with the whole view read once at the end. Either way the line counts the polls answered
+//     [--poll status|view]   what is asked every 50 ms while it runs: the status alone (/bench/state/<run>, the
+//     default) with the whole view read once at the end, or the whole view (GET /v1/runs/<run>), which grows to ~3 MB
+//     and is made by the run object, on the thread the run is on: on Cloudflare (3 reps) those views added 0.4 to 1 s
+//     to a run, so they are asked for only to measure the poller. Either way the line counts the polls answered
 //     mid-run, their time from here and at the bench Worker's door, their bytes, and the whole views the run object
 //     says it gave mid-run (/bench/spent: views).
 //   node bench/cloud.ts pair --base https://… --engine ts|wasm
@@ -71,7 +72,7 @@ if (mode === "cold") {
   const spent = { ...(await waits("first", [first])), ...(await waits("warm", warm)), ...(await waits("same", same)) };
   console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, limits, rev: first.rev, fresh: first.rev === rev && staleObjects === 0, staleObjects, ...waited, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))), sameFirstByteMs: r(median(same.map((w) => w.firstByteMs))), sameRunServerMs: r(median(same.map((w) => w.serverMs))), ...spent })}`);
 } else if (mode === "foreach") {
-  const poll = process.argv.includes("--poll") ? arg("poll") : "view";
+  const poll = process.argv.includes("--poll") ? arg("poll") : "status";
   if (poll !== "view" && poll !== "status") throw new Error("--poll: view | status");
   const t = await once(base, `foreach_${tag}`, forEach(10_000, 20), 50, poll);
   const s = await readJson<{ entries: number; host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept?: number; pokes?: number; index: number; indexCalls: number; views?: number; viewsMs?: number; error?: string }>(
