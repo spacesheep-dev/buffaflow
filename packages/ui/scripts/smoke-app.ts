@@ -80,6 +80,12 @@ async function check(name: string, fn: () => Promise<void>): Promise<void> {
 const q = (sel: string) => page.locator(`buffaflow-app ${sel}`);
 const count = (sel: string) => page.evaluate((s) => document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(s).length, sel);
 const text = (sel: string) => page.evaluate((s) => document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(s)?.textContent ?? "", sel);
+/** The toast as shown: in a foot strip on screen (.foot-toast), or the shell's pill (.toast). "" when none. */
+const toastShown = () =>
+  page.evaluate(() => {
+    const root = document.querySelector("buffaflow-app")!.shadowRoot!;
+    return [...root.querySelectorAll(".foot-toast, .toast")].map((e) => e.textContent ?? "").find((t) => t !== "") ?? "";
+  });
 async function until(what: string, fn: () => Promise<boolean>, ms = 15000): Promise<void> {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
@@ -328,16 +334,16 @@ await libCheck("a toast stays through Start's own move to its run, then goes by 
     await q(".st-form .st-key input").fill(`toast-${Date.now().toString(36)}`);
     await q(".st-form button[type=submit]").click();
     await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
-    await until("the toast on the run's page", async () => (await text(".toast")).includes("Started"), 3000);
+    await until("the toast on the run's page", async () => (await toastShown()).includes("Started"), 3000);
   };
   await startOne();
   const t0 = Date.now();
-  await until("the toast to go by itself", async () => (await count(".toast")) === 0, 6000);
+  await until("the toast to go by itself", async () => (await toastShown()) === "", 6000);
   if (Date.now() - t0 < 2500) throw new Error(`the toast went after ${Date.now() - t0} ms, before it could be read`);
   await startOne();
   await page.waitForTimeout(1000);
   await page.evaluate(() => void (location.hash = "#/waiting"));
-  await until("the toast to go at the move", async () => (await count(".toast")) === 0, 1000);
+  await until("the toast to go at the move", async () => (await toastShown()) === "", 1000);
 });
 
 await check("a failed run opens on its graph, nodes coloured; a node click opens its step", async () => {
@@ -537,6 +543,18 @@ await check("an ask with no choices is answered in its text box, keyboard only, 
   await page.keyboard.press("Enter");
   // the card says it went at once (Answered, nothing left on "Sending…"), then leaves the list once the run moves on
   await until("the card to say Answered, or leave", async () => (await card.count()) === 0 || ((await card.locator(".pill-done", { hasText: "Answered" }).count()) === 1 && (await card.locator("button", { hasText: "Sending" }).count()) === 0), 3000);
+  // the toast says the answer, as the card does, in the foot strip's own space: over no card
+  await until("the toast to say the answer", async () => (await toastShown()) === "Answered “Yes, post it”", 3000);
+  if ((await count(".foot .foot-toast:not(:empty)")) !== 1) throw new Error("the toast isn't in the page's foot strip");
+  const t = (await q(".foot .foot-toast").boundingBox())!;
+  // a card as seen: clipped to the page's scrolling body, which ends where the foot begins
+  const body = (await q("main.pbody").boundingBox())!;
+  for (const c of await q(".ap-ask").all()) {
+    const b = await c.boundingBox();
+    if (!b) continue;
+    const top = Math.max(b.y, body.y), bottom = Math.min(b.y + b.height, body.y + body.height);
+    if (bottom > top && t.x < b.x + b.width && b.x < t.x + t.width && t.y < bottom && top < t.y + t.height) throw new Error("the toast covers a card");
+  }
   await until("the card to leave the list", async () => (await card.count()) === 0, 6000);
   await until(`${found.step} to stop waiting`, async () => {
     const v = (await eng.run(found!.run)) as unknown as V;

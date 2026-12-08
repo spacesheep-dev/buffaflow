@@ -37,6 +37,7 @@ import { Legend, Timeline, type Selection } from "./timeline.tsx";
 import { choicesFor, type Choice } from "./waiting.tsx";
 import { ScreenTitle } from "./hosted.tsx";
 import { Modal } from "./modal.tsx";
+import { FootToast } from "./toast.tsx";
 
 export interface AppProps {
   client: Client;
@@ -902,6 +903,7 @@ function RunScreen(p: RunScreenProps) {
           {view.lastSeq.toLocaleString("en-GB")} journal entries
           {first ? ` · ${ix.endedAt && lastE ? `${fmtClockS(first.at)} to ${fmtClockS(lastE.at)}` : `since ${fmtClockS(first.at)}`}` : ""}
         </span>
+        <FootToast />
         <span>{p.status}</span>
       </p>
     </>

@@ -208,7 +208,8 @@ dialog.scrim::backdrop{background:rgba(10,10,20,.4)}
 .dialog input:focus,.dialog textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-tint)}
 .dialog .row{display:flex;gap:8px;justify-content:flex-end;align-items:center}
 .dialog .row .hint{margin-right:auto;font-size:11.5px;color:var(--text-subtle)}
-.toast{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--text);border:1px solid var(--border-strong);padding:8px 14px;border-radius:8px;font-weight:600;font-size:12.5px;box-shadow:var(--shadow);z-index:30;max-width:calc(100% - 32px)}
+/* its own spot: the bottom centre of the viewport, a gap below everything, never inside a card or panel */
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--text);border:1px solid var(--border-strong);padding:8px 14px;border-radius:8px;font-weight:600;font-size:12.5px;box-shadow:var(--shadow);z-index:30;max-width:calc(100% - 32px)}
 .toast.bad{background:var(--bad-tint);color:var(--bad-text);border:1px solid var(--bad-border)}
 
 /* phone: one screen at a time, rows stack */
@@ -282,8 +283,7 @@ dialog.scrim::backdrop{background:rgba(10,10,20,.4)}
 .ge.shell.phone .nav-i .nl{flex:none;max-width:100%;text-align:center}
 .ge.shell.phone .badge{position:absolute;top:4px;left:calc(50% + 6px);height:16px;min-width:16px;padding:0 4px;font-size:10px}
 .ge.shell .ge .toast{display:none}
-.ge.shell>.toast{bottom:44px}
-.ge.shell.phone>.toast{bottom:76px}
+.ge.shell.phone .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 
 /* a library page: top, banner, scrolling body, foot */
 .ge.page .pbody{overflow:auto;min-height:0;position:relative;display:flex;flex-direction:column}
@@ -487,3 +487,8 @@ a.more{display:block;text-decoration:none;color:var(--brand-text);font-weight:60
 .pbody:focus-visible{outline:2px solid var(--brand-text);outline-offset:-2px}
 .pbody[data-quiet]:focus-visible{outline:none}
 .wf:focus-visible{outline:2px solid var(--brand-text);outline-offset:-2px}
+/* the toast in a foot strip (toast.tsx): the strip's own space, so it covers nothing */
+.foot-toast:empty{visibility:hidden;padding:0;border:0}
+.foot-toast{margin:0 auto;padding:2px 10px;border-radius:999px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);font-weight:600;font-size:12px;line-height:18px;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foot-toast.bad{background:var(--bad-tint);color:var(--bad-text);border-color:var(--bad-border)}
+.fo-foot .foot-toast{font-size:13px}

@@ -286,11 +286,11 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
     } catch (e) {
       return setBad(`Payload isn't JSON: ${(e as Error).message}`);
     }
-    send(name.trim(), body, `Sent “${name.trim()}” to ${title}`, name.trim());
+    send(name.trim(), body, `Sent “${name.trim()}”`, name.trim());
   };
   const sendText = () => {
     if (!text.trim()) return setBad("Write an answer first.");
-    send(wait?.match?.name ?? "answer", textAnswer(w, text.trim()), `Answered ${title}`, text.trim());
+    send(wait?.match?.name ?? "answer", textAnswer(w, text.trim()), `Answered “${shortAnswer(text)}”`, text.trim());
   };
 
   const left = w.step.deadline ? w.step.deadline - now : undefined;
@@ -359,7 +359,7 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
               type="button"
               class={`k-btn${/^(fail|reject|decline)$/i.test(c.label) ? " danger" : i === 0 ? " primary" : " line"}`}
               disabled={busy}
-              onClick={() => send("answer", c.payload, `Answered “${c.label}” on ${title}`, c.label)}
+              onClick={() => send("answer", c.payload, `Answered “${c.label}”`, c.label)}
             >
               {c.label}
             </button>

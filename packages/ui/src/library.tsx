@@ -4,6 +4,7 @@ import { deepActive } from "./focus.ts";
 import { Fragment, type ComponentChildren } from "preact";
 import { useCallback, useContext, useEffect, useRef, useState } from "preact/hooks";
 import { Hosted } from "./hosted.tsx";
+import { FootToast } from "./toast.tsx";
 import { OfflineError, type Client } from "./api.ts";
 import { ErrorState, InlineError } from "./app.tsx";
 import { fmtClock, fmtClockS, fmtDur } from "./model.ts";
@@ -150,6 +151,7 @@ export function Page(p: {
               <kbd>{k}</kbd> {what}
             </span>
           ))}
+          <FootToast />
           {!hosted && (
             <span class="live">
               <span class="dot" style={{ background: offline ? "var(--warn)" : loading ? "var(--brand)" : "var(--idle)" }} />

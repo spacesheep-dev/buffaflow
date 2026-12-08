@@ -9,7 +9,7 @@ import { useLoad } from "./library.tsx";
 import { BrandMark, useFavicon } from "./brand.tsx";
 import { Hosted } from "./hosted.tsx";
 import { workflowNames } from "./model.ts";
-import { useToast } from "./toast.ts";
+import { ToastSlot, useToast } from "./toast.tsx";
 import { WaitingPage } from "./waiting.tsx";
 import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 
@@ -101,7 +101,9 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
       setRoute(parseRoute(hash));
     } else location.hash = hash;
   }, [navigate]);
-  const [toast, say] = useToast(JSON.stringify(route));
+  const { toast, say, slot, slots } = useToast(JSON.stringify(route));
+  // a foot strip on screen shows it (phones hide the foot); else the pill at the bottom centre
+  const inFoot = slots > 0 && !phone;
   // shared by the workflow page, the run's graph tab, Waiting on you and the catalogue
   const types = useLoad(client, "node-types", () => client.nodeTypes(), 120_000);
   // no library (LibraryService unimplemented): Workflows, Node types and Settings go, and so does Start a run with them
@@ -186,6 +188,7 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
     go(href);
   };
   return (
+    <ToastSlot.Provider value={slot}>
     <div class={`ge shell bf${phone ? " phone" : ""}${rail ? "" : " no-rail"}`} data-theme={theme} onClick={onLink}>
       {bar && (
         <header class="bf-bar">
@@ -213,14 +216,11 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
           <Hosted.Provider value={!rail}>{page}</Hosted.Provider>
         </div>
       </div>
-      {/* always there, so what lands in it is spoken: "Answered “Yes” on …", "Started …" */}
+      {/* always there, so what lands in it is spoken: "Answered “Yes”", "Started a run" */}
       <div role="status" aria-live="polite">
-        {toast && (
-          <div class={`toast${toast.bad ? " bad" : ""}`}>
-            {toast.text}
-          </div>
-        )}
+        {toast && (inFoot ? <span class="sr">{toast.text}</span> : <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>)}
       </div>
     </div>
+    </ToastSlot.Provider>
   );
 }
