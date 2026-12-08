@@ -64,6 +64,8 @@ export interface Step {
   iterStarted: number;
   /** For each: its items, kept in memory only (read back from its input when missing). */
   items: Json[] | undefined;
+  /** For each: how many items it has, for the run's view, once counted (-1: its items aren't a list). In memory only. */
+  itemCount: number | undefined;
 }
 
 export interface RunState {
@@ -223,6 +225,7 @@ function mkStep(st: RunState, id: StepId, phase: "ready" | "running", side: stri
     arrived: undefined,
     iterStarted: 0,
     items: undefined,
+    itemCount: undefined,
   };
   st.steps.set(id, step);
   setPhase(st, step, phase);

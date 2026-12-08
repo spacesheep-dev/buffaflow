@@ -1022,6 +1022,19 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return fe.items;
   }
 
+  /**
+   * How many items a For each has, started or not, for the run's view; undefined when its items aren't a list. The
+   * list itself isn't kept for this (a finished loop's can be big): only the count, read from its input once.
+   */
+  async function itemCountOf(run: RunId, fe: Step): Promise<number | undefined> {
+    if (fe.items) return fe.items.length;
+    if (fe.itemCount === undefined) {
+      const items = (await record(run, fe.input)).items;
+      fe.itemCount = Array.isArray(items) ? items.length : -1;
+    }
+    return fe.itemCount < 0 ? undefined : fe.itemCount;
+  }
+
   async function startIteration(ctx: Ctx, fe: Step, i: number, items: Json[]): Promise<void> {
     const { st } = ctx;
     const id = `${fe.id}[${i}]`;
@@ -1416,14 +1429,19 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           if (!st) return undefined;
           const steps: StepView[] = [];
           const seen = new Set<string>();
-          for (const step of st.order) {
-            steps.push(stepView(st, step));
+          const add = async (step: Step): Promise<void> => {
+            const v = stepView(st, step);
+            // The For each itself, not its iterations ("each[3]"): how many items, the ones not started too.
+            if (step.plan.flow === "for_each" && !step.iter && step.input !== undefined) {
+              const items = await itemCountOf(run, step);
+              if (items !== undefined) v.items = items;
+            }
+            steps.push(v);
             seen.add(step.plan.id);
-          }
+          };
+          for (const step of st.order) await add(step);
           for (const step of st.steps.values()) {
-            if (step.firstSeq !== undefined) continue;
-            steps.push(stepView(st, step));
-            seen.add(step.plan.id);
+            if (step.firstSeq === undefined) await add(step);
           }
           for (const p of st.plan.nodes.values()) {
             if (!seen.has(p.id)) steps.push({ step: p.id, node: p.id, status: "not_run", attempts: 0 });
