@@ -8,6 +8,9 @@ import { graphCss } from "./graph-view.ts";
 import { Shell } from "./shell.tsx";
 import css from "./styles.css?inline";
 import focusCss from "./focus.css?inline";
+import focusRuns from "./focus-runs.css?inline";
+import focusLibrary from "./focus-library.css?inline";
+import focusCatalogue from "./focus-catalogue.css?inline";
 
 export class BuffaflowApp extends HTMLElement {
   static observedAttributes = ["base-url", "theme"];
@@ -22,7 +25,7 @@ export class BuffaflowApp extends HTMLElement {
     if (!this.root) {
       this.root = this.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = css + focusCss + graphCss;
+      style.textContent = css + focusCss + focusRuns + focusLibrary + focusCatalogue + graphCss;
       this.root.append(style);
     }
     this.ro = new ResizeObserver(() => {
