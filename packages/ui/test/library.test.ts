@@ -1,8 +1,8 @@
 // The library's logic: routes, the start form's fields, Waiting on you's order and answers, and paging a run's events.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { create, toJson } from "@bufbuild/protobuf";
-import { journalEntryToProto, runIndexRowToProto, runViewToProto, type Json, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
-import { GetRunResponseSchema, ListRunEventsResponseSchema, ListRunsResponseSchema } from "@buffaflow/proto";
+import { create, fromJson, toJson } from "@bufbuild/protobuf";
+import { journalEntryToProto, listRunsFromProto, MemoryStore, runIndexRowToProto, runViewToProto, type Json, type JournalEntry, type ListRunsQuery, type NodeTypeInfo, type RunIndexRow, type RunView, type StepView } from "@buffaflow/core";
+import { GetRunResponseSchema, ListRunEventsResponseSchema, ListRunsRequestSchema, ListRunsResponseSchema } from "@buffaflow/proto";
 import { Client, errorText, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
@@ -251,20 +251,31 @@ describe("a run's events", () => {
 
 describe("the calls a long list costs: 300 runs", () => {
   afterEach(() => vi.unstubAllGlobals());
-  const KINDS = ["answer", "time", "event", "job"];
+  const KINDS = ["answer", "time", "event", "job"] as const;
   /** 300 runs, all waiting: run i waits on KINDS[i % 4], and was last touched at `at(i)`. */
   const rows = (at: (i: number) => number = (i) => 1000 + i) =>
-    Array.from({ length: 300 }, (_, i) => ({ run: `run_${i}`, scope: "x", workflow: "w", graphVersion: "1", status: "waiting" as const, startedAt: i, updatedAt: at(i), summary: `s: waiting on ${KINDS[i % 4]}`, steps: 1 }));
-  /** EngineService over a stubbed fetch: counts each method's calls; `hold` leaves GetRun unanswered until aborted. */
+    Array.from({ length: 300 }, (_, i): RunIndexRow => ({ run: `run_${i}`, scope: "x", workflow: "w", graphVersion: "1", status: "waiting", startedAt: i, updatedAt: at(i), summary: `s: waiting on ${KINDS[i % 4]}`, waitingOn: KINDS[i % 4]!, steps: 1 }));
+  /**
+   * EngineService over a stubbed fetch: counts each method's calls; `hold` leaves GetRun unanswered until aborted.
+   * ListRuns is answered as a store answers it (the memory store, through the wire), so the order is the store's.
+   */
   const serve = (list: () => ReturnType<typeof rows>, hold = false) => {
     const calls: Record<string, number> = {};
     const got: string[] = [];
+    const asked: ListRunsQuery[] = [];
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       const method = new URL(url).pathname.split("/").pop()!;
       calls[method] = (calls[method] ?? 0) + 1;
       const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as { run?: string; limit?: number; status?: string[] };
-      if (method === "ListRuns") return json(toJson(ListRunsResponseSchema, create(ListRunsResponseSchema, { runs: list().slice(0, body.limit ?? 50).map(runIndexRowToProto) })));
+      if (method === "ListRuns") {
+        const store = new MemoryStore();
+        for (const r of list()) await store.putIndex(r);
+        const q = listRunsFromProto(fromJson(ListRunsRequestSchema, body as never));
+        asked.push(q);
+        const page = await store.listRuns(q);
+        return json(toJson(ListRunsResponseSchema, create(ListRunsResponseSchema, { runs: page.runs.map(runIndexRowToProto), cursor: page.cursor ?? "" })));
+      }
       if (method === "GetRun") {
         got.push(body.run!);
         if (hold) return new Promise<Response>((_, no) => init.signal!.addEventListener("abort", () => no(new DOMException("aborted", "AbortError"))));
@@ -273,7 +284,7 @@ describe("the calls a long list costs: 300 runs", () => {
       }
       throw new Error(`unexpected call: ${method}`);
     });
-    return { calls, got };
+    return { calls, got, asked };
   };
 
   it("the Runs list is one ListRuns: no call per run", async () => {
@@ -310,9 +321,36 @@ describe("the calls a long list costs: 300 runs", () => {
     // "Show more" reads the next page only; a kind's chip reads that kind's first page
     await client.waitingRuns({ show: 2 * WAITING_PAGE });
     expect(calls.GetRun).toBe(2 * WAITING_PAGE + 1);
+    // 300 wait and 200 rows were read, so a chip asks the store for its kind: one more ListRuns
     const timers = await client.waitingRuns({ kind: "time" });
     expect(timers.views.length).toBe(WAITING_PAGE);
-    expect(calls).toEqual({ ListRuns: 6, GetRun: 3 * WAITING_PAGE + 1 });
+    expect(timers.shown.every((r) => r.waitingOn === "time")).toBe(true);
+    expect([timers.more, timers.of, timers.ofMore]).toEqual([true, 75, false]);
+    expect(calls).toEqual({ ListRuns: 7, GetRun: 3 * WAITING_PAGE + 1 });
+  });
+
+  it("the soonest deadline is on the first card though it started first of 300, and the list pages on past 200", async () => {
+    // newest started first, 200 rows: run 0 was never read. The store's order puts it first.
+    const list = rows().map((r, i) => (i === 0 ? { ...r, deadline: 5_000 } : i % 4 === 0 ? { ...r, deadline: 9_000_000 + i } : r));
+    const { calls, got, asked } = serve(() => list);
+    const client = new Client("http://e");
+    const first = await client.waitingRuns();
+    expect(asked[0]).toEqual({ order: "waiting", limit: 200 });
+    expect(first.shown[0]!.run).toBe("run_0");
+    expect(got[0]).toBe("run_0");
+    expect([first.rows.length, first.more, first.of, first.ofMore]).toEqual([200, true, 200, true]);
+    expect(calls.ListRuns).toBe(1);
+    // "Show more" up to the rows read is no more rows; past them is the next page, from the cursor
+    await client.waitingRuns({ show: 200 });
+    expect(calls.ListRuns).toBe(2);
+    const past = await client.waitingRuns({ show: 220 });
+    expect(calls.ListRuns).toBe(4);
+    expect(asked.at(-1)).toMatchObject({ order: "waiting", limit: 200 });
+    expect(asked.at(-1)!.cursor).toBeTruthy();
+    expect([past.rows.length, past.more, past.shown.length]).toEqual([300, false, 220]);
+    // with all of them read, a chip is the rows at hand: no second ListRuns
+    const jobs = await client.waitingRuns({ kind: "job", show: 300 });
+    expect([jobs.of, jobs.ofMore, jobs.shown.length]).toEqual([75, false, 75]);
   });
 
   it("the cards that load are the ones that run out first: questions, then soonest deadline, then longest wait", async () => {
@@ -327,7 +365,7 @@ describe("the calls a long list costs: 300 runs", () => {
     expect(got.slice(0, 2)).toEqual(["run_196", "run_8"]);
     const events = first.rows.filter((r) => waitKind(r) === "event");
     expect(events.slice(0, 2).map((r) => r.run)).toEqual(["run_6", "run_2"]);
-    expect(first.rows.indexOf(events[0]!)).toBe(50);
+    expect(first.rows.indexOf(events[0]!)).toBe(75); // under all 75 questions
   });
 
   it("leaving the screen cancels its pending reads, and they aren't taken for a network that's gone", async () => {

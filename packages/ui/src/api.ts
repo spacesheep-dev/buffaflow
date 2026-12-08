@@ -3,7 +3,7 @@
 // (engine-connect.ts), the library's LibraryService (library-client.ts).
 import { engineOverConnect, type EngineCalls, type StartRun } from "./engine-connect.ts";
 import { libraryOverConnect, type LibraryCalls } from "./library-client.ts";
-import type { Graph, GraphProblem, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@buffaflow/core";
+import type { Graph, GraphProblem, JournalEntry, Json, ListRunsQuery, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@buffaflow/core";
 
 /** A request that got an answer, and the answer was an error. */
 export class ApiError extends Error {
@@ -95,26 +95,38 @@ export const MAX_EVENTS = 50_000;
 
 export type WaitKind = "answer" | "event" | "job" | "time";
 const WAIT_KINDS: WaitKind[] = ["answer", "event", "job", "time"];
-/** What a waiting run waits on, as its row says ("approve: waiting on answer"). A row that doesn't say: an event. */
+/**
+ * What a waiting run waits on, as its row says: `waitingOn`, or for a row written before rows had it, the end of
+ * its summary ("approve: waiting on answer"). A row that doesn't say: an event.
+ */
 export function waitKind(r: RunIndexRow): WaitKind {
+  if (r.waitingOn) return r.waitingOn;
   const said = / waiting on (\w+)$/.exec(r.summary ?? "")?.[1] as WaitKind | undefined;
   return said && WAIT_KINDS.includes(said) ? said : "event";
 }
 
-/** Waiting on you, from one ListRuns: every waiting run's row, and the views of the ones shown. */
+/** Waiting on you, from one ListRuns: the waiting runs' rows, and the views of the ones shown. */
 export interface WaitingList {
   /**
-   * Every waiting run (up to 200): questions first, then events, jobs and timers. In each, the soonest deadline
-   * first, then the ones with no deadline, longest wait first.
+   * The waiting runs, in the store's order (ListRuns with order "waiting"): questions first, then events, jobs and
+   * timers. In each, the soonest deadline first, then the ones with no deadline, longest wait first. The first 200,
+   * and more only once the cards shown reach past them.
    */
   rows: RunIndexRow[];
-  /** The runs the screen draws cards for, in order: the first `show` rows of the kind asked for. */
-  shown: string[];
+  /** More runs wait than `rows` has: counts made from it are "at least". */
+  more: boolean;
+  /** How many runs of the kind asked for are known (all of `rows` when no kind was), and whether there are more. */
+  of: number;
+  ofMore: boolean;
+  /** The rows of the runs the screen draws cards for, in order: the first `show` of the kind asked for. */
+  shown: RunIndexRow[];
   /** The views of `shown` read so far: a card is filled in as its view arrives. */
   views: RunView[];
 }
 /** How many cards Waiting on you loads at first, and with each "Show more". */
 export const WAITING_PAGE = 20;
+/** How many rows Waiting on you reads at a time. */
+export const WAITING_ROWS = 200;
 
 export interface WorkflowDetail {
   id: string;
@@ -292,16 +304,31 @@ export class Client {
    * the `kind` asked for. A view already read is kept until its run's row moves, so a look every 10 s is one call
    * while nothing changes. With hundreds waiting, the calls don't grow with them. `onPart` hears the list as soon as
    * ListRuns answers (with the views already kept), and again as each view arrives: the screen draws from the first.
+   *
+   * The store orders the list, so the 200 rows read are the ones that run out first however many wait. Past 200
+   * waiting, a kind's cards are a second ListRuns for that kind, and "Show more" past the rows read is the next page.
    */
   async waitingRuns(want: { kind?: WaitKind; show?: number } = {}, signal?: AbortSignal, onPart?: (list: WaitingList) => void): Promise<WaitingList> {
-    const r = await this.engine.listRuns({ status: ["waiting"], limit: 200 }, signal);
-    const rank = (x: RunIndexRow) => WAIT_KINDS.indexOf(waitKind(x));
-    const rows = [...r.runs].sort((a, b) => rank(a) - rank(b) || (a.deadline ?? Infinity) - (b.deadline ?? Infinity) || a.updatedAt - b.updatedAt);
-    const shown = rows.filter((x) => !want.kind || waitKind(x) === want.kind).slice(0, want.show ?? WAITING_PAGE);
-    const waiting = new Set(rows.map((x) => x.run));
+    const show = want.show ?? WAITING_PAGE;
+    /** Pages of the list, until it has `atLeast` rows or ends. */
+    const read = async (q: ListRunsQuery, atLeast: number) => {
+      const rows: RunIndexRow[] = [];
+      let cursor: string | undefined;
+      do {
+        const r = await this.engine.listRuns({ ...q, order: "waiting", limit: WAITING_ROWS, ...(cursor ? { cursor } : {}) }, signal);
+        rows.push(...r.runs);
+        cursor = r.cursor;
+      } while (cursor && rows.length < atLeast);
+      return { rows, more: cursor !== undefined };
+    };
+    const all = await read({}, want.kind ? 0 : show);
+    const rows = all.rows;
+    const kind = !want.kind ? all : all.more ? await read({ waitingOn: [want.kind] }, show) : { rows: rows.filter((x) => waitKind(x) === want.kind), more: false };
+    const shown = kind.rows.slice(0, show);
+    const waiting = new Set([...rows, ...kind.rows].map((x) => x.run));
     for (const run of this.waitViews.keys()) if (!waiting.has(run)) this.waitViews.delete(run);
     const fresh = (row: RunIndexRow) => (this.waitViews.get(row.run)?.at === row.updatedAt ? this.waitViews.get(row.run)!.view : undefined);
-    const now = (): WaitingList => ({ rows, shown: shown.map((x) => x.run), views: shown.map(fresh).filter((v): v is RunView => !!v) });
+    const now = (): WaitingList => ({ rows, more: all.more, of: kind.rows.length, ofMore: kind.more, shown, views: shown.map(fresh).filter((v): v is RunView => !!v) });
     onPart?.(now());
     await Promise.all(
       shown.filter((row) => !fresh(row)).map(async (row) => {

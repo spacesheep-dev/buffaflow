@@ -190,12 +190,14 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
   // the cards still to be filled in: runs shown whose view hasn't arrived
   const filling = useMemo(() => {
     const have = new Set((data?.views ?? []).map((v) => v.index.run));
-    return (data?.shown ?? []).filter((run) => !have.has(run)).flatMap((run) => rows.find((r) => r.run === run) ?? []);
+    return (data?.shown ?? []).filter((r) => !have.has(r.run));
   }, [data]);
   const shown = items.filter((w) => filter === "all" || w.step.waitingOn?.on === filter);
   const counts = (k: string) => rows.filter((r) => waitKind(r) === k).length;
-  const total = filter === "all" ? rows.length : counts(filter);
-  const more = Math.min(WAITING_PAGE, total - show);
+  // Past the 200 rows read there may be more: counts made from them are then "at least" and say so with a +.
+  const plus = data?.more ? "+" : "";
+  const total = data?.of ?? 0;
+  const more = Math.min(WAITING_PAGE, total - show + (data?.ofMore ? WAITING_PAGE : 0));
 
   const timers = counts("time");
   return (
@@ -205,7 +207,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
           <ScreenTitle section>Waiting on you</ScreenTitle>
           {data && rows.length > 0 && (
             <p class="k-meta">
-              {rows.length} waiting, {counts("answer") ? "questions first, " : ""}{rows.some((r) => r.deadline !== undefined) ? "soonest deadline first" : "longest wait first"}
+              {rows.length}{plus} waiting, {counts("answer") ? "questions first, " : ""}{rows.some((r) => r.deadline !== undefined) ? "soonest deadline first" : "longest wait first"}
             </p>
           )}
         </div>
@@ -213,7 +215,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
           <div class="ap-tools">
             <ul class="k-chips" aria-label="Show">
               {(["all", "answer", "event", "job", "time"] as const)
-                .filter((k) => k === "all" || counts(k) > 0 || filter === k)
+                .filter((k) => k === "all" || counts(k) > 0 || filter === k || data.more)
                 .map((k) => (
                   <li key={k}>
                     <button
@@ -226,7 +228,8 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
                       }}
                     >
                       {k === "all" ? "All" : KINDS[k]}
-                      <span class="ap-n">{k === "all" ? rows.length : counts(k)}</span>
+                      {/* past the rows read, a kind with none among them may still have some: no number, not "0+" */}
+                      {(k === "all" || counts(k) > 0 || !data.more) && <span class="ap-n">{k === "all" ? rows.length : counts(k)}{plus}</span>}
                     </button>
                   </li>
                 ))}
@@ -283,7 +286,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
               })}
               {more > 0 && (
                 <p class="ap-note">
-                  Showing {Math.min(show, total)} of {total}.{" "}
+                  Showing {Math.min(show, total)} of {total}{data.ofMore ? "+" : ""}.{" "}
                   <button type="button" class="k-btn quiet" onClick={() => setShow(show + WAITING_PAGE)}>
                     Show {more} more
                   </button>

@@ -36,3 +36,21 @@ fn a_ports_picker_choices_label_detail_and_when_each_optional_part_left_out_when
     assert_eq!((c[0].for_.as_ref(), c[2].for_.as_ref().map(|f| (f.port.as_str(), f.value.as_str()))), (None, Some(("space", "sp_1"))));
     assert!(same(&buffaflow_core::json::to_value(&info), &t));
 }
+
+#[test]
+fn a_runs_query_asks_for_the_waiting_order_and_a_row_says_what_it_waits_on() {
+    use buffaflow::wire::{index_row_to, list_runs_from};
+    let q = list_runs_from(&json!({ "scope": "s", "order": "RUN_ORDER_WAITING", "waitingOn": ["GRAPH_WAIT_ON_ANSWER", 4], "limit": 20 })).unwrap();
+    assert!(same(&q, &json!({ "scope": "s", "order": "waiting", "waitingOn": ["answer", "time"], "limit": 20 })));
+    // as numbers, and unspecified: newest started first, with nothing said
+    assert!(same(&list_runs_from(&json!({ "order": 1 })).unwrap(), &json!({ "order": "waiting" })));
+    assert!(same(&list_runs_from(&json!({ "order": "RUN_ORDER_UNSPECIFIED" })).unwrap(), &json!({})));
+    assert!(list_runs_from(&json!({ "order": "RUN_ORDER_NEWEST" })).is_err());
+    assert!(list_runs_from(&json!({ "waitingOn": ["GRAPH_WAIT_ON_LUNCH"] })).is_err());
+
+    let row = json!({ "run": "r", "scope": "s", "workflow": "w", "graphVersion": "1", "status": "waiting", "startedAt": 1000, "updatedAt": 2000, "summary": "a: waiting on job", "waitingOn": "job", "steps": 1 });
+    assert_eq!(index_row_to(&row).unwrap()["waitingOn"], "GRAPH_WAIT_ON_JOB");
+    let mut running = row.clone();
+    running.as_object_mut().unwrap().remove("waitingOn");
+    assert!(index_row_to(&running).unwrap().get("waitingOn").is_none());
+}
