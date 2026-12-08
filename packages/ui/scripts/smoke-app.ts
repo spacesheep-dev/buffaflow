@@ -50,13 +50,13 @@ if (process.env.LOG_NAV) {
 if (traceFile) await page.context().tracing.start({ screenshots: true, snapshots: true });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
-// Which way each library call went: LibraryService over Connect, or the old HTTP routes.
-const libraryCalls = { connect: new Set<string>(), http: new Set<string>() };
+// Which way each call went: Connect (EngineService, LibraryService), or the old HTTP routes (/v1/...).
+const calls = { library: new Set<string>(), engine: new Set<string>(), http: new Set<string>() };
 page.on("request", (r) => {
   const path = new URL(r.url()).pathname;
-  const rpc = /\/graphengine\.v1\.LibraryService\/(\w+)$/.exec(path);
-  if (rpc) libraryCalls.connect.add(rpc[1]!);
-  else if (/\/v1\/(workflows|node-types|settings|graphs)\b/.test(path)) libraryCalls.http.add(path);
+  const rpc = /\/graphengine\.v1\.(LibraryService|EngineService)\/(\w+)$/.exec(path);
+  if (rpc) (rpc[1] === "LibraryService" ? calls.library : calls.engine).add(rpc[2]!);
+  else if (/(^|\/)v1\//.test(path)) calls.http.add(path);
 });
 
 let passed = 0;
@@ -414,11 +414,11 @@ await check("1 to 5 move between sections", async () => {
   await until("Runs", async () => /#\/runs/.test(page.url()));
 });
 
-await check("the library comes over Connect (LibraryService), never the HTTP routes", async () => {
-  const want = ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"];
-  const missing = want.filter((m) => !libraryCalls.connect.has(m));
+await check("every call goes over Connect (EngineService, LibraryService), never the HTTP routes", async () => {
+  const want = { library: ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"], engine: ["ListRuns", "GetRun", "ListRunEvents", "WatchRun"] };
+  const missing = [...want.library.filter((m) => !calls.library.has(m)), ...want.engine.filter((m) => !calls.engine.has(m))];
   if (missing.length) throw new Error(`no ${missing.join(", ")} call`);
-  if (libraryCalls.http.size) throw new Error(`HTTP library calls: ${[...libraryCalls.http].slice(0, 3).join(", ")}`);
+  if (calls.http.size) throw new Error(`HTTP calls: ${[...calls.http].slice(0, 3).join(", ")}`);
 });
 
 if (traceFile) await page.context().tracing.stop(failures.length ? { path: traceFile } : undefined);

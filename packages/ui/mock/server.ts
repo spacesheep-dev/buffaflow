@@ -3,14 +3,20 @@
 //
 //   node mock/server.ts [--port 8787]
 //
-// The library's calls are LibraryService over Connect (library-connect.ts); the HTTP library routes stay for older UIs.
+// The UI's calls are Connect: EngineService (gecore's engineRoutes over the mock's runs, below) and LibraryService
+// (library-connect.ts). The HTTP routes stay for older UIs.
 // Paths may start with /x/<flags>/ to force a state: /x/empty, /x/fail, /x/fail-run, /x/fail-list,
 // /x/fail-payload, /x/slow-3000 (comma-separated). The UI's base-url points there for the state stills.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus, Signal } from "../../core/src/contract.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { connectNodeAdapter } from "@connectrpc/connect-node";
+import { engineRoutes, type EngineCalls } from "@graph-engine/connect";
+import { EngineService } from "@graph-engine/proto";
+import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus, Signal, StartRequest } from "../../core/src/contract.ts";
+import { EngineError } from "@graph-engine/core";
 import { deriveView, payloadOf, type MockRun } from "./derive.ts";
 import { fixtureRuns, graphs, Journal, runId } from "./fixtures.ts";
 import { extraRuns, nodeTypes, settings, workflows } from "./library.ts";
@@ -18,6 +24,7 @@ import { LIBRARY_PATH, mockLibrary } from "./library-connect.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const DIST = join(here, "..", "dist");
+const ENGINE_PATH = `/${EngineService.typeName}/`;
 const TESTDATA = join(here, "..", "..", "..", "testdata", "golden");
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > 0 ? Number(process.argv[portArg + 1]) : Number(process.env.PORT ?? 8787);
@@ -151,6 +158,121 @@ async function liveLoop(): Promise<void> {
   }
 }
 
+/** A new run, or the one its start key already holds. */
+function startRun(b: StartRequest): { run: string; existing: boolean } {
+  const scope = b.scope || "aurelio";
+  const key = b.startKey ? `${scope}|${b.startKey}` : "";
+  if (key && startKeys.has(key)) return { run: startKeys.get(key)!, existing: true };
+  const t0 = Date.now();
+  const j = new Journal(runId(t0));
+  j.start(t0, b.graph, b.input ?? null, scope);
+  runs.set(j.run, { workflow: b.workflow ?? "", entries: j.entries });
+  if (key) startKeys.set(key, j.run);
+  void proceed(j.run, b.graph.nodes);
+  return { run: j.run, existing: false };
+}
+
+// ---------- EngineService over Connect: the UI's engine calls ----------
+
+/** The request's /x/<flags>, for the calls below. */
+const flagsHere = new AsyncLocalStorage<Set<string>>();
+function gate(failing?: string): Set<string> {
+  const flags = flagsHere.getStore() ?? new Set<string>();
+  if (flags.has("fail")) throw new Error("the engine's store is unavailable (mock: /x/fail)");
+  if (failing && flags.has(failing)) throw new Error(`${failing} (mock)`);
+  return flags;
+}
+/** The run, or not_found. */
+function runOf(id: string): MockRun {
+  const run = runs.get(id);
+  if (!run || gate().has("empty")) throw new EngineError("not_found", `no run ${id}`);
+  return run;
+}
+function stepToChange(id: string, step: string) {
+  const s = view(id).steps.find((x) => x.step === step);
+  if (!s) throw new EngineError("not_found", `no step ${step}`);
+  return s;
+}
+
+/** The mock's runs as an engine: gecore's engineRoutes serve them, as the dev server and the Worker do. */
+const calls: EngineCalls = {
+  async start(req) {
+    gate();
+    return startRun(req);
+  },
+  async signal(id, sig) {
+    runOf(id);
+    if (ended(id)) throw new EngineError("conflict", `run ${id} has ended`);
+    signal(id, sig);
+  },
+  async cancel(id, reason) {
+    runOf(id);
+    if (ended(id)) throw new EngineError("conflict", `run ${id} has ended (${view(id).index.status})`);
+    append(id, [{ type: "run_ended", at: Date.now(), status: "cancelled", reason: reason || "Cancelled" }]);
+  },
+  async wake(id) {
+    runOf(id);
+  },
+  async retryStep(id, step) {
+    runOf(id);
+    const s = stepToChange(id, step);
+    if (!["failed", "timed_out", "waiting"].includes(s.status)) throw new EngineError("conflict", `step ${s.step} is ${s.status}: only a failed step can be retried`);
+    void retry(id, s.step);
+  },
+  async resetToNode(id, node) {
+    runOf(id);
+    if (!view(id).graph.nodes.some((x) => x.id === node)) throw new EngineError("not_found", `no node ${node}`);
+    void reset(id, node);
+  },
+  async listRuns(q) {
+    const flags = gate("fail-list");
+    return flags.has("empty") ? { runs: [] } : listRuns(q);
+  },
+  async getRun(id) {
+    runOf(id);
+    gate("fail-run");
+    return view(id);
+  },
+  async listRunEvents(id, after = 0, limit = 5000) {
+    const run = runOf(id);
+    gate("fail-run");
+    return run.entries.filter((e) => e.seq > after).slice(0, limit);
+  },
+  async getPayload(id, seq) {
+    const run = runOf(id);
+    gate("fail-payload");
+    const p = payloadOf(run, seq);
+    if (p === undefined) throw new EngineError("not_found", `no entry ${seq}`);
+    return p;
+  },
+  async *watchRun(id, after = 0) {
+    const run = runOf(id);
+    const queue: JournalEntry[] = run.entries.filter((e) => e.seq > after);
+    let wake: (() => void) | undefined;
+    const w: Watcher = (e) => {
+      queue.push(e);
+      wake?.();
+    };
+    const set = watchers.get(id) ?? new Set();
+    set.add(w);
+    watchers.set(id, set);
+    try {
+      for (;;) {
+        while (queue.length) yield queue.shift()!;
+        await new Promise<void>((go) => (wake = go));
+        wake = undefined;
+      }
+    } finally {
+      set.delete(w);
+    }
+  },
+  async *exportJournalPages(id) {
+    const run = runOf(id);
+    yield [JSON.stringify({ format: 1, run: id }), ...run.entries.map((e) => JSON.stringify(e))].join("\n") + "\n";
+  },
+};
+const engineService = connectNodeAdapter({ routes: engineRoutes(calls, { defaultScope: "aurelio" }), grpc: false, grpcWeb: false });
+
 // ---------- HTTP ----------
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
@@ -235,15 +357,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
   }
   if (parts.length === 2 && method === "POST") {
     const b = await body(req);
-    const key = typeof b.startKey === "string" && b.startKey ? `${String(b.scope ?? "aurelio")}|${b.startKey}` : "";
-    if (key && startKeys.has(key)) return send(res, 200, { run: startKeys.get(key), existing: true });
-    const t0 = Date.now();
-    const j = new Journal(runId(t0));
-    j.start(t0, b.graph as never, (b.input ?? null) as Json, String(b.scope ?? "aurelio"));
-    runs.set(j.run, { workflow: String(b.workflow ?? ""), entries: j.entries });
-    if (key) startKeys.set(key, j.run);
-    void proceed(j.run, (b.graph as { nodes: GraphNode[] }).nodes);
-    return send(res, 200, { run: j.run, existing: false });
+    return send(res, 200, startRun(b as unknown as StartRequest));
   }
   if (!id || !runs.has(id) || flags.has("empty")) return fail(res, 404, "not_found", `no run ${id ?? ""}`);
   const run = runs.get(id)!;
@@ -345,6 +459,11 @@ const server = createServer(async (req, res) => {
   if (slow) await sleep(Number(slow.slice(5)));
   try {
     if (path.startsWith(LIBRARY_PATH)) libraryService(req, res, path, flags);
+    else if (path.startsWith(ENGINE_PATH)) {
+      req.url = path;
+      res.setHeader("access-control-allow-origin", "*");
+      flagsHere.run(flags, () => engineService(req, res));
+    }
     else if (path.startsWith("/v1/")) await api(req, res, path.replace(/\/$/, ""), url, flags);
     else staticFile(res, path);
   } catch (e) {
