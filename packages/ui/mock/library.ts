@@ -168,6 +168,8 @@ const NAMES: Record<string, string> = {
 /** A run's `workflow` is the workflow's id: the fixtures' runs use the names, so here the names are the ids. */
 export interface MockWorkflow {
   id: string;
+  /** Its display name (GetWorkflowResponse.name), set by a save that gives one. */
+  name?: string;
   graph: Graph;
   updatedAt: number;
   /** Who its runs run as (WorkflowSummary.runsAs): set on Release notes only. */

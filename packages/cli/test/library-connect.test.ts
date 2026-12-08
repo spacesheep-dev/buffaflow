@@ -1,13 +1,13 @@
 // LibraryService over Connect on `buffaflow dev`: the same folder, node types, checks and settings as the HTTP routes.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromJson, toJson } from "@bufbuild/protobuf";
+import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient, type Client } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Graph } from "@buffaflow/core";
-import { GraphProblemSeverity, GraphSchema, LibraryService, NodeKind, RunStatus } from "@buffaflow/proto";
+import { GetWorkflowResponseSchema, GraphProblemSeverity, GraphSchema, LibraryService, NodeKind, RunStatus, SaveWorkflowRequestSchema } from "@buffaflow/proto";
 import { startDev, type DevServer } from "../src/dev.ts";
 import { scaffold } from "../src/scaffold.ts";
 import { parseArgs } from "../src/util.ts";
@@ -66,6 +66,43 @@ describe("LibraryService on buffaflow dev", () => {
     const { workflows } = await lib.listWorkflows({});
     expect(workflows.map((w) => [w.id, w.nodes])).toEqual([["hello", graph.nodes.length]]);
     expect(workflows[0]!.lastRun).toBeUndefined();
+  });
+
+  it("carries a workflow's name, and a save without one keeps it", async () => {
+    // The fields themselves, through the wire both ways: set, and empty (not said).
+    for (const name of ["Weekly digest", ""]) {
+      const get = create(GetWorkflowResponseSchema, { id: "weekly-digest", name });
+      expect(fromBinary(GetWorkflowResponseSchema, toBinary(GetWorkflowResponseSchema, get)).name).toBe(name);
+      const save = create(SaveWorkflowRequestSchema, { id: "weekly-digest", name });
+      expect(fromBinary(SaveWorkflowRequestSchema, toBinary(SaveWorkflowRequestSchema, save)).name).toBe(name);
+    }
+
+    const { lib, wf } = await start();
+    const graph = fromJson(GraphSchema, scaffold("hello").graph as never);
+    await lib.saveWorkflow({ id: "weekly-digest", graph, name: "Weekly digest" });
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe("Weekly digest");
+    expect((await lib.listWorkflows({})).workflows.map((w) => [w.id, w.name])).toEqual([["weekly-digest", "Weekly digest"]]);
+    // In the file, beside the graph's keys.
+    expect(JSON.parse(readFileSync(join(wf, "weekly-digest.json"), "utf8")).name).toBe("Weekly digest");
+
+    // The editor saves without a name: the name stays.
+    await lib.saveWorkflow({ id: "weekly-digest", graph });
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe("Weekly digest");
+    // A new name replaces it.
+    await lib.saveWorkflow({ id: "weekly-digest", graph, name: "Weekly news" });
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe("Weekly news");
+    // One saved without a name never had one.
+    await lib.saveWorkflow({ id: "plain", graph });
+    expect((await lib.getWorkflow({ id: "plain" })).name).toBe("");
+    // A name of 200 characters after trimming is taken; a longer one is refused whole (invalid_argument), and the
+    // name the workflow had stays.
+    const most = "x".repeat(200);
+    await lib.saveWorkflow({ id: "weekly-digest", graph, name: ` ${most} ` });
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe(most);
+    const err = await lib.saveWorkflow({ id: "weekly-digest", graph, name: "x".repeat(201) }).then(() => undefined, (e: ConnectError) => e);
+    expect(err?.code).toBe(Code.InvalidArgument);
+    expect(err?.rawMessage).toBe("name: is 201 characters long; the most is 200");
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe(most);
   });
 
   it("gives a workflow's newest run as an enum and a Timestamp", async () => {

@@ -19,6 +19,8 @@ import {
   stepTitle,
   type Seg,
   laneItems,
+  workflowLabel,
+  workflowNames,
 } from "../src/model.ts";
 
 const S = 1000;
@@ -80,6 +82,34 @@ describe("the runs list", () => {
     const c = chipCounts(rows, { chip: "all", workflow: "", query: "" });
     expect(c.all).toBe(rows.length);
     expect(c.look).toBe(c.failed + c.waiting);
+  });
+  it("finds a run by its workflow's name too, and filters by id", () => {
+    const names = workflowNames([{ id: "Daily reminder", name: "Morning nudge" }]);
+    expect(filterRuns(rows, { chip: "all", workflow: "", query: "nudge" })).toHaveLength(0);
+    expect(filterRuns(rows, { chip: "all", workflow: "", query: "nudge" }, names)).toHaveLength(20);
+    expect(chipCounts(rows, { chip: "all", workflow: "", query: "nudge" }, names).all).toBe(20);
+    expect(filterRuns(rows, { chip: "all", workflow: "Daily reminder", query: "" }, names)).toHaveLength(20);
+  });
+});
+
+describe("a workflow's label", () => {
+  const names = workflowNames([
+    { id: "weekly-digest", name: "Weekly digest" },
+    { id: "release" },
+    { id: "blank", name: "  " },
+  ]);
+  it("is its name when the library gives one", () => {
+    expect(workflowLabel("weekly-digest", names)).toBe("Weekly digest");
+  });
+  it("is its id with no name, a blank name, a workflow not in the list, or no library", () => {
+    expect(workflowLabel("release", names)).toBe("release");
+    expect(workflowLabel("blank", names)).toBe("blank");
+    expect(workflowLabel("gone", names)).toBe("gone");
+    expect(workflowLabel("weekly-digest")).toBe("weekly-digest");
+    expect(workflowLabel("weekly-digest", workflowNames(undefined))).toBe("weekly-digest");
+  });
+  it("keeps only named workflows, trimmed", () => {
+    expect([...workflowNames([{ id: "a", name: " A " }, { id: "b" }])]).toEqual([["a", "A"]]);
   });
 });
 

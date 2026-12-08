@@ -26,8 +26,10 @@ import {
   stateClass,
   statusWord,
   stepTitle,
+  workflowLabel,
   type Chip,
   type ListFilter,
+  type WorkflowNames,
 } from "./model.ts";
 import { GraphCanvas, nodeStates } from "./graph-view.ts";
 import { Panel } from "./panel.tsx";
@@ -47,6 +49,8 @@ export interface AppProps {
   /** Inside <buffaflow-app>: its nav has the logo. */
   inShell?: boolean;
   onRoute?: (run: string | undefined) => void;
+  /** Workflows' names by id, from the library's list: a run shows its workflow's name. Without one, its id. */
+  names?: WorkflowNames;
 }
 
 export type RunTab = "timeline" | "graph";
@@ -72,7 +76,7 @@ function useNow(ms = 1000): number {
   return now;
 }
 
-export function App({ client, theme, phone, run: initialRun, workflow: initialWorkflow, types: givenTypes, inShell, onRoute }: AppProps) {
+export function App({ client, theme, phone, run: initialRun, workflow: initialWorkflow, types: givenTypes, inShell, onRoute, names }: AppProps) {
   const now = useNow();
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -146,9 +150,10 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
   }, [loadList]);
 
   const all = useMemo(() => sortRuns(list.data ?? []), [list.data]);
-  const shown = useMemo(() => filterRuns(all, filter), [all, filter]);
-  const counts = useMemo(() => chipCounts(all, filter), [all, filter]);
-  const workflows = useMemo(() => [...new Set(all.map((r) => r.workflow))].sort(), [all]);
+  const shown = useMemo(() => filterRuns(all, filter, names), [all, filter, names]);
+  const counts = useMemo(() => chipCounts(all, filter, names), [all, filter, names]);
+  const label = useCallback((id: string) => workflowLabel(id, names) || "(no workflow)", [names]);
+  const workflows = useMemo(() => [...new Set(all.map((r) => r.workflow))].sort((a, b) => label(a).localeCompare(label(b))), [all, label]);
 
   // follow the URL: back and forward, or a link to another run (not a run this screen opened itself)
   useEffect(() => {
@@ -196,7 +201,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     const status = view?.index.status;
     if (!run || !status) return;
     const was = heard.current;
-    if (was.run === run && was.status && was.status !== status) setSaid(`${view.index.workflow || shortRun(run)} is now ${statusWord(status).toLowerCase()}`);
+    if (was.run === run && was.status && was.status !== status) setSaid(`${view.index.workflow ? label(view.index.workflow) : shortRun(run)} is now ${statusWord(status).toLowerCase()}`);
     heard.current = { run, status };
   }, [view?.index.run, view?.index.status]);
   // a run cut short at MAX_EVENTS follows from its end, so the watch doesn't stream the rest in
@@ -421,6 +426,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           shown={shown}
           counts={counts}
           workflows={workflows}
+          label={label}
           filter={filter}
           setFilter={setFilter}
           cursor={cursor}
@@ -456,6 +462,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
         <section class="fr-run" style={expanded ? { "--drawer-h": "62%" } : undefined}>
           <RunScreen
             client={client}
+            label={label}
             detail={detail}
             runId={runId}
             rows={rows}
@@ -518,6 +525,8 @@ interface ListProps {
   shown: RunIndexRow[];
   counts: Record<Chip, number>;
   workflows: string[];
+  /** A workflow's name, else its id. */
+  label: (workflow: string) => string;
   filter: ListFilter;
   setFilter: (f: (f: ListFilter) => ListFilter) => void;
   cursor?: string;
@@ -543,7 +552,7 @@ const CHIPS: Array<{ chip: Chip; label: string }> = [
 
 const runHref = (id: string) => `#/runs/${encodeURIComponent(id)}`;
 
-function RunsList({ list, shown, counts, workflows, filter, setFilter, cursor, now, offline, status, search, onOpen, onFocusRow, onRetry }: ListProps) {
+function RunsList({ list, shown, counts, workflows, label, filter, setFilter, cursor, now, offline, status, search, onOpen, onFocusRow, onRetry }: ListProps) {
   const filtered = !!(filter.query || filter.workflow || (filter.chip !== "all" && counts.all > 0));
   const day = list.data?.filter((r) => now - r.startedAt < 24 * 3600e3).length ?? 0;
 
@@ -613,7 +622,7 @@ function RunsList({ list, shown, counts, workflows, filter, setFilter, cursor, n
                 <tr key={r.run} class={r.run === cursor ? "cur" : undefined}>
                   <td data-label="Run">
                     <a class="ap-link" href={runHref(r.run)} data-run={r.run} onClick={(e) => onOpen(r.run, e)} onFocus={() => onFocusRow(r.run)}>
-                      <b>{r.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(r.run)}</span>
+                      <b>{label(r.workflow)}</b> · <span class="mono">{shortRun(r.run)}</span>
                     </a>
                   </td>
                   <td data-label="Status">
@@ -668,7 +677,7 @@ function RunsList({ list, shown, counts, workflows, filter, setFilter, cursor, n
                 <option value="">Every workflow</option>
                 {workflows.map((w) => (
                   <option key={w} value={w}>
-                    {w || "(none)"}
+                    {w ? label(w) : "(none)"}
                   </option>
                 ))}
               </select>
@@ -691,6 +700,7 @@ function RunsList({ list, shown, counts, workflows, filter, setFilter, cursor, n
 
 interface RunScreenProps {
   client: Client;
+  label: (workflow: string) => string;
   detail: Loadable<RunDetail>;
   runId?: string;
   rows: ReturnType<typeof buildRows>;
@@ -798,7 +808,7 @@ function RunScreen(p: RunScreenProps) {
       <div class="fo-head">
         {backLink}
         <ScreenTitle>
-          {ix.workflow || "(no workflow)"} · <span class="mono">{shortRun(ix.run)}</span>
+          {p.label(ix.workflow)} · <span class="mono">{shortRun(ix.run)}</span>
         </ScreenTitle>
         <span class={pill.cls}>{pill.label}</span>
         <p class="k-meta">

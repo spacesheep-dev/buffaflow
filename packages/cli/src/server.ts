@@ -268,7 +268,8 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
     case "PUT /workflows/:id": {
       const lib = library(opts, route);
       const id = workflowId(run);
-      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(await readBody(req, BODY_MAX.graph))));
+      const body = await readBody(req, BODY_MAX.graph);
+      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(body), workflowName(body.name)));
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);
@@ -394,8 +395,7 @@ export async function workflowSummaries(engine: EngineApi, lib: Library, scope?:
       const w = lib.workflows.read(id);
       if (!w) continue; // gone since the folder was listed
       summary = { id, nodes: Array.isArray(w.graph?.nodes) ? w.graph.nodes.length : 0, updatedAt: w.updatedAt };
-      const name = (w.graph as { name?: unknown } | null)?.name;
-      if (typeof name === "string" && name) summary.name = name;
+      if (w.name) summary.name = w.name;
     } catch {
       continue;
     }
@@ -407,15 +407,31 @@ export async function workflowSummaries(engine: EngineApi, lib: Library, scope?:
   return list;
 }
 
-/** Saved even with problems; the answer lists them. */
-export function saveWorkflow(lib: Library, id: string, graph: Graph): { id: string; updatedAt: number; problems: GraphProblem[] } {
-  const updatedAt = lib.workflows.write(id, graph);
+/** Saved even with problems; the answer lists them. No name (or an empty one) keeps the name the workflow has. */
+export function saveWorkflow(lib: Library, id: string, graph: Graph, name?: string): { id: string; updatedAt: number; problems: GraphProblem[] } {
+  const updatedAt = lib.workflows.write(id, graph, name);
   return { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph, id)) };
 }
 
 export function library(opts: ServeOptions, route: string): Library {
   if (!opts.library) throw new HttpError(404, "not_found", `no route ${route}`);
   return opts.library;
+}
+
+/** The longest display name a workflow may have, in characters, after trimming. */
+export const WORKFLOW_NAME_MAX = 200;
+
+/**
+ * A save's display name: trimmed, and undefined when empty (a save without a name keeps the one it has). One longer
+ * than WORKFLOW_NAME_MAX is refused, not cut short, so nobody loses words without knowing.
+ */
+export function workflowName(name: unknown): string | undefined {
+  if (name === undefined) return undefined;
+  if (typeof name !== "string") throw new HttpError(400, "invalid", "name: must be a string");
+  const trimmed = name.trim();
+  const n = [...trimmed].length;
+  if (n > WORKFLOW_NAME_MAX) throw new HttpError(400, "invalid", `name: is ${n} characters long; the most is ${WORKFLOW_NAME_MAX}`);
+  return trimmed || undefined;
 }
 
 export function workflowId(id: string): string {

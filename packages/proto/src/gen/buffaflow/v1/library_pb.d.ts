@@ -190,6 +190,13 @@ export declare type GetWorkflowResponse = Message<"buffaflow.v1.GetWorkflowRespo
    * @generated from field: string runs_as = 4;
    */
   runsAs: string;
+
+  /**
+   * Its display name ("Weekly digest"), as the person typed it. Empty: not said. The id stays the key.
+   *
+   * @generated from field: string name = 5;
+   */
+  name: string;
 };
 
 /**
@@ -211,6 +218,13 @@ export declare type SaveWorkflowRequest = Message<"buffaflow.v1.SaveWorkflowRequ
    * @generated from field: buffaflow.v1.Graph graph = 2;
    */
   graph?: Graph | undefined;
+
+  /**
+   * Its display name. Empty: not said, so the name it has is kept, not erased. The id stays the key.
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
 };
 
 /**

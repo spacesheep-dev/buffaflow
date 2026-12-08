@@ -81,6 +81,8 @@ export const MAX_EVENTS = 50_000;
 
 export interface WorkflowDetail {
   id: string;
+  /** Its display name, as the person typed it. Unset: not said (show the id). */
+  name?: string;
   graph: Graph;
   updatedAt: number;
   /** Who its runs run as: a display name. Unset: not said. */
@@ -167,11 +169,15 @@ export class Client {
     return r;
   }
 
-  /** Save a workflow's graph (the editor). The server's problems come back; the saved graph is cached as the workflow. */
-  async saveWorkflow(id: string, graph: Graph): Promise<GraphProblem[]> {
-    const r = await this.library.saveWorkflow(id, graph);
-    const runsAs = (this.cache.get(`workflow:${id}`) as WorkflowDetail | undefined)?.runsAs;
-    this.cache.set(`workflow:${id}`, { id, graph, updatedAt: r.updatedAt, ...(runsAs ? { runsAs } : {}) } satisfies WorkflowDetail);
+  /**
+   * Save a workflow's graph (the editor), and its name when given: no name keeps the one it has. The server's problems
+   * come back; the saved graph is cached as the workflow.
+   */
+  async saveWorkflow(id: string, graph: Graph, name?: string): Promise<GraphProblem[]> {
+    const r = await this.library.saveWorkflow(id, graph, name);
+    const was = this.cache.get(`workflow:${id}`) as WorkflowDetail | undefined;
+    const kept = name || was?.name;
+    this.cache.set(`workflow:${id}`, { id, ...(kept ? { name: kept } : {}), graph, updatedAt: r.updatedAt, ...(was?.runsAs ? { runsAs: was.runsAs } : {}) } satisfies WorkflowDetail);
     return r.problems;
   }
 

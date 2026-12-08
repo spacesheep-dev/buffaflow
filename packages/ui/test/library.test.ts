@@ -26,6 +26,9 @@ describe("parseRoute", () => {
   it("marks a new, unsaved workflow", () => {
     expect(parseRoute("#/workflows/release-notes?new")).toEqual({ page: "workflow", id: "release-notes", start: false, fresh: true });
     expect(parseRoute("/workflows/release-notes?new")).toEqual({ page: "workflow", id: "release-notes", start: false, fresh: true });
+    expect(parseRoute("#/workflows/weekly-digest?new&name=Weekly%20digest")).toEqual({ page: "workflow", id: "weekly-digest", start: false, fresh: true, name: "Weekly digest" });
+    // the name only means something for a new one
+    expect(parseRoute("#/workflows/weekly-digest?name=Weekly%20digest")).toEqual({ page: "workflow", id: "weekly-digest", start: false });
   });
 });
 

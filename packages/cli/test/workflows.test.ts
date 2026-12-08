@@ -88,6 +88,29 @@ describe("workflow routes on buffaflow dev", () => {
     expect(list.json).toEqual({ workflows: [{ id: "hello", nodes: graph.nodes.length, updatedAt: put.json.updatedAt }] });
   });
 
+  it("saves a workflow's name in its file, and a save without one keeps it", async () => {
+    const { call, wf } = await start();
+    const { graph } = scaffold("hello");
+    await call("PUT", "/v1/workflows/weekly-digest", { graph, name: "Weekly digest" });
+    expect(JSON.parse(readFileSync(join(wf, "weekly-digest.json"), "utf8"))).toEqual({ name: "Weekly digest", ...graph });
+    const put = await call("PUT", "/v1/workflows/weekly-digest", { graph });
+    expect((await call("GET", "/v1/workflows/weekly-digest")).json).toEqual({ id: "weekly-digest", name: "Weekly digest", graph, updatedAt: put.json.updatedAt });
+    expect((await call("GET", "/v1/workflows")).json.workflows[0]).toMatchObject({ id: "weekly-digest", name: "Weekly digest" });
+    expect((await call("PUT", "/v1/workflows/weekly-digest", { graph, name: 7 })).status).toBe(400);
+  });
+
+  it("takes a name of 200 characters after trimming, and refuses a longer one whole, keeping the old name", async () => {
+    const { call } = await start();
+    const { graph } = scaffold("hello");
+    const most = "é".repeat(199) + "🦬"; // 200 characters, more UTF-16 units
+    expect((await call("PUT", "/v1/workflows/capped", { graph, name: `  ${most}  ` })).status).toBe(200);
+    expect((await call("GET", "/v1/workflows/capped")).json.name).toBe(most);
+    const long = await call("PUT", "/v1/workflows/capped", { graph, name: "x".repeat(201) });
+    expect(long.status).toBe(400);
+    expect(long.json.error).toMatchObject({ code: "invalid", message: "name: is 201 characters long; the most is 200" });
+    expect((await call("GET", "/v1/workflows/capped")).json.name).toBe(most);
+  });
+
   it("shows the newest run started with the workflow's id as its lastRun", async () => {
     const { call } = await start();
     const { graph } = scaffold("hello");

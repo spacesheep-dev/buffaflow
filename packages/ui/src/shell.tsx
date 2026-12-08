@@ -1,32 +1,36 @@
 // The whole app: a left nav (a tab bar on a phone) with Runs, Workflows, Waiting on you, Node types and Settings,
 // routed by the URL's hash so every screen has a link.
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import type { WorkflowSummary } from "@buffaflow/core";
 import type { Client } from "./api.ts";
 import { App } from "./app.tsx";
 import { NodeTypesPage, SettingsPage } from "./catalogue.tsx";
 import { useLoad } from "./library.tsx";
 import { BrandMark, useFavicon } from "./brand.tsx";
 import { Hosted } from "./hosted.tsx";
+import { workflowNames } from "./model.ts";
 import { WaitingPage } from "./waiting.tsx";
 import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 
 export type Route =
   | { page: "runs"; run?: string; workflow?: string }
   | { page: "workflows" }
-  | { page: "workflow"; id: string; start: boolean; fresh?: boolean }
+  | { page: "workflow"; id: string; start: boolean; fresh?: boolean; name?: string }
   | { page: "waiting" }
   | { page: "node-types" }
   | { page: "settings" };
 
-/** "#/workflows/release/start" -> {page: "workflow", id: "release", start: true}; "#/workflows/x?new" is a new one, not
- *  saved yet (fresh). Unknown: the runs. */
+/** "#/workflows/release/start" -> {page: "workflow", id: "release", start: true}; "#/workflows/x?new&name=X" is a new
+ *  one, not saved yet (fresh), with the name typed for it. Unknown: the runs. */
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const q = new URLSearchParams(query);
   switch (parts[0]) {
     case "workflows":
-      return parts[1] ? { page: "workflow", id: parts[1], start: parts[2] === "start", ...(q.has("new") ? { fresh: true } : {}) } : { page: "workflows" };
+      return parts[1]
+        ? { page: "workflow", id: parts[1], start: parts[2] === "start", ...(q.has("new") ? { fresh: true, ...(q.get("name") ? { name: q.get("name")! } : {}) } : {}) }
+        : { page: "workflows" };
     case "waiting":
       return { page: "waiting" };
     case "node-types":
@@ -106,6 +110,12 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
   // no library (LibraryService unimplemented): Workflows, Node types and Settings go, and so does Start a run with them
   const library = useLoad(client, "has-library", () => client.hasLibrary(), 120_000);
   const noLibrary = library.data === false;
+  // Runs, Run and Waiting on you call a workflow by its name: the library's list, as last loaded (hasLibrary loads it,
+  // and so does the Workflows page), read again on each move. No library, or no name: the id, as before.
+  const names = useMemo(
+    () => (noLibrary ? undefined : workflowNames(client.cached<WorkflowSummary[]>("workflows")?.data)),
+    [client, noLibrary, library.at, JSON.stringify(route)],
+  );
   const nav = useMemo(() => (noLibrary ? NAV.filter((n) => !LIBRARY_PAGES.has(n.page)) : NAV), [noLibrary]);
   useEffect(() => {
     if (noLibrary && LIBRARY_PAGES.has(route.page)) go("#/runs", true);
@@ -139,9 +149,9 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
       case "workflows":
         return <WorkflowsPage {...props} hosted={!rail} />;
       case "workflow":
-        return <WorkflowPage key={route.id} {...props} id={route.id} start={route.start} fresh={route.fresh} types={types} />;
+        return <WorkflowPage key={route.id} {...props} id={route.id} start={route.start} fresh={route.fresh} freshName={route.name} types={types} />;
       case "waiting":
-        return <WaitingPage {...props} types={types} />;
+        return <WaitingPage {...props} types={types} names={names} />;
       case "node-types":
         return <NodeTypesPage {...props} types={types} />;
       case "settings":
@@ -156,13 +166,14 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
             run={route.run}
             workflow={route.workflow}
             types={types.data}
+            names={names}
             inShell
             onRoute={(id) => go(id ? `#/runs/${encodeURIComponent(id)}` : "#/runs", true)}
           />
         );
     }
     // the runs screen keeps its state as the run changes (it follows `run`): only a new workflow filter remounts it
-  }, [JSON.stringify(route), theme, phone, client, types.data, rail]);
+  }, [JSON.stringify(route), theme, phone, client, types.data, rail, names]);
 
   if (bar) useFavicon();
   const label = nav.find((n) => n.page === section)?.label ?? "Runs";
