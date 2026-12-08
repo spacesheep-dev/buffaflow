@@ -3,7 +3,7 @@
 import type { Graph, GraphProblem } from "@buffaflow/core";
 import css from "./graph.css?inline";
 
-export { GraphCanvas, type GraphCanvasProps, type GraphMode } from "./canvas.tsx";
+export { GraphCanvas, NODE_TYPE_DRAG, type GraphCanvasProps, type GraphMode } from "./canvas.tsx";
 export { autoLayout } from "./layout.ts";
 
 /** The canvas's styles: append to the shadow root's <style>, after styles.css and focus.css. */

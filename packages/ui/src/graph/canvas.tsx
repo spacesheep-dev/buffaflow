@@ -13,6 +13,9 @@ import { Inspector, type Selected } from "./panel.tsx";
 
 export type GraphMode = "view" | "edit" | "run";
 
+/** The drag data type of a node type dragged onto the canvas in edit mode: its value is the type's name. */
+export const NODE_TYPE_DRAG = "application/x-buffaflow-node-type";
+
 export interface GraphCanvasProps {
   graph: Graph;
   /** The host's node types (GET /v1/node-types). The flow types are built in. */
@@ -673,16 +676,32 @@ export function GraphCanvas(p: GraphCanvasProps) {
     }
     return [...groups];
   }, [p.types, query]);
-  const add = (t: NodeTypeInfo) => {
+  /** A node of type `t`, in the middle of the view, or where it was dropped (client px). */
+  const add = (t: NodeTypeInfo, drop?: { x: number; y: number }) => {
     const el = root.current!;
-    const c = toWorld(el.getBoundingClientRect().left + el.clientWidth / 2, el.getBoundingClientRect().top + el.clientHeight / 2);
-    const at = { x: Math.round((c.x - NODE_W / 2) / GRID) * GRID, y: Math.round((c.y - 40) / GRID) * GRID };
+    const box = el.getBoundingClientRect();
+    const c = toWorld(drop?.x ?? box.left + el.clientWidth / 2, drop?.y ?? box.top + el.clientHeight / 2);
+    const at = { x: Math.round((c.x - NODE_W / 2) / GRID) * GRID, y: Math.round((c.y - (drop ? 17 : 40)) / GRID) * GRID };
     while (viewRef.current.nodes.some((n) => Math.abs(n.x - at.x) < 12 && Math.abs(n.y - at.y) < 12)) (at.x += GRID), (at.y += GRID);
     const r = addNode(histRef.current.now, t, at);
     change(r.graph, { node: r.id });
     setPop(null);
     setQuery("");
     el.focus({ preventScroll: true });
+  };
+  // A node type dragged in from outside (the editor's list of types: NODE_TYPE_DRAG), dropped where it lands.
+  const dragType = (e: DragEvent): boolean => edit && !!e.dataTransfer?.types.includes(NODE_TYPE_DRAG);
+  const onDragOver = (e: DragEvent) => {
+    if (!dragType(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = "copy";
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!dragType(e)) return;
+    e.preventDefault();
+    const name = e.dataTransfer!.getData(NODE_TYPE_DRAG);
+    const t = FLOW_NODE_TYPES.find((x) => x.name === name) ?? p.types.find((x) => x.name === name);
+    if (t) add(t, { x: e.clientX, y: e.clientY });
   };
   const addField = () => {
     const g = histRef.current.now;
@@ -705,6 +724,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onKeyDown={onKey}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     >
       <div class="gc-grid" ref={grid} />
       <div class="gc-world" ref={world}>

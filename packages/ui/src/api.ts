@@ -3,7 +3,7 @@
 // (engine-connect.ts), the library's LibraryService (library-client.ts).
 import { engineOverConnect, type EngineCalls, type StartRun } from "./engine-connect.ts";
 import { libraryOverConnect, type LibraryCalls } from "./library-client.ts";
-import type { Graph, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@buffaflow/core";
+import type { Graph, GraphProblem, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@buffaflow/core";
 
 /** A request that got an answer, and the answer was an error. */
 export class ApiError extends Error {
@@ -163,6 +163,13 @@ export class Client {
     const r = await this.library.getWorkflow(id);
     this.cache.set(`workflow:${id}`, r);
     return r;
+  }
+
+  /** Save a workflow's graph (the editor). The server's problems come back; the saved graph is cached as the workflow. */
+  async saveWorkflow(id: string, graph: Graph): Promise<GraphProblem[]> {
+    const r = await this.library.saveWorkflow(id, graph);
+    this.cache.set(`workflow:${id}`, { id, graph, updatedAt: r.updatedAt } satisfies WorkflowDetail);
+    return r.problems;
   }
 
   /** The host's node types. A host that keeps no library gives []: the graph is drawn from its wires alone. */
