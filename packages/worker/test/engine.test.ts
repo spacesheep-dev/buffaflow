@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { abortAllDurableObjects } from "cloudflare:test";
+import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { JournalEntry, RunView } from "@buffaflow/core";
 import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
@@ -160,7 +160,8 @@ describe("limiter slots", () => {
     const scope = "space_lease";
     const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string): Promise<void>; held(type: string): Promise<number> };
     // One at a time; a slot runs out 300 ms after its step's timeout (1 s here), not after the default 15 minutes.
-    await limiter.testSetLimits(JSON.stringify({ "test.limited": { concurrent: 1 }, graceMs: 300 }));
+    // perMinute so l0's slot is given back, not kept for l1 (a run never keeps a slot of a type counted per minute).
+    await limiter.testSetLimits(JSON.stringify({ "test.limited": { concurrent: 1, perMinute: 1000 }, graceMs: 300 }));
     const wire = (from: string, to: string) => ({ from: { node: from, port: "then" }, to: { node: to, port: "run" } });
     const graph = {
       version: "v1",
@@ -186,4 +187,58 @@ describe("limiter slots", () => {
     expect(at("l1") - at("l0")).toBeGreaterThanOrEqual(1200);
     expect(at("l1") - at("l0")).toBeLessThan(10_000);
   });
+
+  it("a run keeps its slot for its next steps, and gives it back after 50 steps or 1 s so another run gets in", async () => {
+    const scope = "space_keep";
+    const stub = env.LIMITER.getByName(scope);
+    const limiter = stub as unknown as { testSetLimits(json: string | null): Promise<void>; acquire(type: string, now: number, r?: string[], holdMs?: number): Promise<{ ok: boolean; lease?: string }>; release(lease: string): Promise<void> };
+    await limiter.testSetLimits(JSON.stringify({ "test.limited": { concurrent: 1 } }));
+    // The test holds the one slot until both runs have asked and wait for it, so neither gets a head start.
+    const held = await limiter.acquire("test.limited", Date.now(), undefined, 30_000);
+    expect(held.ok).toBe(true);
+    const n = 200;
+    const graph = {
+      version: "v1",
+      nodes: [
+        { id: "ev", type: "test.start" },
+        // Both runs wait here until both are started, so their For each steps overlap.
+        { id: "gate", type: "test.slow", values: { value: 0 }, timeout: "30s" },
+        { id: "each", type: "flow.for_each", values: { items: Array.from({ length: n }, (_, i) => i), concurrency: 1 } },
+        { id: "s", type: "test.limited", values: { value: 1 } },
+      ],
+      wires: [
+        { from: { node: "ev", port: "then" }, to: { node: "gate", port: "run" } },
+        { from: { node: "gate", port: "then" }, to: { node: "each", port: "run" } },
+        { from: { node: "each", port: "each" }, to: { node: "s", port: "run" } },
+      ],
+    } as never;
+    const a = (await start(graph, {}, scope)).run;
+    const b = (await start(graph, {}, scope)).run;
+    const gates = await Promise.all([a, b].map((run) => until(async () => (await ledger().calls(run)).find((c) => c.step === "gate"), 5000, "the gate step")));
+    for (const g of gates) await ledger().open(g.key);
+    const waiting = () => runInDurableObject(stub, (_o, state) => state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM waiters WHERE type = 'test.limited'").one().n);
+    await until(async () => (await waiting()) === 2, 10_000, "both runs waiting for the slot");
+    await limiter.release(held.lease!);
+    for (const run of [a, b]) expect((await untilStatus(run, ["done", "failed"], 60_000)).index.status).toBe("done");
+
+    const calls = [...(await ledger().calls(a)), ...(await ledger().calls(b))].filter((c) => c.type === "test.limited").sort((x, y) => x.at - y.at);
+    expect(calls.filter((c) => c.run === a)).toHaveLength(n);
+    expect(calls.filter((c) => c.run === b)).toHaveLength(n);
+    // While both runs had steps left: neither ran more than 50 steps in a row, nor waited more than the cap (1 s) and
+    // one retry (1 s) for the other, with a little slack for the steps themselves.
+    const last = (run: string) => calls.findLast((c) => c.run === run)!.at;
+    const firstB = calls.find((c) => c.run === b)!.at;
+    const both = calls.filter((c) => c.at >= firstB && c.at <= Math.min(last(a), last(b)));
+    expect(firstB).toBeLessThan(last(a)); // neither waited for the other to finish
+    let longest = 0;
+    for (let i = 0, k = 0; i < both.length; i++) longest = Math.max(longest, (k = i > 0 && both[i]!.run === both[i - 1]!.run ? k + 1 : 1));
+    expect(longest).toBeLessThanOrEqual(50);
+    for (const run of [a, b]) {
+      const mine = calls.filter((c) => c.run === run && c.at >= firstB && c.at <= Math.min(last(a), last(b)));
+      for (let i = 1; i < mine.length; i++) expect(mine[i]!.at - mine[i - 1]!.at).toBeLessThan(2500);
+    }
+    // Kept slots saved most of the asks: far fewer limiter calls than steps.
+    expect((await runObject(a).status()).spent.limiterKept).toBeGreaterThan(n / 2);
+    await limiter.testSetLimits(null);
+  }, 90_000);
 });

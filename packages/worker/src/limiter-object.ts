@@ -16,6 +16,9 @@ export interface Limits {
 }
 
 const MINUTE = 60_000;
+/** A run asks again a second after a refusal: one not seen for three of those has stopped waiting. */
+const RETRY_MS = 1000;
+const WAITER_STALE_MS = 3 * RETRY_MS;
 const DEFAULT_LEASE_MS = 15 * MINUTE;
 const DEFAULT_GRACE_MS = 30_000;
 
@@ -37,15 +40,24 @@ export function parseLimits(json: string | undefined): Limits {
 export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
   (Object.hasOwn(limits.byType, nodeType) ? limits.byType[nodeType] : undefined) ?? limits.byType["*"];
 
-export type Acquired = { ok: true; lease: string } | { ok: false; retryAt: number };
+/**
+ * `keepUntil`: until then the run may hand the slot from a finished step to its next step of the type itself, without
+ * asking again (its lease still covers that step's hold time). Absent for a type with a per-minute limit, whose every
+ * start must be counted here.
+ */
+export type Acquired = { ok: true; lease: string; keepUntil?: number } | { ok: false; retryAt: number };
 /** `count` slots asked at once: the first `granted` were given, in order (their leases), then one was refused. */
-export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number };
+export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number };
 
 /**
  * The limiter for one scope: at most `concurrent` steps of a node type at once, and `perMinute` starts a minute.
  * A slot is a lease that runs out by itself: `holdMs` (the step's timeout) plus `graceMs` after it was taken, or
  * `leaseMs` when the caller gives no hold time. So a run that dies holding one, or whose give-back is lost, can't
  * keep the slot for good, and a step is never past its own deadline when its slot runs out.
+ *
+ * Waiting is fair across runs: a caller (`who`, its run) refused a concurrent slot is remembered while it keeps asking,
+ * and a slot that frees up goes to the runs that have waited longest before anyone newer, the run that just gave it
+ * back included. Without `who` a caller still waits behind them, but isn't remembered.
  */
 export class LimiterObject extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -60,6 +72,7 @@ export class LimiterObject extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS leases_type ON leases (type);
       CREATE TABLE IF NOT EXISTS starts (type TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS starts_type ON starts (type, at);
+      CREATE TABLE IF NOT EXISTS waiters (type TEXT NOT NULL, who TEXT NOT NULL, since INTEGER NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (type, who));
     `);
   }
 
@@ -68,7 +81,7 @@ export class LimiterObject extends DurableObject<Env> {
    * the per-minute window first, then the concurrent slots. `releaseFirst`: slots the caller gives back in the
    * same call, before it asks (a run that finished one step and starts the next makes one call, not two).
    */
-  acquire(nodeType: string, now = Date.now(), releaseFirst?: string[], holdMs?: number): Acquired {
+  acquire(nodeType: string, now = Date.now(), releaseFirst?: string[], holdMs?: number, who?: string): Acquired {
     if (releaseFirst) for (const lease of releaseFirst) this.release(lease);
     const limits = this.testLimits() ?? this.limits;
     const limit = limitFor(limits, nodeType);
@@ -88,13 +101,36 @@ export class LimiterObject extends DurableObject<Env> {
     if (limit.concurrent !== undefined) {
       const held = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM leases WHERE type = ?", nodeType).one().n;
       // Nobody can say when a slot frees up: look again in a second (a release doesn't wake anyone).
-      if (held >= limit.concurrent) return { ok: false, retryAt: now + 1000 };
+      if (held + this.waitersAhead(nodeType, now, who) >= limit.concurrent) {
+        if (who) {
+          this.sql.exec(
+            "INSERT INTO waiters (type, who, since, seen) VALUES (?, ?, ?, ?) ON CONFLICT (type, who) DO UPDATE SET seen = excluded.seen",
+            nodeType, who, now, now,
+          );
+        }
+        return { ok: false, retryAt: now + RETRY_MS };
+      }
+      if (who) this.sql.exec("DELETE FROM waiters WHERE type = ? AND who = ?", nodeType, who);
     }
     const id = crypto.randomUUID();
     this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs));
     // Only a per-minute limit reads the starts: without one, a row per slot would only grow the table every ask scans.
-    if (limit.perMinute !== undefined) this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
-    return { ok: true, lease: id };
+    if (limit.perMinute !== undefined) {
+      this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
+      return { ok: true, lease: id };
+    }
+    // A step started within graceMs of the grant still has its whole hold time left on the lease.
+    return { ok: true, lease: id, keepUntil: now + limits.graceMs };
+  }
+
+  /** Runs still waiting for this type that come before `who`: every other one, or those that began waiting earlier. */
+  private waitersAhead(nodeType: string, now: number, who: string | undefined): number {
+    this.sql.exec("DELETE FROM waiters WHERE seen <= ?", now - WAITER_STALE_MS);
+    const mine = who ? this.sql.exec<{ since: number }>("SELECT since FROM waiters WHERE type = ? AND who = ?", nodeType, who).toArray()[0] : undefined;
+    if (!mine) return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM waiters WHERE type = ? AND who IS NOT ?", nodeType, who ?? null).one().n;
+    return this.sql
+      .exec<{ n: number }>("SELECT count(*) AS n FROM waiters WHERE type = ? AND who != ? AND (since < ? OR (since = ? AND who < ?))", nodeType, who, mine.since, mine.since, who)
+      .one().n;
   }
 
   /**
@@ -102,14 +138,16 @@ export class LimiterObject extends DurableObject<Env> {
    * once: the same as `count` acquires in a row that stop at the first refusal (same leases taken, same `retryAt`).
    * `releaseFirst` is given back once, before the first.
    */
-  acquireMany(nodeType: string, now: number, releaseFirst: string[] | undefined, holdMs: number | undefined, count: number): AcquiredMany {
+  acquireMany(nodeType: string, now: number, releaseFirst: string[] | undefined, holdMs: number | undefined, count: number, who?: string): AcquiredMany {
     const leases: string[] = [];
+    let keepUntil: number | undefined;
     for (let i = 0; i < count; i++) {
-      const got = this.acquire(nodeType, now, i === 0 ? releaseFirst : undefined, holdMs);
-      if (!got.ok) return { granted: i, leases, retryAt: got.retryAt };
+      const got = this.acquire(nodeType, now, i === 0 ? releaseFirst : undefined, holdMs, who);
+      if (!got.ok) return { granted: i, leases, retryAt: got.retryAt, ...(keepUntil !== undefined ? { keepUntil } : {}) };
       leases.push(got.lease);
+      keepUntil = got.keepUntil;
     }
-    return { granted: count, leases };
+    return { granted: count, leases, ...(keepUntil !== undefined ? { keepUntil } : {}) };
   }
 
   /** Test only (ALLOW_TEST_CLOCK = "1"): this scope's limits in place of LIMITS, and a clean slate. */
@@ -119,6 +157,7 @@ export class LimiterObject extends DurableObject<Env> {
     this.sql.exec("DELETE FROM test_limits");
     this.sql.exec("DELETE FROM leases");
     this.sql.exec("DELETE FROM starts");
+    this.sql.exec("DELETE FROM waiters");
     if (json !== null) this.sql.exec("INSERT INTO test_limits (json) VALUES (?)", json);
   }
 
