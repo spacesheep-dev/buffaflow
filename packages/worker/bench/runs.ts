@@ -29,6 +29,7 @@ export interface Timed {
   serverMs: number;
   /** The x-bench-rev header the POST came back with (cloud.ts: which deploy answered). */
   rev: string | null;
+  run: string;
 }
 
 export async function once(base: string, scope: string, graph: unknown, pollMs = 10): Promise<Timed> {
@@ -41,7 +42,7 @@ export async function once(base: string, scope: string, graph: unknown, pollMs =
   for (;;) {
     const v = (await (await fetch(`${base}/v1/runs/${run}`)).json()) as { index?: { status?: string; startedAt?: number; endedAt?: number } };
     const status = v.index?.status;
-    if (status === "done") return { ms: performance.now() - t0, firstByteMs, serverMs: (v.index!.endedAt ?? NaN) - (v.index!.startedAt ?? NaN), rev };
+    if (status === "done") return { ms: performance.now() - t0, firstByteMs, serverMs: (v.index!.endedAt ?? NaN) - (v.index!.startedAt ?? NaN), rev, run };
     if (status === "failed" || status === "cancelled") throw new Error(`run ${run} ${status}`);
     await sleep(pollMs);
   }

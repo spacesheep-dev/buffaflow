@@ -33,14 +33,20 @@ export class BenchSteps extends WorkerEntrypoint {
 }
 
 /** The bench's front door: /v1 goes to the Engine over its service binding (the deployed Worker has no public route).
+ *  /bench/spent/<run> is that run object's own account of its waits (RunObject.status), for bench/cloud.ts.
  *  BENCH_REV (bench/cloud.sh sets it on each deploy) comes back as x-bench-rev, so a cold rep knows the new deploy answered. */
 export default {
-  async fetch(req: Request, env: { ENGINE: Fetcher; BENCH_REV?: string }): Promise<Response> {
-    if (!new URL(req.url).pathname.startsWith("/v1/")) return new Response("not found", { status: 404 });
+  async fetch(req: Request, env: { ENGINE: Fetcher; RUN: DurableObjectNamespace; BENCH_REV?: string }): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    if (path.startsWith("/bench/spent/")) {
+      const st = await (env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }> }).status();
+      return Response.json({ entries: st.lastSeq, ...st.spent });
+    }
+    if (!path.startsWith("/v1/")) return new Response("not found", { status: 404 });
     const res = await env.ENGINE.fetch(req);
     if (!env.BENCH_REV) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-bench-rev", env.BENCH_REV);
     return out;
   },
-} satisfies ExportedHandler<{ ENGINE: Fetcher; BENCH_REV?: string }>;
+} satisfies ExportedHandler<{ ENGINE: Fetcher; RUN: DurableObjectNamespace; BENCH_REV?: string }>;

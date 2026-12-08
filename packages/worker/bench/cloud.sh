@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # The bench on Cloudflare itself: both engines deployed as workers.dev Workers, measured, then deleted.
 #   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
+#   bench/cloud.sh split        only step 3 (no cold reps): where a For each's time goes, in a few minutes
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
 # 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
 #    clock off), each binding only itself.
 # 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
 #    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm.
 #    A rep whose first answer came from the old deploy is shown and left out of the medians.
-# 3. For each 10,000 (concurrency 20): one warm-up each, then 3 reps, ts and wasm in turn.
+# 3. For each 10,000 (concurrency 20): one warm-up each, then 3 reps, ts and wasm in turn. Each with the run object's
+#    own account: its calls to the limiter and how long it waited for them, and what is left of the run's time.
 # 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and Durable
 #    Object namespaces and says whether anything of either is still there.
 # Prints results only: wrangler's own output goes to a temp log, shown only when a step fails. The token is never
@@ -15,6 +17,8 @@
 set -uo pipefail
 set +x
 cd "$(dirname "$0")/.."
+MODE="${1:-all}"
+[ "$MODE" = all ] || [ "$MODE" = split ] || { echo "bench/cloud.sh [split]"; exit 1; }
 # The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.
 export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-${BUFFAFLOW_CLOUDFLARE:-}}"
 unset BUFFAFLOW_CLOUDFLARE
@@ -95,7 +99,7 @@ for e in ts wasm; do # a new workers.dev name can take a minute to answer
 done
 echo "Deployed: $URL_ts $URL_wasm"
 
-for rep in 1 2 3 4 5; do
+[ "$MODE" = split ] || for rep in 1 2 3 4 5; do
   for e in ts wasm; do
     deploy $e "$e-$rep"; sleep 5
     node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$e-$rep" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep"
@@ -126,5 +130,9 @@ jq -rs '
   row("Warm: 10-step run, on the Worker"; "cold"; "warmRunServerMs"; true),
   row("For each 10,000, end to end"; "foreach"; "ms"; false),
   row("For each 10,000, on the Worker"; "foreach"; "serverMs"; false),
+  row("  of it, waiting on the limiter"; "foreach"; "limiterMs"; false),
+  row("  the rest"; "foreach"; "restMs"; false),
+  row("  calls to the limiter"; "foreach"; "limiterCalls"; false),
+  row("  journal entries"; "foreach"; "entries"; false),
   ["Cold reps left out (old deploy answered)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not))] | length | tostring))
   | @tsv' "$RES" | column -t -s $'\t'
