@@ -15,8 +15,7 @@ fn exec(names: &[&str]) -> Vec<PortSpec> {
 
 /// The built-in test types, and the host file's own.
 pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo> {
-    let ty =
-        |kind, inputs: &[&str], outputs: &[&str]| NodeTypeInfo { name: name.into(), kind, inputs: exec(inputs), outputs: exec(outputs), timeout: None, version: None, title: None, may_wait: None };
+    let ty = |kind, inputs: &[&str], outputs: &[&str]| NodeTypeInfo { name: name.into(), kind, inputs: exec(inputs), outputs: exec(outputs), ..Default::default() };
     if let Some(t) = extra.and_then(|e| e.get(name)) {
         let ports = |key: &str, unset: &[&str]| t.get(key).and_then(|p| serde_json::from_value(p.clone()).ok()).unwrap_or(exec(unset));
         let text = |key: &str| t.get(key).and_then(Value::as_str).map(String::from);
@@ -28,8 +27,7 @@ pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo>
             outputs: ports("outputs", &["then", "failed", "timeout"]),
             timeout: text("timeout"),
             version: text("version"),
-            title: None,
-            may_wait: None,
+            ..Default::default()
         });
     }
     match name {
@@ -128,7 +126,8 @@ pub fn run_fixture(name: &str, graph: &Value, file: &Value) -> Result<FixtureRun
     let make = || Engine::new(backend.deps(host.clone()), Options::default());
     let mut engine = make();
     let fire = |engine: &mut Engine, until: f64| -> Result<()> {
-        while let Some((_, at)) = backend.timer.next().filter(|next| next.1 <= until) {
+        for _guard in 0..100_000 {
+            let Some((_, at)) = backend.timer.next().filter(|next| next.1 <= until) else { break };
             backend.clock.set(at);
             backend.timer.take(backend.clock.now()).iter().try_for_each(|due| engine.wake(due))?;
         }
@@ -140,7 +139,7 @@ pub fn run_fixture(name: &str, graph: &Value, file: &Value) -> Result<FixtureRun
             scope: text(file, "scope").unwrap_or("space_test".into()),
             workflow: Some(text(file, "workflow").unwrap_or(name.into())),
             graph: graph.clone(),
-            input: Some(file.get("input").cloned().unwrap_or(json!({}))),
+            input: Some(file.get("input").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}))),
             start_key: text(file, "startKey"),
             actor: file.get("actor").cloned(),
         })?

@@ -152,10 +152,11 @@ impl Limiter for MemoryLimiter {
         let (active, starts) = state.entry((scope.into(), node_type.into())).or_default();
         let now = self.clock.now();
         starts.retain(|at| *at > now - 60_000.0);
-        if let Some(per_minute) = limit.get("perMinute").and_then(Value::as_u64).filter(|n| starts.len() as u64 >= *n) {
-            return Err(starts.get(starts.len().wrapping_sub(per_minute as usize)).copied().unwrap_or(now) + 60_000.0);
+        if let Some(per_minute) = limit.get("perMinute").and_then(Value::as_f64).filter(|n| starts.len() as f64 >= *n) {
+            let at = starts.len() as f64 - per_minute;
+            return Err(starts.get(if at >= 0.0 && at.fract() == 0.0 { at as usize } else { usize::MAX }).copied().unwrap_or(now) + 60_000.0);
         }
-        if limit.get("concurrent").and_then(Value::as_u64).is_some_and(|n| *active >= n) {
+        if limit.get("concurrent").and_then(Value::as_f64).is_some_and(|n| *active as f64 >= n) {
             return Err(now + 1000.0);
         }
         *active += 1;

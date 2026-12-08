@@ -27,10 +27,11 @@ pub struct BlobRef {
     pub bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeKind {
     Event,
+    #[default]
     Action,
     Value,
     Flow,
@@ -50,7 +51,7 @@ pub struct PortSpec {
 }
 
 /// What the engine must know about a node type to walk a graph. Flow types are built into the core.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NodeTypeInfo {
     pub name: String,
     pub kind: NodeKind,
@@ -66,6 +67,15 @@ pub struct NodeTypeInfo {
     pub title: Option<String>,
     #[serde(default, rename = "mayWait", skip_serializing_if = "no")]
     pub may_wait: Option<Value>,
+    /// "changes": running it changes something outside the run; "reads": it only reads.
+    #[serde(default, skip_serializing_if = "no")]
+    pub effect: Option<String>,
+    /// Display group, the integration it belongs to ("GitHub", "Linear").
+    #[serde(default, skip_serializing_if = "no")]
+    pub group: Option<String>,
+    /// An event type: a run it starts runs contained.
+    #[serde(default, skip_serializing_if = "not")]
+    pub contained: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

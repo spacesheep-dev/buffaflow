@@ -34,8 +34,7 @@ pub fn flow_node_types() -> Vec<NodeTypeInfo> {
         outputs: ports(outputs),
         timeout: None,
         version: Some("1".into()),
-        title: None,
-        may_wait: None,
+        ..Default::default()
     };
     FLOW_PORTS.iter().map(ty).collect()
 }
@@ -159,7 +158,7 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
         if !known {
             out.err(format!("unknown node type: {type_name}"), at, None, None);
         }
-        let ty = found.unwrap_or(NodeTypeInfo { name: type_name, kind: NodeKind::Action, inputs: vec![], outputs: vec![], timeout: None, version: None, title: None, may_wait: None });
+        let ty = found.unwrap_or(NodeTypeInfo { name: type_name, kind: NodeKind::Action, inputs: vec![], outputs: vec![], ..Default::default() });
         let timeout = node.get("timeout").filter(|t| !t.is_null()).cloned().or(ty.timeout.clone().map(Value::String)).unwrap_or(DEFAULT_TIMEOUT.into());
         if parse_duration(Some(&timeout)).is_none() {
             out.err(format!("{id}: bad timeout {}", to_json(&timeout)), at, None, None);

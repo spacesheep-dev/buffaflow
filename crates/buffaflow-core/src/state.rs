@@ -254,8 +254,7 @@ pub fn permissive(name: &str) -> Option<NodeTypeInfo> {
         outputs: vec![PortSpec { name: "timeout".into(), execution: true, ..Default::default() }],
         timeout: None,
         version: None,
-        title: None,
-        may_wait: None,
+        ..Default::default()
     })
 }
 

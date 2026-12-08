@@ -861,8 +861,11 @@ impl Engine {
         let mut at = 0;
         loop {
             if !ctx.st.joins.is_empty() && ctx.closers.len() > at {
-                for i in 0..ctx.st.joins.slots() {
-                    let Some((jid, rec)) = ctx.st.joins.slot(i) else { continue };
+                // By slot, and the count read each time: a Join that closes can make the next one ready (as a JS Map's loop sees it).
+                let mut i = 0;
+                while i < ctx.st.joins.slots() {
+                    i += 1;
+                    let Some((jid, rec)) = ctx.st.joins.slot(i - 1) else { continue };
                     let p = &plan.nodes[plan.by_id[jid.rsplit('.').next().unwrap_or(jid)]];
                     let place = scope_of(jid);
                     let ready = || !ctx.st.open_steps.keys().any(|s| p.upstream.contains(&ctx.st.step(*s).plan) && ctx.st.step(*s).counts_in(place));

@@ -218,8 +218,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
                 outputs: outs.iter().map(|n| PortSpec { name: n.to_string(), execution: true, ..Default::default() }).collect(),
                 timeout: None,
                 version: Some("1".into()),
-                title: None,
-                may_wait: None,
+                ..Default::default()
             },
             None if type_name.starts_with("flow.") => fail!("unknown node type: {type_name}"),
             None => match node_type(&type_name).filter(|t| t.kind != NodeKind::Flow) {
@@ -230,7 +229,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
                 None => {
                     // Keep going with a stand-in, so a journal whose type has since gone can still be replayed.
                     plan.error.get_or_insert(format!("unknown node type: {type_name}"));
-                    NodeTypeInfo { name: type_name.clone(), kind: NodeKind::Action, inputs: vec![], outputs: vec![], timeout: None, version: None, title: None, may_wait: None }
+                    NodeTypeInfo { name: type_name.clone(), kind: NodeKind::Action, inputs: vec![], outputs: vec![], ..Default::default() }
                 }
             },
         };
