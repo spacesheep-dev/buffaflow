@@ -25,7 +25,12 @@ Checks, beside the core's:
 One process drives a run at a time: a row `drive:<run>` in the file's `leases` table, taken before any call that
 changes the run, renewed while a host call is out, and free 10 s after its holder dies. `dev` gives a quiet run's
 lease back at once, so `buffaflow signal` answers a waiting run while `dev` is up; a command on a run another
-process has work out on is refused (exit 1; 409 over HTTP). A TS process doesn't take this lease.
+process has work out on is refused (exit 1; 409 over HTTP).
+
+Known limit: the lease is only between processes of this binary. A TS process (`packages/cli`, or anything on
+`packages/store-sqlite`) takes `run:<run>` for one transaction and never looks at `drive:<run>`, so a TS process and
+this binary can both drive one run in a shared runs file. Until the two share a lease name, drive a run from one of
+them at a time.
 
 SQLite is compiled in (rusqlite 0.43.0, bundled): the binary links only the system's C library.
 
