@@ -389,8 +389,24 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.waitForTimeout(60);
   const z1 = parseInt(await page.locator(".gc-zoom .pct").innerText());
   check("phone: two fingers zoom", z1 > z0 * 1.5, `${z0}% -> ${z1}%`);
-  await page.locator('.gn[data-node="post"]').tap();
-  check("phone: a tap selects a node", (await count(page, '.gn[data-node="post"].sel')) === 1);
+  // a node the zoom left on screen: .gc clips, so the browser can't scroll one into view (and drag the toolbar along)
+  const seen = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".gn")]
+      .find((e) => {
+        const r = e.getBoundingClientRect();
+        const [x, y] = [r.x + r.width / 2, r.y + 20];
+        return x > 0 && y > 0 && x < innerWidth && y < innerHeight && document.elementFromPoint(x, y)?.closest(".gn") === e;
+      })
+      ?.getAttribute("data-node"),
+  );
+  await page.locator(`.gn[data-node="${seen}"]`).tap();
+  check("phone: a tap selects a node", !!seen && (await count(page, `.gn[data-node="${seen}"].sel`)) === 1, String(seen));
+  const gcScroll = await page.evaluate(() => {
+    const gc = document.querySelector<HTMLElement>(".gc")!;
+    gc.querySelector<HTMLElement>('.gn[data-node="post"]')?.scrollIntoView();
+    return gc.scrollTop + gc.scrollLeft;
+  });
+  check("phone: the canvas never scrolls, even for a node out of view (overflow: clip)", gcScroll === 0, String(gcScroll));
   const z2 = parseInt(await page.locator(".gc-zoom .pct").innerText());
   check("phone: opens at 100%, so node text is 11 px or more and two nodes show", o.font >= 11 && parseInt(o.zoom) === 100, JSON.stringify(o));
   const mapOn = () => page.evaluate(() => getComputedStyle(document.querySelector(".gc-mini")!).visibility === "visible");

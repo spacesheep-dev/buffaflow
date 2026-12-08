@@ -222,6 +222,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
           break;
         }
       }
+    // and over a wire too: a map sitting on a run's wires hides where they go
+    if (!allIn && mapRef.current === undefined && !covers) {
+      const box = { l: (mb.l - t.x) / t.k, t: (mb.t - t.y) / t.k, r: (mb.r - t.x) / t.k, b: (mb.b - t.y) / t.k };
+      covers = wiresUnder(viewRef.current, box);
+    }
     if (covers !== el.classList.contains("covers")) el.classList.toggle("covers", covers);
     const open = mapRef.current ?? (!phoneRef.current && !covers);
     if (mapBtn.current && mapBtn.current.getAttribute("aria-pressed") !== String(open)) mapBtn.current.setAttribute("aria-pressed", String(open));
@@ -285,7 +290,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const b = v.bounds;
     const w = widthOf(el);
     const h = heightOf(el);
-    const pad = padOf(el);
+    // the margin gives way before the size does: a graph that fits readable within a narrow margin (the side panel
+    // open beside three columns) is shown whole, not panned with a column under the panel
+    const pad = b.w * READABLE_K <= w - 48 ? Math.min(padOf(el), Math.max(24, (w - b.w * READABLE_K) / 2)) : padOf(el);
     const cap = el.clientWidth < 600 ? 1 : 1.15; // a phone's one column at 100%: two nodes or more on the screen
     const kw = (w - pad * 2) / Math.max(b.w, 1);
     const kh = (h - PAD_Y * 2) / Math.max(b.h, 1);
@@ -304,12 +311,25 @@ export function GraphCanvas(p: GraphCanvasProps) {
     tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0, pad), y: topOf(el) + along(b.h, h, b.y, first ? first.y + first.h / 2 : 0, PAD_Y) };
     paint();
   }, []);
+  /** A node in the middle of what can be seen: left of the side panel, below the toolbar, above the zoom strip. */
   const centre = (n: VNode) => {
     const el = root.current!;
     const t = tf.current;
-    t.x = el.clientWidth / 2 - (n.x + n.w / 2) * t.k;
-    t.y = el.clientHeight / 2 - (n.y + n.h / 2) * t.k;
+    t.x = widthOf(el) / 2 - (n.x + n.w / 2) * t.k;
+    t.y = topOf(el) + heightOf(el) / 2 - (n.y + n.h / 2) * t.k;
     moved.current = true;
+    paint();
+  };
+  /** The least pan that brings a node out from under the side panel (or off the left edge). */
+  const reveal = (n: VNode) => {
+    const el = root.current!;
+    const t = tf.current;
+    const w = widthOf(el);
+    const l = n.x * t.k + t.x;
+    const r = (n.x + n.w) * t.k + t.x;
+    const dx = r > w - 16 ? Math.max(w - 16 - r, 16 - l) : l < 16 ? 16 - l : 0;
+    if (!dx) return;
+    t.x += dx;
     paint();
   };
   const toWorld = (cx: number, cy: number): Point => {
@@ -345,8 +365,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
     }
   });
   useLayoutEffect(() => {
-    if (!moved.current && ready) home();
-  }, [side]);
+    if (!ready) return;
+    if (!moved.current) home();
+    const n = side && sel.node !== undefined ? viewRef.current.byId.get(sel.node) : undefined;
+    if (n) reveal(n);
+  }, [side, sel.node]);
 
   // the minimap: every node as a dot of its colour
   const miniSig = useRef<unknown[]>([]);
@@ -898,6 +921,41 @@ interface NodeBoxProps {
   snap: string | undefined;
 }
 
+/** Each wire's route as its points (route.ts writes only x,y pairs: M, L, Q, C), and its bounds. Once per layout. */
+type WireGeo = { pts: number[]; l: number; t: number; r: number; b: number };
+const geoCache = new WeakMap<View, WireGeo[]>();
+const wireGeo = (v: View): WireGeo[] => {
+  let g = geoCache.get(v);
+  if (g) return g;
+  g = v.wires.map((w) => {
+    const pts = (w.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 1 < pts.length; i += 2) {
+      l = Math.min(l, pts[i]!);
+      r = Math.max(r, pts[i]!);
+      t = Math.min(t, pts[i + 1]!);
+      b = Math.max(b, pts[i + 1]!);
+    }
+    return { pts, l, t, r, b };
+  });
+  geoCache.set(v, g);
+  return g;
+};
+/**
+ * Whether any wire runs under a box, in the graph's own pixels. Its route is taken as straight lines between its
+ * points, curves' control points included: a little wide on a bend, never short.
+ */
+const wiresUnder = (v: View, box: { l: number; t: number; r: number; b: number }): boolean => {
+  for (const g of wireGeo(v)) {
+    if (g.r < box.l || g.l > box.r || g.b < box.t || g.t > box.b) continue;
+    for (let i = 0; i + 3 < g.pts.length; i += 2) {
+      const [x1, y1, x2, y2] = [g.pts[i]!, g.pts[i + 1]!, g.pts[i + 2]!, g.pts[i + 3]!];
+      if (Math.max(x1, x2) >= box.l && Math.min(x1, x2) <= box.r && Math.max(y1, y2) >= box.t && Math.min(y1, y2) <= box.b) return true;
+    }
+  }
+  return false;
+};
+
 /**
  * At most how wide a text is drawn, in px: a guess from its letters that errs on the wide side. A label is only
  * clipped (and ends in …) when it may not fit: a clip on every label of 500 nodes is 3,500 clips for Chromium to
@@ -939,15 +997,18 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
       </div>
     );
   };
+  // the kind stays whole and the title gives way first; only a kind too long for its own cap (.gn-id) is cut too
   const tag = kindTag(n);
-  const cut = textWidth(n.title, 14) + textWidth(tag, 10.5, true) > HEAD_ROOM ? "cut" : undefined;
+  const tagW = textWidth(tag, 10.5, true);
+  const cut = textWidth(n.title, 14) + tagW > HEAD_ROOM ? "cut" : undefined;
+  const tagCut = tagW > HEAD_ROOM * 0.55;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
   return (
     <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text ?? (n.kind === "state" ? undefined : `${n.id} · ${n.type}`)}>
       <div class="gn-h">
         {status && <span class="dot" />}
         <b class={cut}>{n.title}</b>
-        {tag && <span class={cut ? "gn-id cut" : "gn-id"}>{tag}</span>}
+        {tag && <span class={tagCut ? "gn-id cut" : "gn-id"}>{tag}</span>}
       </div>
       {n.ins.map(port)}
       {n.outs.map(port)}

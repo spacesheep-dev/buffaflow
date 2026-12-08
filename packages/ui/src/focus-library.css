@@ -16,10 +16,11 @@
 .ap-wf h2 .ap-link:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 3px; border-radius: 4px; }
 .ap-wf .k-meta { margin: 0; }
 .ap-trig { margin: 0; color: var(--brand-muted); font-size: 14.5px; }
-.ap-strip { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 0; }
-.ap-strip li { font-size: 12px; font-weight: 700; padding: 4px 8px; border: 1.5px solid var(--brand-ink); border-radius: 6px; background: var(--brand-surface); }
-.ap-strip li:not(:last-child) { margin-right: 14px; position: relative; }
-.ap-strip li:not(:last-child)::after { content: ""; position: absolute; right: -15.5px; top: 50%; width: 14px; border-top: 2.5px solid var(--brand-ink); }
+/* connectors run back from each chip to the one before it; a row's first chip sits on the strip's left edge,
+   so its connector falls outside and is clipped: lines only between chips, none at a row's end or start */
+.ap-strip { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; overflow: clip; }
+.ap-strip li { position: relative; max-width: 100%; overflow-wrap: anywhere; font-size: 12px; font-weight: 700; padding: 4px 8px; border: 1.5px solid var(--brand-ink); border-radius: 6px; background: var(--brand-surface); }
+.ap-strip li + li::before { content: ""; position: absolute; left: -15.5px; top: 50%; width: 14px; border-top: 2.5px solid var(--brand-ink); }
 .ap-strip li:first-child { background: color-mix(in srgb, var(--brand-ink) 6%, var(--brand-surface)); }
 .ap-strip li.more { border-style: dashed; color: var(--brand-muted); font-weight: 600; }
 .ap-last { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -32,9 +33,10 @@
 .ed-check { margin: 0; font-size: 13.5px; color: var(--brand-muted); display: grid; gap: 6px; justify-items: start; }
 .ed-pal { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
 .ed-types { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
-.ed-type { width: 100%; text-align: left; min-height: 34px; padding: 6px 10px; font: 600 12.5px var(--font-mono); color: var(--brand-ink); background: var(--brand-surface); border: 1.5px solid var(--brand-ink); border-radius: 7px; box-shadow: 2px 2px 0 var(--brand-ink); cursor: grab; overflow-wrap: anywhere; }
-.ed-type:hover { border-color: var(--brand-accent); box-shadow: 2px 2px 0 var(--brand-accent); }
-.ed-type:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+/* .ge here outranks styles.css's `.ge button { font: inherit }`, so the page's mono 12.5 px holds */
+.ge .ed-type { width: 100%; text-align: left; min-height: 34px; padding: 6px 10px; font: 600 12.5px var(--font-mono); color: var(--brand-ink); background: var(--brand-surface); border: 1.5px solid var(--brand-ink); border-radius: 7px; box-shadow: 2px 2px 0 var(--brand-ink); cursor: grab; overflow-wrap: anywhere; }
+.ge .ed-type:hover { border-color: var(--brand-accent); box-shadow: 2px 2px 0 var(--brand-accent); }
+.ge .ed-type:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
 .ed-pal-wrap .said { font-size: 13px; }
 .ed-canvas { position: relative; height: max(480px, calc(100dvh - 250px)); border-radius: 12px; border: 1px solid var(--line-soft); overflow: hidden; }
 .ed-canvas > .skel { border-radius: 9px; }

@@ -97,7 +97,8 @@ for (const w of [1440, 390]) {
     if (want("editor")) {
       // a step picked: the canvas's panel opens beside it, with its settings and inputs (a phone only looks)
       await open(page, base, theme, `#/workflows/${WF}`);
-      await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
+      // a phone opens at the start and only looks: the tap is on a step in view (.gc clips, so nothing scrolls to one)
+      await page.locator("buffaflow-app .gn", { hasText: w > 600 ? "Summarise" : "Get PR" }).first().click();
       await page.waitForTimeout(200);
       await shot(page, `editor-node-${tag}`);
     }
@@ -116,6 +117,35 @@ for (const w of [1440, 390]) {
       await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(300);
       await shot(page, `run-graph-step-${tag}`);
+    }
+
+    if (w > 600 && (want("hover") || want("editor") || want("workflows"))) {
+      // hover and keyboard focus: a workflow card, a node type to drag on, a graph node
+      await open(page, base, theme, "#/workflows");
+      await page.locator("buffaflow-app .ap-wf").first().hover();
+      await page.waitForTimeout(250);
+      await shot(page, `hover-workflow-card-${tag}`);
+      await page.mouse.move(1, 1);
+      await page.keyboard.press("Shift");
+      await page.locator("buffaflow-app .ap-wf .ap-link").first().focus();
+      await shot(page, `focus-workflow-card-${tag}`);
+      await open(page, base, theme, `#/workflows/${WF}`);
+      await page.locator("buffaflow-app .ed-type").nth(2).hover();
+      await page.waitForTimeout(150);
+      await shot(page, `hover-node-type-${tag}`);
+      await page.mouse.move(1, 1);
+      await page.keyboard.press("Shift");
+      await page.locator("buffaflow-app .ed-type").nth(3).focus();
+      await shot(page, `focus-node-type-${tag}`);
+      await page.locator("buffaflow-app .gn", { hasText: "Get PR" }).first().hover();
+      await page.waitForTimeout(250);
+      await shot(page, `hover-graph-node-${tag}`);
+      // the canvas takes focus (its ring), and an arrow key picks the next node along
+      await page.mouse.move(1, 1);
+      await page.locator("buffaflow-app .gc").focus();
+      await page.keyboard.press("ArrowRight");
+      await page.waitForTimeout(250);
+      await shot(page, `focus-graph-node-${tag}`);
     }
 
     if (!noStates) {

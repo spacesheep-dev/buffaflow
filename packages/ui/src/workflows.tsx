@@ -34,6 +34,17 @@ const verName = (v: unknown, bare = false) => { const t = String(v ?? "").replac
 const stepName = (n: GraphNode) => n.label || typeTitle(n.type);
 
 /**
+ * The card's line for its trigger, read as a sentence: "Starts every morning", "Starts Monday 08:00", and for an
+ * event "Starts on PR merged".
+ */
+export const startsLine = (n: GraphNode): string => {
+  const s = stepName(n);
+  if (/^(every|each|daily|hourly|weekly|nightly|monthly)\b/i.test(s)) return `Starts ${s[0]!.toLowerCase()}${s.slice(1)}`;
+  if (/^((mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\d)/i.test(s)) return `Starts ${s}`;
+  return `Starts on ${s}`;
+};
+
+/**
  * A graph's steps in the order a run meets them: from its event (or whatever nothing leads to), along its wires,
  * then any left over. The list's strip, and the trigger's name.
  */
@@ -125,7 +136,7 @@ function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Gr
         </h2>
         {w.name && <span class="mono k-meta">{w.id}</span>}
       </div>
-      {order?.trigger && <p class="ap-trig">Starts on {stepName(order.trigger)}</p>}
+      {order?.trigger && <p class="ap-trig">{startsLine(order.trigger)}</p>}
       {strip.length > 0 && (
         <ol class="ap-strip" aria-label="Steps">
           {strip.map((n) => (
@@ -184,7 +195,6 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
     const lookup = new Map([...FLOW_NODE_TYPES, ...types].map((t) => [t.name, t]));
     return checkGraph(now_, (n) => lookup.get(n));
   }, [now_, types]);
-  const errors = problems.filter((x) => x.severity === "error").length;
   const [said, setSaid] = useState("");
 
   const save = async (g: Graph) => {
@@ -263,11 +273,10 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
           <Stale load={wf} />
           <div class={`ed${p.phone ? " ed-phone" : ""}`}>
             <div class="ed-left">
+              {/* a plain line: the toolbar's problems button is the one that counts them and jumps to the first */}
               <p class="ed-check">
-                <span class={`pill ${errors ? "pill-bad" : problems.length ? "pill-wait" : "pill-done"}`}>
-                  {problems.length ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"}` : "No problems"}
-                </span>
-                Checked {steps} {steps === 1 ? "step" : "steps"} and {wires} {wires === 1 ? "wire" : "wires"}
+                Checked {steps} {steps === 1 ? "step" : "steps"} and {wires} {wires === 1 ? "wire" : "wires"}:{" "}
+                {problems.length ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"}` : "no problems"}
               </p>
               {p.phone ? (
                 <p class="ed-hint">Editing needs a wider screen: here the graph is to look at.</p>

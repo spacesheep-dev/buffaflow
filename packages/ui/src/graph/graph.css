@@ -1,6 +1,6 @@
 /* The graph canvas, in the Focus look (https://spacesheep.dev/@james/graph-engine-ui-every-view, fp-*). Sits inside .ge
    and uses its tokens (styles.css, focus.css); adds only the colours of value types, for the side panel. */
-.gc{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;background-color:var(--bg);cursor:grab;font-size:13px}
+.gc{position:relative;width:100%;height:100%;min-height:0;overflow:clip;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;background-color:var(--bg);cursor:grab;font-size:13px}
 .gc.panning{cursor:grabbing}
 .gc:focus-visible{box-shadow:inset 0 0 0 2px var(--brand-text)}
 /* the dot grid: a layer of its own, moved by a transform, so a pan paints nothing (canvas.tsx, paint) */
@@ -37,9 +37,12 @@
 .gn-h b{font-size:14px;font-weight:800;min-width:0;letter-spacing:-.01em}
 /* only labels that may not fit are clipped: see textWidth in canvas.tsx */
 .gn-h .cut,.gp span.cut{overflow:hidden;text-overflow:ellipsis}
-/* the kind of node, as the page's fp-k: its family (record, github), "event", or the flow's name */
-.gn-id{margin-left:auto;font:700 10.5px var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--brand-ink);flex:0 1 auto;min-width:0;max-width:45%}
+/* the kind of node, as the page's fp-k: its family (record, github), "event", or the flow's name. It doesn't shrink:
+   the title gives way first, and only a kind over 55% of the header is cut (canvas.tsx, tagCut) */
+.gn-id{margin-left:auto;font:700 10.5px var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--brand-ink);flex:0 0 auto;max-width:55%}
 .gn-k{display:none}
+/* hover: the card lifts a little, as a workflow card does; not while the view moves, so a pan repaints nothing */
+.gc:not(.moving):not(.panning) .gn:not(.sel):not(.k-state):hover{box-shadow:5px 5px 0 var(--brand-ink)}
 .gn.k-state{border-style:dashed;box-shadow:none}
 .gn.unknown .gn-h b{color:var(--bad)}
 .gn.warn{border-color:var(--wait)}
