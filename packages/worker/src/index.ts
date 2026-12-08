@@ -3,7 +3,7 @@ import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Si
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import type { RunObject } from "./run-object.ts";
-import { signalRequest, startRequest } from "@buffaflow/core";
+import { checkGraph, FLOW_NODE_TYPES, signalRequest, startRequest, type Graph, type GraphProblem, type NodeTypeInfo } from "@buffaflow/core";
 import { engineRoutes, fetchHandler, isConnectPath } from "@buffaflow/connect";
 import { serveHttp, HttpError } from "./http.ts";
 import { newRunId, RUN_ID } from "./ids.ts";
@@ -65,6 +65,18 @@ export class Engine extends WorkerEntrypoint<Env> {
       // The reader left: the run object's writer is told, and frees the view.
       await reader.cancel().catch(() => {});
     }
+  }
+
+  /** The engine's own check of a graph against the host's node types, with the flow types added (and winning over a
+   *  host type of the same name), so a host that saves workflows never copies core. Pure: no run, no storage. */
+  checkGraph(graph: Graph, types: NodeTypeInfo[]): GraphProblem[] {
+    const byName = new Map([...types, ...FLOW_NODE_TYPES].map((t) => [t.name, t]));
+    return checkGraph(graph, (name) => byName.get(name));
+  }
+
+  /** The engine's flow node types (if, for each, wait...), for a host's node catalog. */
+  flowNodeTypes(): NodeTypeInfo[] {
+    return FLOW_NODE_TYPES;
   }
 
   async start(req: StartRequest): Promise<{ run: RunId; existing: boolean }> {
