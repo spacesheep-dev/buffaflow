@@ -169,3 +169,72 @@ pub fn run_fixture(name: &str, graph: &Value, file: &Value) -> Result<FixtureRun
     let journal = engine.export_journal(&run)?;
     Ok(FixtureRun { run, journal, engine, backend, host })
 }
+
+/// bench/run.ts's scenarios: its graphs (bench/graphs.ts) and its host (bench/doubles.ts), for the native bench
+/// (examples/bench.rs) and the wasm one (crates/wasm.mjs).
+pub mod bench {
+    use crate::contract::*;
+    use serde_json::{json, Value};
+
+    /// bench/doubles.ts's host: every bench.step is answered at once with its input; bench.wait parks for a year.
+    pub struct BenchHost(Vec<NodeTypeInfo>);
+    pub fn host() -> BenchHost {
+        let exec = |name: &str| json!({ "name": name, "execution": true });
+        let types = [
+            ("bench.start", "event", json!([]), json!([exec("then"), { "name": "items", "type": "list<number>" }])),
+            ("bench.step", "action", json!([exec("run"), { "name": "n", "type": "number" }]), json!([exec("then"), exec("failed"), { "name": "n", "type": "number" }])),
+            ("bench.wait", "action", json!([exec("run")]), json!([exec("then"), exec("failed"), exec("timeout")])),
+        ];
+        BenchHost(
+            types.map(|(name, kind, inputs, outputs)| serde_json::from_value(json!({ "name": name, "kind": kind, "inputs": inputs, "outputs": outputs, "version": "1" })).expect("a node type")).into(),
+        )
+    }
+    impl Host for BenchHost {
+        fn node_type(&self, name: &str) -> Option<NodeTypeInfo> {
+            self.0.iter().find(|t| t.name == name).cloned()
+        }
+        fn run_step(&self, req: &StepRequest, _run_seq: u64) -> Option<Value> {
+            Some(match req.node["type"].as_str() {
+                Some("bench.wait") => json!({ "wait": { "on": "answer", "match": { "name": "answer", "where": { "step": req.step } }, "timeout": "366d" } }),
+                Some("bench.start") => json!({ "done": { "outputs": { "items": req.input.get("items").cloned().unwrap_or(json!([])) } } }),
+                _ => json!({ "done": { "outputs": { "n": req.input.get("n").cloned().unwrap_or(json!(0)) } } }),
+            })
+        }
+    }
+
+    fn wire(from: &str, port: &str, to: &str, to_port: &str) -> Value {
+        json!({ "from": { "node": from, "port": port }, "to": { "node": to, "port": to_port } })
+    }
+    pub fn linear(n: usize, wait: bool) -> Value {
+        let mut nodes = vec![json!({ "id": "start", "type": "bench.start" })];
+        let mut wires = vec![];
+        for i in 1..=n {
+            nodes.push(json!({ "id": format!("s{i}"), "type": "bench.step", "values": { "n": i } }));
+            wires.push(wire(&if i == 1 { "start".into() } else { format!("s{}", i - 1) }, "then", &format!("s{i}"), "run"));
+        }
+        if wait {
+            nodes.push(json!({ "id": "park", "type": "bench.wait" }));
+            wires.push(wire(&format!("s{n}"), "then", "park", "run"));
+        }
+        json!({ "nodes": nodes, "wires": wires, "version": format!("linear-{n}{}", if wait { "-wait" } else { "" }) })
+    }
+    pub fn for_each(n: usize, concurrency: usize) -> Value {
+        let values = if concurrency == 1 { json!({}) } else { json!({ "concurrency": concurrency }) };
+        let nodes = json!([{ "id": "start", "type": "bench.start" }, { "id": "each", "type": "flow.for_each", "values": values }, { "id": "body", "type": "bench.step" }]);
+        let wires = json!([wire("start", "then", "each", "run"), wire("start", "items", "each", "items"), wire("each", "each", "body", "run"), wire("each", "item", "body", "n")]);
+        json!({ "nodes": nodes, "wires": wires, "version": format!("for_each-{n}-x{concurrency}") })
+    }
+
+    /// A scenario's start request: "linear", "for_each", "for_each_100", or "parked" (linear 4,998 then a year's
+    /// wait: 10,001 entries, for the resume bench).
+    pub fn request(scenario: &str) -> StartRequest {
+        let items = json!({ "items": (0..10_000).collect::<Vec<_>>() });
+        let (graph, input) = match scenario {
+            "linear" => (linear(1000, false), json!({})),
+            "for_each" => (for_each(10_000, 1), items),
+            "for_each_100" => (for_each(10_000, 100), items),
+            _ => (linear(4998, true), json!({})),
+        };
+        StartRequest { scope: "bench".into(), workflow: Some("bench".into()), graph, input: Some(input), ..Default::default() }
+    }
+}

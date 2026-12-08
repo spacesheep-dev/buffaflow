@@ -71,7 +71,16 @@ impl Store for MemoryStore {
         Ok(self.journals.borrow().get(run).map_or(0, Vec::len) as u64)
     }
     fn put_index(&self, row: &RunIndexRow) -> Result<()> {
-        self.index.borrow_mut().insert(row.run.clone(), row.clone());
+        let mut index = self.index.borrow_mut();
+        match index.get_mut(&row.run) {
+            // The row is put after every append: write over the one kept, text for text, without a new row.
+            Some(kept) => {
+                let RunIndexRow { run: _, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps } = row;
+                (kept.started_at, kept.updated_at, kept.ended_at, kept.steps) = (*started_at, *updated_at, *ended_at, *steps);
+                (kept.scope.clone_from(scope), kept.workflow.clone_from(workflow), kept.graph_version.clone_from(graph_version), kept.status.clone_from(status), kept.summary.clone_from(summary));
+            }
+            None => _ = index.insert(row.run.clone(), row.clone()),
+        }
         Ok(())
     }
     fn get_index(&self, run: &str) -> Result<Option<RunIndexRow>> {

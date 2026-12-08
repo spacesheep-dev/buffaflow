@@ -2,58 +2,10 @@
 //! One JSON line per metric: {"metric", "min", "median", "p95", "n", "note"}; times in ms. The graphs, the host and the
 //! sample counts are bench/graphs.ts's, bench/doubles.ts's and bench/run.ts's.
 use buffaflow_core::memory::MemoryBackend;
+use buffaflow_core::testing::bench::{for_each, host, linear};
 use buffaflow_core::*;
 use serde_json::{json, Value};
 use std::time::Instant;
-
-/// bench/doubles.ts's host: every bench.step is answered at once with its input; bench.wait parks for a year.
-struct BenchHost(Vec<NodeTypeInfo>);
-fn host() -> BenchHost {
-    let exec = |name: &str| json!({ "name": name, "execution": true });
-    let types = [
-        ("bench.start", "event", json!([]), json!([exec("then"), { "name": "items", "type": "list<number>" }])),
-        ("bench.step", "action", json!([exec("run"), { "name": "n", "type": "number" }]), json!([exec("then"), exec("failed"), { "name": "n", "type": "number" }])),
-        ("bench.wait", "action", json!([exec("run")]), json!([exec("then"), exec("failed"), exec("timeout")])),
-    ];
-    BenchHost(
-        types.map(|(name, kind, inputs, outputs)| serde_json::from_value(json!({ "name": name, "kind": kind, "inputs": inputs, "outputs": outputs, "version": "1" })).expect("a node type")).into(),
-    )
-}
-impl Host for BenchHost {
-    fn node_type(&self, name: &str) -> Option<NodeTypeInfo> {
-        self.0.iter().find(|t| t.name == name).cloned()
-    }
-    fn run_step(&self, req: &StepRequest, _run_seq: u64) -> Option<Value> {
-        Some(match req.node["type"].as_str() {
-            Some("bench.wait") => json!({ "wait": { "on": "answer", "match": { "name": "answer", "where": { "step": req.step } }, "timeout": "366d" } }),
-            Some("bench.start") => json!({ "done": { "outputs": { "items": req.input.get("items").cloned().unwrap_or(json!([])) } } }),
-            _ => json!({ "done": { "outputs": { "n": req.input.get("n").cloned().unwrap_or(json!(0)) } } }),
-        })
-    }
-}
-
-fn wire(from: &str, port: &str, to: &str, to_port: &str) -> Value {
-    json!({ "from": { "node": from, "port": port }, "to": { "node": to, "port": to_port } })
-}
-fn linear(n: usize, wait: bool) -> Value {
-    let mut nodes = vec![json!({ "id": "start", "type": "bench.start" })];
-    let mut wires = vec![];
-    for i in 1..=n {
-        nodes.push(json!({ "id": format!("s{i}"), "type": "bench.step", "values": { "n": i } }));
-        wires.push(wire(&if i == 1 { "start".into() } else { format!("s{}", i - 1) }, "then", &format!("s{i}"), "run"));
-    }
-    if wait {
-        nodes.push(json!({ "id": "park", "type": "bench.wait" }));
-        wires.push(wire(&format!("s{n}"), "then", "park", "run"));
-    }
-    json!({ "nodes": nodes, "wires": wires, "version": format!("linear-{n}{}", if wait { "-wait" } else { "" }) })
-}
-fn for_each(n: usize, concurrency: usize) -> Value {
-    let values = if concurrency == 1 { json!({}) } else { json!({ "concurrency": concurrency }) };
-    let nodes = json!([{ "id": "start", "type": "bench.start" }, { "id": "each", "type": "flow.for_each", "values": values }, { "id": "body", "type": "bench.step" }]);
-    let wires = json!([wire("start", "then", "each", "run"), wire("start", "items", "each", "items"), wire("each", "each", "body", "run"), wire("each", "item", "body", "n")]);
-    json!({ "nodes": nodes, "wires": wires, "version": format!("for_each-{n}-x{concurrency}") })
-}
 
 /// One whole run on a fresh store: the time start() took (the host answers at once, so the run ends inside it).
 fn run(graph: &Value, input: Value, status: &str) -> (f64, MemoryBackend, String) {

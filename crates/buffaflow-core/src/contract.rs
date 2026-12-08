@@ -163,16 +163,49 @@ pub struct Entry {
 }
 impl Entry {
     /// Its JSON, as `to_json` writes it, without going through serde's `flatten`: seq and at, then the body's fields.
+    /// The two entries a journal is mostly made of are written field by field.
     pub fn line(&self) -> String {
-        use crate::util::write_json;
+        use crate::util::{write_json, write_text};
         let mut out = Vec::with_capacity(192);
         out.extend_from_slice(b"{\"seq\":");
         write_json(&self.seq, &mut out);
         out.extend_from_slice(b",\"at\":");
         write_json(&self.at, &mut out);
-        let at = out.len(); // the body's "{" lands here, and becomes the comma before "type"
-        write_json(&self.body, &mut out);
-        out[at] = b',';
+        let field = |out: &mut Vec<u8>, name: &str, text: &str| {
+            out.extend_from_slice(name.as_bytes());
+            write_text(text, out);
+        };
+        match &self.body {
+            Body::StepStarted { step, node, input, key, attempt } => {
+                field(&mut out, ",\"type\":\"step_started\",\"step\":", step);
+                field(&mut out, ",\"node\":", node);
+                out.extend_from_slice(b",\"input\":");
+                write_json(input, &mut out);
+                field(&mut out, ",\"key\":", key);
+                out.extend_from_slice(b",\"attempt\":");
+                write_json(attempt, &mut out);
+                out.push(b'}');
+            }
+            Body::StepDone { step, outputs, port, next } => {
+                field(&mut out, ",\"type\":\"step_done\",\"step\":", step);
+                out.extend_from_slice(b",\"outputs\":");
+                write_json(outputs, &mut out);
+                field(&mut out, ",\"port\":", port);
+                out.extend_from_slice(b",\"next\":[");
+                for (i, id) in next.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    write_text(id, &mut out);
+                }
+                out.extend_from_slice(b"]}");
+            }
+            body => {
+                let at = out.len(); // the body's "{" lands here, and becomes the comma before "type"
+                write_json(body, &mut out);
+                out[at] = b',';
+            }
+        }
         let line = String::from_utf8(out).expect("utf8");
         debug_assert_eq!(line, crate::util::to_json(self));
         line
