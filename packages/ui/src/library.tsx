@@ -20,29 +20,44 @@ export interface Loaded<T> {
 
 /**
  * Load `fetch` now, every `every` ms while the page is visible, and every 10 s while offline. Shows the cached
- * answer under `key` at once, so a page opens with what it had.
+ * answer under `key` at once, so a page opens with what it had. `fetch` gets a signal that is aborted when the
+ * screen is left (or the key changes): a read that passes it on is cancelled then, and doesn't hold up the next
+ * screen's. An answer that comes after a later load's answer is dropped.
  */
-export function useLoad<T>(client: Client, key: string, fetch: () => Promise<T>, every = 15_000): Loaded<T> {
+export function useLoad<T>(client: Client, key: string, fetch: (signal: AbortSignal) => Promise<T>, every = 15_000): Loaded<T> {
   const [s, set] = useState<Omit<Loaded<T>, "reload">>(() => {
     const c = client.cached<T>(key);
     return { data: c?.data, at: c?.at, loading: true };
   });
   const live = useRef(key);
   live.current = key;
+  const latest = useRef(fetch); // as last rendered: a reload asks for what the screen shows now
+  latest.current = fetch;
+  const going = useRef(new Set<AbortController>());
+  const order = useRef({ started: 0, shown: 0 });
   const reload = useCallback(() => {
     const k = key;
+    const ac = new AbortController();
+    const n = ++order.current.started;
+    going.current.add(ac);
+    const mine = () => !ac.signal.aborted && live.current === k && n > order.current.shown && ((order.current.shown = n), true);
     set((x) => ({ ...x, loading: true }));
-    fetch().then(
-      (data) => live.current === k && set({ data, at: Date.now(), loading: false }),
-      (e: Error) =>
-        live.current === k &&
-        set((x) => ({ ...x, loading: false, error: e instanceof OfflineError ? x.error : e, offline: e instanceof OfflineError ? e : undefined })),
-    );
+    latest
+      .current(ac.signal)
+      .then(
+        (data) => mine() && set({ data, at: Date.now(), loading: false }),
+        (e: Error) => mine() && set((x) => ({ ...x, loading: false, error: e instanceof OfflineError ? x.error : e, offline: e instanceof OfflineError ? e : undefined })),
+      )
+      .finally(() => going.current.delete(ac));
   }, [client, key]);
   useEffect(() => {
     const c = client.cached<T>(key);
     set({ data: c?.data, at: c?.at, loading: true });
     reload();
+    return () => {
+      for (const ac of going.current) ac.abort();
+      going.current.clear();
+    };
   }, [reload]);
   const offline = !!s.offline;
   useEffect(() => {

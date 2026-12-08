@@ -1,9 +1,9 @@
 // The library's logic: routes, the start form's fields, Waiting on you's order and answers, and paging a run's events.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { create, toJson } from "@bufbuild/protobuf";
-import { journalEntryToProto, runViewToProto, type Json, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
-import { GetRunResponseSchema, ListRunEventsResponseSchema } from "@buffaflow/proto";
-import { Client, MAX_EVENTS } from "../src/api.ts";
+import { journalEntryToProto, runIndexRowToProto, runViewToProto, type Json, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
+import { GetRunResponseSchema, ListRunEventsResponseSchema, ListRunsResponseSchema } from "@buffaflow/proto";
+import { Client, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
 import { answerFormFor, approvalTitle, choicesFor, isApproval, questionOf, shortValue, textAnswer, waitingSteps } from "../src/waiting.tsx";
@@ -246,6 +246,88 @@ describe("a run's events", () => {
     const d = await new Client("http://e").getRun("r");
     expect(d.events.length).toBe(MAX_EVENTS);
     expect(d.truncated).toBe(true);
+  });
+});
+
+describe("the calls a long list costs: 300 runs", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const KINDS = ["answer", "time", "event", "job"];
+  /** 300 runs, all waiting: run i waits on KINDS[i % 4], and was last touched at `at(i)`. */
+  const rows = (at: (i: number) => number = (i) => 1000 + i) =>
+    Array.from({ length: 300 }, (_, i) => ({ run: `run_${i}`, scope: "x", workflow: "w", graphVersion: "1", status: "waiting" as const, startedAt: i, updatedAt: at(i), summary: `s: waiting on ${KINDS[i % 4]}`, steps: 1 }));
+  /** EngineService over a stubbed fetch: counts each method's calls; `hold` leaves GetRun unanswered until aborted. */
+  const serve = (list: () => ReturnType<typeof rows>, hold = false) => {
+    const calls: Record<string, number> = {};
+    const got: string[] = [];
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const method = new URL(url).pathname.split("/").pop()!;
+      calls[method] = (calls[method] ?? 0) + 1;
+      const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as { run?: string; limit?: number; status?: string[] };
+      if (method === "ListRuns") return json(toJson(ListRunsResponseSchema, create(ListRunsResponseSchema, { runs: list().slice(0, body.limit ?? 50).map(runIndexRowToProto) })));
+      if (method === "GetRun") {
+        got.push(body.run!);
+        if (hold) return new Promise<Response>((_, no) => init.signal!.addEventListener("abort", () => no(new DOMException("aborted", "AbortError"))));
+        const row = list().find((r) => r.run === body.run)!;
+        return json(toJson(GetRunResponseSchema, create(GetRunResponseSchema, { run: runViewToProto({ ...view(row.run, [step({ waitingOn: { on: "answer" } })]), index: row }) })));
+      }
+      throw new Error(`unexpected call: ${method}`);
+    });
+    return { calls, got };
+  };
+
+  it("the Runs list is one ListRuns: no call per run", async () => {
+    const { calls } = serve(() => rows());
+    expect((await new Client("http://e").listRuns()).length).toBe(300);
+    expect(calls).toEqual({ ListRuns: 1 });
+  });
+
+  it("Waiting on you reads a view only for the cards it shows, and only once while the run doesn't move", async () => {
+    let list = rows();
+    const { calls, got } = serve(() => list);
+    const client = new Client("http://e");
+    const parts: Array<[number, number]> = [];
+    const first = await client.waitingRuns({}, undefined, (l) => parts.push([l.rows.length, l.views.length]));
+    // the list is there to draw as soon as ListRuns answers, before any view; then each view as it arrives
+    expect(parts[0]).toEqual([200, 0]);
+    expect(parts.length).toBe(1 + WAITING_PAGE);
+    expect(parts.at(-1)).toEqual([200, WAITING_PAGE]);
+    // one ListRuns (200 rows at most) and a GetRun for each of the 20 cards: questions first, the longest wait first
+    expect(calls).toEqual({ ListRuns: 1, GetRun: WAITING_PAGE });
+    expect(first.rows.length).toBe(200);
+    expect(first.views.length).toBe(WAITING_PAGE);
+    expect(first.rows.slice(0, 50).every((r) => waitKind(r) === "answer")).toBe(true);
+    expect(got).toEqual(first.rows.slice(0, WAITING_PAGE).map((r) => r.run));
+    expect(got.slice(0, 3)).toEqual(["run_0", "run_4", "run_8"]);
+    // the look every 10 s: one call while nothing moved
+    await client.waitingRuns();
+    await client.waitingRuns();
+    expect(calls).toEqual({ ListRuns: 3, GetRun: WAITING_PAGE });
+    // one shown run moved (its row's updatedAt): that one is read again, the rest are kept
+    list = rows((i) => (i === 4 ? 5000 : 1000 + i));
+    await client.waitingRuns();
+    expect(calls).toEqual({ ListRuns: 4, GetRun: WAITING_PAGE + 1 });
+    // "Show more" reads the next page only; a kind's chip reads that kind's first page
+    await client.waitingRuns({ show: 2 * WAITING_PAGE });
+    expect(calls.GetRun).toBe(2 * WAITING_PAGE + 1);
+    const timers = await client.waitingRuns({ kind: "time" });
+    expect(timers.views.length).toBe(WAITING_PAGE);
+    expect(calls).toEqual({ ListRuns: 6, GetRun: 3 * WAITING_PAGE + 1 });
+  });
+
+  it("leaving the screen cancels its pending reads, and they aren't taken for a network that's gone", async () => {
+    const { calls } = serve(() => rows(), true);
+    const leave = new AbortController();
+    const pending = new Client("http://e").waitingRuns({}, leave.signal);
+    await vi.waitFor(() => expect(calls.GetRun).toBe(WAITING_PAGE));
+    leave.abort();
+    const e = await pending.then(
+      () => undefined,
+      (x: Error) => x,
+    );
+    expect(e).toBeInstanceOf(Error);
+    expect(e?.constructor.name).not.toBe("OfflineError");
+    expect(calls).toEqual({ ListRuns: 1, GetRun: WAITING_PAGE });
   });
 });
 

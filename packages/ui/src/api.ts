@@ -79,6 +79,26 @@ const PAGE = 5000;
 /** The most entries a run's screen loads: past this, the timeline shows the start of the run and says so. */
 export const MAX_EVENTS = 50_000;
 
+export type WaitKind = "answer" | "event" | "job" | "time";
+const WAIT_KINDS: WaitKind[] = ["answer", "event", "job", "time"];
+/** What a waiting run waits on, as its row says ("approve: waiting on answer"). A row that doesn't say: an event. */
+export function waitKind(r: RunIndexRow): WaitKind {
+  const said = / waiting on (\w+)$/.exec(r.summary ?? "")?.[1] as WaitKind | undefined;
+  return said && WAIT_KINDS.includes(said) ? said : "event";
+}
+
+/** Waiting on you, from one ListRuns: every waiting run's row, and the views of the ones shown. */
+export interface WaitingList {
+  /** Every waiting run (up to 200): questions first, then events, jobs and timers; the longest wait first in each. */
+  rows: RunIndexRow[];
+  /** The runs the screen draws cards for, in order: the first `show` rows of the kind asked for. */
+  shown: string[];
+  /** The views of `shown` read so far: a card is filled in as its view arrives. */
+  views: RunView[];
+}
+/** How many cards Waiting on you loads at first, and with each "Show more". */
+export const WAITING_PAGE = 20;
+
 export interface WorkflowDetail {
   id: string;
   /** Its display name, as the person typed it. Unset: not said (show the id). */
@@ -98,6 +118,8 @@ export class Client {
   private readonly engine: EngineCalls;
   /** The library's calls, over Connect (LibraryService, library-client.ts). */
   private readonly library: LibraryCalls;
+  /** A waiting run's view, kept with the row's updatedAt it was read at: read again only once the run has moved. */
+  private readonly waitViews = new Map<string, { at: number; view: RunView }>();
   constructor(baseUrl: string) {
     this.base = baseUrl.replace(/\/+$/, "");
     this.cache = new Cache(this.base + "|");
@@ -107,37 +129,38 @@ export class Client {
 
   // ---------- reads (cached) ----------
 
-  async listRuns(): Promise<RunIndexRow[]> {
-    // One page of up to 500, failed first: the list filters and searches it in place.
-    const r = await this.engine.listRuns({ failedFirst: true, limit: 500 });
+  async listRuns(signal?: AbortSignal): Promise<RunIndexRow[]> {
+    // One page of up to 500, failed first: the list filters and searches it in place. The list is this call alone:
+    // a run's view and entries are read when it's opened (getRun).
+    const r = await this.engine.listRuns({ failedFirst: true, limit: 500 }, signal);
     this.cache.set("runs", r.runs);
     return r.runs;
   }
 
-  async getRun(run: string): Promise<RunDetail> {
-    const [view, events] = await Promise.all([this.engine.getRun(run), this.allEvents(run)]);
+  async getRun(run: string, signal?: AbortSignal): Promise<RunDetail> {
+    const [view, events] = await Promise.all([this.engine.getRun(run, signal), this.allEvents(run, signal)]);
     const d: RunDetail = { view, events: events.list, ...(events.truncated ? { truncated: true } : {}) };
     this.cache.set(`run:${run}`, d, events.list.length < 3000);
     return d;
   }
 
   /** Every entry, page by page until a page comes back empty (a short page isn't the end), up to MAX_EVENTS. */
-  private async allEvents(run: string): Promise<{ list: JournalEntry[]; truncated: boolean }> {
+  private async allEvents(run: string, signal?: AbortSignal): Promise<{ list: JournalEntry[]; truncated: boolean }> {
     const list: JournalEntry[] = [];
     for (;;) {
-      const page = await this.engine.listRunEvents(run, list.at(-1)?.seq ?? 0, PAGE);
+      const page = await this.engine.listRunEvents(run, list.at(-1)?.seq ?? 0, PAGE, signal);
       if (!page.length) return { list, truncated: false };
       list.push(...page);
       if (list.length >= MAX_EVENTS) return { list, truncated: true };
     }
   }
 
-  async getView(run: string): Promise<RunView> {
-    return this.engine.getRun(run);
+  async getView(run: string, signal?: AbortSignal): Promise<RunView> {
+    return this.engine.getRun(run, signal);
   }
 
-  async getPayload(run: string, seq: number): Promise<Json> {
-    const p = await this.engine.getPayload(run, seq);
+  async getPayload(run: string, seq: number, signal?: AbortSignal): Promise<Json> {
+    const p = await this.engine.getPayload(run, seq, signal);
     this.cache.set(`payload:${run}:${seq}`, p, JSON.stringify(p).length < 50_000);
     return p;
   }
@@ -247,12 +270,37 @@ export class Client {
     return r.runs.length;
   }
 
-  /** Every waiting run's view, for "Waiting on you". */
-  async waitingRuns(): Promise<RunView[]> {
-    const r = await this.engine.listRuns({ status: ["waiting"], limit: 200 });
-    const views = await Promise.all(r.runs.map((x) => this.getView(x.run).catch(() => undefined)));
-    const out = views.filter((v): v is RunView => !!v);
-    this.cache.set("waiting", out, JSON.stringify(out).length < 400_000);
+  /**
+   * Waiting on you: the waiting runs from one ListRuns, and a view (GetRun) only for the `show` cards on screen, of
+   * the `kind` asked for. A view already read is kept until its run's row moves, so a look every 10 s is one call
+   * while nothing changes. With hundreds waiting, the calls don't grow with them. `onPart` hears the list as soon as
+   * ListRuns answers (with the views already kept), and again as each view arrives: the screen draws from the first.
+   */
+  async waitingRuns(want: { kind?: WaitKind; show?: number } = {}, signal?: AbortSignal, onPart?: (list: WaitingList) => void): Promise<WaitingList> {
+    const r = await this.engine.listRuns({ status: ["waiting"], limit: 200 }, signal);
+    const rank = (x: RunIndexRow) => WAIT_KINDS.indexOf(waitKind(x));
+    const rows = [...r.runs].sort((a, b) => rank(a) - rank(b) || a.updatedAt - b.updatedAt);
+    const shown = rows.filter((x) => !want.kind || waitKind(x) === want.kind).slice(0, want.show ?? WAITING_PAGE);
+    const waiting = new Set(rows.map((x) => x.run));
+    for (const run of this.waitViews.keys()) if (!waiting.has(run)) this.waitViews.delete(run);
+    const fresh = (row: RunIndexRow) => (this.waitViews.get(row.run)?.at === row.updatedAt ? this.waitViews.get(row.run)!.view : undefined);
+    const now = (): WaitingList => ({ rows, shown: shown.map((x) => x.run), views: shown.map(fresh).filter((v): v is RunView => !!v) });
+    onPart?.(now());
+    await Promise.all(
+      shown.filter((row) => !fresh(row)).map(async (row) => {
+        try {
+          const view = await this.getView(row.run, signal);
+          this.waitViews.set(row.run, { at: row.updatedAt, view });
+          if (!signal?.aborted) onPart?.(now());
+        } catch (e) {
+          if (signal?.aborted) throw e;
+          // one run that can't be read doesn't hide the rest
+        }
+      }),
+    );
+    const out = now();
+    this.cache.set("waiting-list", out, JSON.stringify(out).length < 400_000);
+    this.cache.set("waiting-count", rows.length);
     return out;
   }
 

@@ -134,12 +134,28 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
     const c = client.cached<RunIndexRow[]>("runs");
     return { data: c?.data, at: c?.at, loading: true };
   });
+  // The list is ListRuns alone. Its reads, and the open run's, are cancelled when this screen is left.
+  const reads = useRef(new Set<AbortController>());
+  const reading = (): AbortController => {
+    const ac = new AbortController();
+    reads.current.add(ac);
+    return ac;
+  };
+  useEffect(
+    () => () => {
+      for (const ac of reads.current) ac.abort();
+    },
+    [],
+  );
   const loadList = useCallback(() => {
+    const ac = reading();
     setList((l) => ({ ...l, loading: true }));
-    guard(client.listRuns()).then(
-      (data) => setList({ data, at: Date.now(), loading: false }),
-      (error: Error) => setList((l) => ({ ...l, loading: false, error })),
-    );
+    guard(client.listRuns(ac.signal))
+      .then(
+        (data) => !ac.signal.aborted && setList({ data, at: Date.now(), loading: false }),
+        (error: Error) => !ac.signal.aborted && setList((l) => ({ ...l, loading: false, error })),
+      )
+      .finally(() => reads.current.delete(ac));
   }, [client]);
   useEffect(loadList, [loadList]);
   useEffect(() => {
@@ -169,20 +185,26 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
 
   const [detail, setDetail] = useState<Loadable<RunDetail>>({ loading: false });
   const openRun = useRef<string | undefined>(undefined); // answers for any other run are late: drop them
+  const runRead = useRef<AbortController | undefined>(undefined);
   const loadRun = useCallback(
     (id: string) => {
+      if (openRun.current !== id) runRead.current?.abort(); // another run was open: its pages of entries stop here
       openRun.current = id;
+      const ac = (runRead.current = reading());
       const c = client.cached<RunDetail>(`run:${id}`);
       setDetail({ data: c?.data, at: c?.at, loading: true });
-      guard(client.getRun(id)).then(
-        (data) => openRun.current === id && setDetail({ data, at: Date.now(), loading: false }),
-        (error: Error) => openRun.current === id && setDetail((d) => ({ ...d, loading: false, error })),
-      );
+      guard(client.getRun(id, ac.signal))
+        .then(
+          (data) => !ac.signal.aborted && openRun.current === id && setDetail({ data, at: Date.now(), loading: false }),
+          (error: Error) => !ac.signal.aborted && openRun.current === id && setDetail((d) => ({ ...d, loading: false, error })),
+        )
+        .finally(() => reads.current.delete(ac));
     },
     [client],
   );
   useEffect(() => {
     if (!runId) {
+      runRead.current?.abort();
       openRun.current = undefined;
       return void setDetail({ loading: false });
     }

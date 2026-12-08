@@ -26,6 +26,8 @@ export function transportTo(base: string, onAnswer?: (res: Response) => void): T
     try {
       res = await fetch(input, init);
     } catch (e) {
+      // cancelled by the screen that asked (it was left): not a network that's gone
+      if (init?.signal?.aborted) throw e;
       throw new OfflineError(String(input).replace(base, ""), e);
     }
     onAnswer?.(res);

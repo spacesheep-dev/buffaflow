@@ -342,7 +342,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   const runs = useLoad(client, `workflow-runs:${id}`, () => client.listRunsOf(id), 15_000);
   // the newest run's outputs: the {{ list offers the keys they had where a port's type names no fields
   const last = runs.data?.reduce<RunIndexRow | undefined>((a, r) => (!a || r.startedAt > a.startedAt ? r : a), undefined)?.run;
-  const lastRun = useLoad(client, last ? `run:${last}` : "run:none", () => (last ? client.getRun(last) : Promise.resolve(undefined)), 300_000);
+  const lastRun = useLoad(client, last ? `run:${last}` : "run:none", (signal) => (last ? client.getRun(last, signal) : Promise.resolve(undefined)), 300_000);
   const seen = useMemo(() => lastRun.data && seenPaths(lastRun.data.events), [lastRun.data]);
   const types = p.types.data ?? [];
   // a new workflow (#/workflows/<id>?new) isn't on the server until its first save: it starts from one trigger

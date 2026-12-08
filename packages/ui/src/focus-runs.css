@@ -91,6 +91,7 @@
 .ap-ask { padding: 20px 22px; display: grid; gap: 8px; }
 .ap-ask h2 { font-size: 19px; margin: 0; }
 .ap-ask p { margin: 0; }
+.ap-filling .skel { height: 14px; width: 40%; }
 .ap-ask .btn-row { margin-top: 6px; }
 .ap-ask .said:empty { display: none; }
 .ap-ask .fr-kind { justify-self: start; }

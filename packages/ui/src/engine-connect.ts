@@ -17,11 +17,12 @@ export interface StartRun {
 }
 
 export interface EngineCalls {
-  listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }>;
-  getRun(run: string): Promise<RunView>;
+  // The reads take a signal: the screen that asked cancels them when it's left, so they don't hold up the next one.
+  listRuns(q: ListRunsQuery, signal?: AbortSignal): Promise<{ runs: RunIndexRow[]; cursor?: string }>;
+  getRun(run: string, signal?: AbortSignal): Promise<RunView>;
   /** One page in seq order after `after`; an empty page is the end. */
-  listRunEvents(run: string, after: number, limit: number): Promise<JournalEntry[]>;
-  getPayload(run: string, seq: number): Promise<Json>;
+  listRunEvents(run: string, after: number, limit: number, signal?: AbortSignal): Promise<JournalEntry[]>;
+  getPayload(run: string, seq: number, signal?: AbortSignal): Promise<Json>;
   startRun(req: StartRun): Promise<{ run: string; existing: boolean }>;
   retryStep(run: string, step: string): Promise<void>;
   resetToNode(run: string, node: string): Promise<void>;
@@ -39,16 +40,17 @@ export function engineOverConnect(base: string): EngineCalls {
   const call = <T>(name: string, fn: () => Promise<T>): Promise<T> => callAs(`${EngineService.typeName}/${name}`, fn);
 
   return {
-    listRuns: (q) =>
+    listRuns: (q, signal) =>
       call("ListRuns", async () => {
-        const r = await engine.listRuns(listRunsToProto(q));
+        const r = await engine.listRuns(listRunsToProto(q), { signal });
         return { runs: r.runs.map(runIndexRowFromProto), ...(r.cursor ? { cursor: r.cursor } : {}) };
       }),
-    getRun: (run) => call("GetRun", async () => runViewFromProto((await engine.getRun({ run })).run!)),
-    listRunEvents: (run, after, limit) => call("ListRunEvents", async () => (await engine.listRunEvents({ run, afterSeq: after, limit })).events.map(journalEntryFromProto)),
-    getPayload: (run, seq) =>
+    getRun: (run, signal) => call("GetRun", async () => runViewFromProto((await engine.getRun({ run }, { signal })).run!)),
+    listRunEvents: (run, after, limit, signal) =>
+      call("ListRunEvents", async () => (await engine.listRunEvents({ run, afterSeq: after, limit }, { signal })).events.map(journalEntryFromProto)),
+    getPayload: (run, seq, signal) =>
       call("GetPayload", async () => {
-        const r = await engine.getPayload({ run, seq });
+        const r = await engine.getPayload({ run, seq }, { signal });
         return r.payload ? valueFromProto(r.payload) : null;
       }),
     startRun: (req) =>

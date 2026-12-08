@@ -3,9 +3,9 @@
 // or times out.
 import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@buffaflow/core";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, type Client } from "./api.ts";
+import { ApiError, WAITING_PAGE, waitKind, type Client, type WaitingList, type WaitKind } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
-import { fmtClock, fmtDur, isAsking, shortRun, stepTitle, workflowLabel, type WorkflowNames } from "./model.ts";
+import { fmtClock, fmtDur, isAsking, prettySummary, shortRun, stepTitle, workflowLabel, type WorkflowNames } from "./model.ts";
 import type { PageProps } from "./workflows.tsx";
 import { ScreenTitle } from "./hosted.tsx";
 
@@ -154,34 +154,69 @@ export function questionOf(w: Waiting, input?: Json): string | undefined {
 export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; names?: WorkflowNames }) {
   const { client } = p;
   const now = useNow();
-  const load = useLoad(client, "waiting", () => client.waitingRuns(), 10_000);
-  const items = useMemo(() => waitingSteps(load.data ?? []), [load.data]);
-  const [filter, setFilter] = useState<"all" | "answer" | "event" | "job" | "time">("all");
+  const [filter, setFilter] = useState<"all" | WaitKind>("all");
+  // Cards are drawn, and their runs read, a page at a time: the list itself is one ListRuns however many wait.
+  const [show, setShow] = useState(WAITING_PAGE);
+  // The list is drawn as soon as ListRuns answers, and each card is filled in as its run's view arrives.
+  const [part, setPart] = useState<WaitingList | undefined>();
+  const turn = useRef(0);
+  const load = useLoad<WaitingList>(
+    client,
+    "waiting-list",
+    (signal) => {
+      const mine = ++turn.current;
+      return client.waitingRuns({ ...(filter === "all" ? {} : { kind: filter }), show }, signal, (l) => mine === turn.current && !signal.aborted && setPart(l));
+    },
+    10_000,
+  );
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) return void (first.current = false);
+    load.reload();
+  }, [filter, show]);
+  const data = part ?? load.data;
+  const rows = data?.rows ?? [];
+  const items = useMemo(() => waitingSteps(data?.views ?? []), [data]);
+  // the cards still to be filled in: runs shown whose view hasn't arrived
+  const filling = useMemo(() => {
+    const have = new Set((data?.views ?? []).map((v) => v.index.run));
+    return (data?.shown ?? []).filter((run) => !have.has(run)).flatMap((run) => rows.find((r) => r.run === run) ?? []);
+  }, [data]);
   const shown = items.filter((w) => filter === "all" || w.step.waitingOn?.on === filter);
-  const counts = (k: string) => items.filter((w) => w.step.waitingOn?.on === k).length;
+  const counts = (k: string) => rows.filter((r) => waitKind(r) === k).length;
+  const total = filter === "all" ? rows.length : counts(filter);
+  const more = Math.min(WAITING_PAGE, total - show);
 
-  const timers = items.filter((w) => w.step.waitingOn?.on === "time").length;
+  const timers = counts("time");
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Waiting on you" }]} loads={[load as Loaded<unknown>]} keys={[["⇥", "next"]]}>
       <div class="fw">
         <div class="ap-head">
           <ScreenTitle section>Waiting on you</ScreenTitle>
-          {load.data && items.length > 0 && (
+          {data && rows.length > 0 && (
             <p class="k-meta">
-              {items.length} waiting, {counts("answer") ? "questions first, " : ""}soonest deadline first
+              {rows.length} waiting, {counts("answer") ? "questions first, " : ""}longest wait first
             </p>
           )}
         </div>
-        {load.data && items.length > 0 && (
+        {data && rows.length > 0 && (
           <div class="ap-tools">
             <ul class="k-chips" aria-label="Show">
               {(["all", "answer", "event", "job", "time"] as const)
                 .filter((k) => k === "all" || counts(k) > 0 || filter === k)
                 .map((k) => (
                   <li key={k}>
-                    <button type="button" class="k-chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
+                    <button
+                      type="button"
+                      class="k-chip"
+                      aria-pressed={filter === k}
+                      onClick={() => {
+                        setFilter(k);
+                        setShow(WAITING_PAGE);
+                      }}
+                    >
                       {k === "all" ? "All" : KINDS[k]}
-                      <span class="ap-n">{k === "all" ? items.length : counts(k)}</span>
+                      <span class="ap-n">{k === "all" ? rows.length : counts(k)}</span>
                     </button>
                   </li>
                 ))}
@@ -189,9 +224,9 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
           </div>
         )}
         <Stale load={load} />
-        <Pending load={load} what="waiting steps" skeleton={<SkelRows n={4} cols={3} />} />
-        {load.data &&
-          (shown.length === 0 ? (
+        <Pending load={{ ...load, data }} what="waiting steps" skeleton={<SkelRows n={4} cols={3} />} />
+        {data &&
+          (shown.length === 0 && total === 0 ? (
             <div class="k-empty">
               <h2>{filter === "all" ? "Nothing is waiting on you" : `No ${KINDS[filter]!.toLowerCase()} waiting`}</h2>
               <p>{filter === "all" ? "When a run asks you something, waits for an event or sleeps on a timer, it shows here." : "Other kinds of waits are under All."}</p>
@@ -204,7 +239,26 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
               {shown.map((w) => (
                 <WaitCard key={`${w.view.index.run}/${w.step.step}`} client={client} w={w} types={p.types.data ?? []} names={p.names} now={now} say={p.say} onDone={load.reload} />
               ))}
-              {filter === "all" && timers > 0 && timers < items.length && <p class="ap-note">Runs sleeping on a timer are last: they wake on their own.</p>}
+              {filling.map((r) => (
+                <article key={r.run} class="ink ap-ask ap-filling" aria-busy="true" aria-label={`${workflowLabel(r.workflow, p.names) || "(no workflow)"}, loading`}>
+                  <p class="ap-src">
+                    <a class="ap-link" href={`#/runs/${encodeURIComponent(r.run)}`}>
+                      <b>{workflowLabel(r.workflow, p.names) || "(no workflow)"}</b> · <span class="mono">{shortRun(r.run)}</span>
+                    </a>
+                  </p>
+                  <p class="k-meta">{r.summary ? prettySummary(r.summary) : "Waiting"}</p>
+                  <div class="skel" />
+                </article>
+              ))}
+              {more > 0 && (
+                <p class="ap-note">
+                  Showing {Math.min(show, total)} of {total}.{" "}
+                  <button type="button" class="k-btn quiet" onClick={() => setShow(show + WAITING_PAGE)}>
+                    Show {more} more
+                  </button>
+                </p>
+              )}
+              {filter === "all" && timers > 0 && timers < rows.length && <p class="ap-note">Runs sleeping on a timer are last: they wake on their own.</p>}
             </div>
           ))}
       </div>
@@ -234,15 +288,14 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
   const seq = on === "answer" && !isAsking(w.step) ? w.step.firstSeq : undefined;
   const [input, setInput] = useState<Json | undefined>(() => (seq ? client.cached<Json>(`payload:${run}:${seq}`)?.data : undefined));
   useEffect(() => {
-    if (!seq) return;
-    let live = true;
-    client.getPayload(run, seq).then(
-      (v) => live && setInput(v),
+    // what a step started with never changes: read once, and not at all when it's cached
+    if (!seq || client.cached<Json>(`payload:${run}:${seq}`)) return;
+    const ac = new AbortController();
+    client.getPayload(run, seq, ac.signal).then(
+      (v) => !ac.signal.aborted && setInput(v),
       () => {},
     );
-    return () => {
-      live = false;
-    };
+    return () => ac.abort(); // the card left the screen: its read doesn't hold up the next screen's
   }, [run, seq]);
   const [text, setText] = useState("");
   const article = useRef<HTMLElement>(null);

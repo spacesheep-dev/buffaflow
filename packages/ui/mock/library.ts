@@ -158,6 +158,20 @@ export function extraRuns(now: number): MockRun[] {
   ];
 }
 
+/** `n` more runs parked on an ask, a second apart: a long Waiting on you (MOCK_WAITING, for scripts/waiting-calls.ts). */
+export function manyWaiting(now: number, n: number): MockRun[] {
+  return Array.from({ length: n }, (_, i) => {
+    const t = now - 6 * 3600e3 - i * 1000;
+    const j = new Journal(runId(t));
+    j.start(t, extra.blogPost, { repo: `aurelio-labs/blog-${i}` });
+    j.step("asked", t, 10, {}, { repo: `aurelio-labs/blog-${i}` }, ["draft"]);
+    j.step("draft", t + 20, 400, { prompt: `aurelio-labs/blog-${i}` }, { text: `Draft ${i}`, tokens: 100 + i }, ["approve"]);
+    j.started("approve", t + 500, { question: `Publish draft ${i}?` });
+    j.wait("approve", t + 600, { on: "answer", match: { name: "answer", where: { ask: `ask_many_${i}` } }, timeout: "2d" }, t + 600 + 2 * 86400e3);
+    return { workflow: "Publish blog post", entries: j.entries };
+  });
+}
+
 const NAMES: Record<string, string> = {
   blogPost: "Publish blog post",
   deploy: "Deploy on tag",

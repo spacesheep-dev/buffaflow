@@ -433,7 +433,8 @@ await check("Runs with the keyboard: / searches, Enter opens the run, Esc goes b
 await check("Waiting on you shows each waiting step with its timer", async () => {
   const waiting = (await eng.runs({ status: ["waiting"], limit: 200 })).length;
   await go("#/waiting");
-  await until("cards", async () => (await count(".ap-ask")) >= waiting && (await count(".ap-ask")) > 0);
+  // the first page of cards: 20 at most (api.ts WAITING_PAGE), with "Show more" for the rest
+  await until("cards", async () => (await count(".ap-ask:not(.ap-filling)")) >= Math.min(waiting, 20) && (await count(".ap-ask")) > 0);
   if (!/(Wakes|Times out) in/.test(await text(".ap-ask .timer"))) throw new Error(`timer says "${await text(".ap-ask .timer")}"`);
   const nav = await text(".ap-rail a[aria-current]");
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");

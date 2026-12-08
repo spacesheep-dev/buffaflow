@@ -1,7 +1,7 @@
 // Mock engine for building the UI before the engine lands: the contract's HTTP API over fixture journals,
 // with one live run, and the change calls doing roughly what the engine would. Also serves dist/.
 //
-//   node mock/server.ts [--port 8787]
+//   node mock/server.ts [--port 8787]     (MOCK_WAITING=300 adds that many runs parked on an ask)
 //
 // The UI's calls are Connect: EngineService (gecore's engineRoutes over the mock's runs, below) and LibraryService
 // (library-connect.ts). The HTTP routes stay for older UIs.
@@ -19,7 +19,7 @@ import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus,
 import { EngineError } from "@buffaflow/core";
 import { deriveView, payloadOf, type MockRun } from "./derive.ts";
 import { fixtureRuns, graphs, Journal, runId } from "./fixtures.ts";
-import { extraRuns, nodeTypes, settings, workflows } from "./library.ts";
+import { extraRuns, manyWaiting, nodeTypes, settings, workflows } from "./library.ts";
 import { LIBRARY_PATH, mockLibrary } from "./library-connect.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -33,7 +33,7 @@ const library = workflows(Date.now());
 const runs = new Map<string, MockRun>();
 /** "<scope>|<startKey>" -> run: a second start with the same key opens the first run, as the engine does. */
 const startKeys = new Map<string, string>();
-for (const r of [...fixtureRuns(Date.now(), TESTDATA), ...extraRuns(Date.now())]) runs.set((r.entries[0] as { run: string }).run, r);
+for (const r of [...fixtureRuns(Date.now(), TESTDATA), ...extraRuns(Date.now()), ...manyWaiting(Date.now(), Number(process.env.MOCK_WAITING ?? 0))]) runs.set((r.entries[0] as { run: string }).run, r);
 
 /** LibraryService over Connect: the UI's library calls. */
 const libraryService = mockLibrary(library, (workflow) =>
