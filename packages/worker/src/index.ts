@@ -4,6 +4,7 @@ import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import type { RunObject } from "./run-object.ts";
 import { signalRequest, startRequest } from "@graph-engine/core";
+import { engineRoutes, fetchHandler, isConnectPath } from "@graph-engine/connect";
 import { serveHttp, HttpError } from "./http.ts";
 import { newRunId, RUN_ID } from "./ids.ts";
 
@@ -13,13 +14,57 @@ export { LimiterObject } from "./limiter-object.ts";
 export type { Env, Steps } from "./env.ts";
 
 /**
- * The engine, for Spacesheep's service binding: every EngineApi call over RPC, and the runs UI's HTTP routes through
- * fetch() (Spacesheep checks access and proxies them). watchRun gives a stream of JSON lines, one journal entry each;
+ * The engine, for Spacesheep's service binding. fetch() serves EngineService (runs.proto) with Connect, and the runs
+ * UI's /v1 JSON routes; Spacesheep checks access and proxies both. Every EngineApi call is also a Workers RPC method. watchRun gives a stream of JSON lines, one journal entry each;
  * a blank line is a keep-alive (run-object.ts, watch), to skip.
  */
 export class Engine extends WorkerEntrypoint<Env> {
   override async fetch(req: Request): Promise<Response> {
+    if (isConnectPath(new URL(req.url).pathname)) {
+      const res = fetchHandler(engineRoutes({ ...this.calls(), watchRun: (run, afterSeq) => this.watchEntries(run, afterSeq) }, { pingMs: Number(this.env.WATCH_PING_MS ?? 15_000) || 15_000 }))(req);
+      if (res) return res;
+    }
     return serveHttp(req, this);
+  }
+
+  /** This entrypoint's calls as plain functions: an RPC target's methods are on its prototype, which a spread drops. */
+  private calls() {
+    return {
+      start: (req: StartRequest) => this.start(req),
+      signal: (run: RunId, signal: Signal) => this.signal(run, signal),
+      cancel: (run: RunId, reason: string, actor?: Json) => this.cancel(run, reason, actor),
+      wake: (run: RunId) => this.wake(run),
+      listRuns: (q: ListRunsQuery) => this.listRuns(q),
+      getRun: (run: RunId) => this.getRun(run),
+      listRunEvents: (run: RunId, afterSeq?: number, limit?: number) => this.listRunEvents(run, afterSeq, limit),
+      getPayload: (run: RunId, seq: number) => this.getPayload(run, seq),
+      exportJournalPages: (run: RunId) => this.exportJournalPages(run),
+      retryStep: (run: RunId, step: StepId, actor?: Json) => this.retryStep(run, step, actor),
+      resetToNode: (run: RunId, node: string, actor?: Json) => this.resetToNode(run, node, actor),
+    };
+  }
+
+  /** watchRun's lines as entries, for WatchRun. The run object's blank keep-alive lines are skipped. */
+  private async *watchEntries(run: RunId, afterSeq?: number): AsyncGenerator<JournalEntry> {
+    const reader = (await this.watchRun(run, afterSeq)).getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buf += dec.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          if (line) yield JSON.parse(line) as JournalEntry;
+        }
+      }
+    } finally {
+      // The reader left: the run object's writer is told, and frees the view.
+      await reader.cancel().catch(() => {});
+    }
   }
 
   async start(req: StartRequest): Promise<{ run: RunId; existing: boolean }> {

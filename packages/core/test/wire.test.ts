@@ -42,7 +42,7 @@ describe("wire: the journal", () => {
   it("keeps what the goldens don't have: a trace, a null deadline, an actor on a reset", () => {
     const back = (e: JournalEntry) => journalEntryFromProto(fromBinary(JournalEntrySchema, toBinary(JournalEntrySchema, journalEntryToProto(e))));
     const each: JournalEntry[] = [
-      { seq: 1, at: 5, type: "run_started", format: 1, run: "run_1", scope: "s", trace: { traceparent: "00-a-b-01", tracestate: "k=v" }, graph: { nodes: [{ id: "a", type: "t", values: { n: 1.5, deep: { list: [null, true, "x"] } }, label: "A", at: { x: 3, y: -4 } }], wires: [], version: "" }, input: null, actor: null, nodeTypes: {} },
+      { seq: 1, at: 5, type: "run_started", format: 1, run: "run_1", scope: "s", trace: { traceparent: "00-a-b-01", tracestate: "k=v" }, graph: { nodes: [{ id: "a", type: "t", values: { n: 1.5, deep: { list: [null, true, "x"] } }, refInputs: [{ name: "find.record", type: "record" }], label: "A", at: { x: 3, y: -4 } }], wires: [], version: "" }, input: null, actor: null, nodeTypes: {} },
       { seq: 2, at: 6, type: "step_waiting", step: "a", wait: { on: "answer", match: { name: "answer" }, timeout: "1.5s" }, deadline: null },
       { seq: 3, at: 7, type: "step_reset", step: "a", by: "reset", actor: { user: "u" } },
       { seq: 4, at: 8, type: "run_ended", status: "failed", reason: "why", outputs: { a: [1, 2] }, code: "step_failed" },
@@ -96,7 +96,7 @@ describe("wire: views and calls", () => {
     const q = { scope: "s", workflow: "w", status: ["failed" as const, "waiting" as const], before: 1767225600000, limit: 20, cursor: "c", failedFirst: true };
     expect(listRunsFromProto(listRunsToProto(q))).toEqual(q);
     expect(listRunsFromProto(listRunsToProto({}))).toEqual({});
-    const t = { name: "x.y", kind: "action" as const, inputs: [{ name: "run", execution: true }, { name: "n", type: "number", required: true }], outputs: [{ name: "then", execution: true }], timeout: "30s", version: "2" };
+    const t = { name: "x.y", kind: "action" as const, inputs: [{ name: "run", execution: true }, { name: "n", type: "number", required: true, description: "how many" }], outputs: [{ name: "then", execution: true }], timeout: "30s", version: "2", title: "When x", mayWait: [{ on: "answer" as const, timeout: "1d" }, { on: "job" as const }] };
     expect(nodeTypeFromProto(nodeTypeToProto(t))).toEqual(t);
   });
 });

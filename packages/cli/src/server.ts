@@ -1,5 +1,5 @@
 // `graph-engine dev`: the HTTP API from contract.ts over a local engine, plus the runs UI's static files.
-// LibraryService (library.proto) is served over Connect beside it: connect.ts.
+// EngineService (engine-connect.ts) and LibraryService (connect.ts) are served over Connect beside it.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -8,7 +8,11 @@ import {
   retryBody, signalBody, startRequest, traceContext, wholeNumber,
   type EngineApi, type Graph, type GraphProblem, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView, type Signal, type WorkflowSummary,
 } from "@graph-engine/core";
-import { LIBRARY_PATH, libraryHandler } from "./connect.ts";
+import type { ConnectRouter } from "@connectrpc/connect";
+import { connectNodeAdapter } from "@connectrpc/connect-node";
+import { isConnectPath } from "@graph-engine/connect";
+import { libraryRoutes } from "./connect.ts";
+import { devEngineRoutes } from "./engine-connect.ts";
 import { newSignalId } from "./util.ts";
 import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
@@ -26,6 +30,8 @@ export interface ServeOptions {
   library?: Library;
   /** GET /v1/settings; 404 without it. */
   settings?: () => SettingsView;
+  /** More Connect services beside EngineService (the library's), on the same router and under the same access check. */
+  connectRoutes?: (router: ConnectRouter) => void;
   /**
    * Answer only this machine's pages (default true): a request whose Origin or Host isn't localhost is refused, so
    * a web page elsewhere can't start or read runs through the developer's browser. False for a host that checks
@@ -73,12 +79,22 @@ const MIME: Record<string, string> = {
 interface Serving {
   /** Open live views, by run. */
   watching: Map<string, number>;
-  /** LibraryService over Connect. */
-  library: (req: IncomingMessage, res: ServerResponse) => void;
+  /** The Connect services (proto/graphengine/v1): EngineService, and whatever opts.connectRoutes adds. */
+  connect: (req: IncomingMessage, res: ServerResponse) => void;
 }
 
 export function createApiServer(opts: ServeOptions): Server {
-  const serving: Serving = { watching: new Map(), library: libraryHandler(opts) };
+  const watching = new Map<string, number>();
+  const serving: Serving = {
+    watching,
+    connect: connectNodeAdapter({
+      routes(router) {
+        devEngineRoutes(opts, watching)(router);
+        libraryRoutes(opts)(router);
+        opts.connectRoutes?.(router);
+      },
+    }),
+  };
   const server = createServer((req, res) => {
     handle(opts, serving, req, res).catch((e: unknown) => sendError(req, res, e));
   });
@@ -118,13 +134,13 @@ async function handle(opts: ServeOptions, serving: Serving, req: IncomingMessage
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-      "access-control-allow-headers": "content-type, connect-protocol-version, connect-timeout-ms",
+      "access-control-allow-headers": "content-type, connect-protocol-version, connect-timeout-ms, x-user-agent, traceparent, tracestate",
     });
     res.end();
     return;
   }
-  if (url.pathname.startsWith(LIBRARY_PATH)) {
-    serving.library(req, res);
+  if (isConnectPath(url.pathname)) {
+    serving.connect(req, res);
     return;
   }
   if (url.pathname === HTTP_PREFIX || url.pathname.startsWith(HTTP_PREFIX + "/")) {

@@ -1,11 +1,10 @@
-// LibraryService (proto/graphengine/v1/library.proto) over Connect, beside the HTTP routes in server.ts: the same
-// workflow folder, node types, checks and settings. Graphs and node types cross with core's mappers (wire.ts).
+// LibraryService (proto/graphengine/v1/library.proto) over Connect, mounted beside EngineService in server.ts: the same
+// workflow folder, node types, checks and settings as the HTTP routes. Graphs and node types cross with core's mappers (wire.ts).
 import { create } from "@bufbuild/protobuf";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { Code, ConnectError, type ConnectRouter, type Interceptor, type ServiceImpl } from "@connectrpc/connect";
-import { connectNodeAdapter } from "@connectrpc/connect-node";
+import { connectError } from "@graph-engine/connect";
 import {
-  BODY_MAX, checkGraph, errorAnswer, graphFromProto, graphShape, graphToProto, nodeTypeToProto, runStatusToProto, timeToProto,
+  BODY_MAX, checkGraph, graphFromProto, graphShape, graphToProto, nodeTypeToProto, runStatusToProto, timeToProto,
   type EngineApi, type Graph, type GraphProblem, type SettingsView,
 } from "@graph-engine/core";
 import {
@@ -13,9 +12,6 @@ import {
   ListWorkflowsResponseSchema, SaveWorkflowResponseSchema, type Graph as ProtoGraph,
 } from "@graph-engine/proto";
 import { saveWorkflow, workflowId, workflowSummaries, type Library } from "./server.ts";
-
-/** Every LibraryService path starts with this. */
-export const LIBRARY_PATH = `/${LibraryService.typeName}/`;
 
 /** A saved graph as the proto message. One the mapping can't read (a timeout of "soon") is a bad file, not a bad call. */
 function savedGraph(graph: Graph, where: string): ProtoGraph {
@@ -30,16 +26,6 @@ function savedGraph(graph: Graph, where: string): ProtoGraph {
 function graphIn(graph: ProtoGraph | undefined): Graph {
   if (!graph) throw new ConnectError("graph: is required", Code.InvalidArgument);
   return graphShape(graphFromProto(graph), "graph");
-}
-
-const CODE: Record<number, Code> = { 400: Code.InvalidArgument, 403: Code.PermissionDenied, 404: Code.NotFound, 409: Code.Aborted, 413: Code.ResourceExhausted, 429: Code.ResourceExhausted };
-
-/** Core's errors as Connect codes, the message kept; never a stack. */
-function connectError(e: unknown): ConnectError {
-  if (e instanceof ConnectError) return e;
-  const a = errorAnswer(e);
-  if (a.status >= 500) console.error(e);
-  return new ConnectError(a.message, CODE[a.status] ?? Code.Internal);
 }
 
 /** Core's errors (400s with a status, ConflictError) as their Connect codes. */
@@ -101,20 +87,10 @@ export function libraryRoutes(s: LibraryServing) {
         });
       },
   };
-  return (router: ConnectRouter) => router.service(LibraryService, impl);
+  // Core's errors leave as their Connect codes; a graph may be as big as the HTTP routes take.
+  return (router: ConnectRouter) => router.service(LibraryService, impl, { interceptors: [toConnectErrors], readMaxBytes: BODY_MAX.graph });
 }
 
 function problemToProto(p: GraphProblem) {
   return { node: p.node ?? "", port: p.port ?? "", wire: p.wire ?? "", message: p.message, severity: p.severity === "error" ? GraphProblemSeverity.ERROR : GraphProblemSeverity.WARNING };
-}
-
-/** A Node request handler for LibraryService, Connect protocol only (JSON and binary). */
-export function libraryHandler(s: LibraryServing): (req: IncomingMessage, res: ServerResponse) => void {
-  return connectNodeAdapter({
-    routes: libraryRoutes(s),
-    grpc: false,
-    grpcWeb: false,
-    readMaxBytes: BODY_MAX.graph,
-    interceptors: [toConnectErrors],
-  });
 }

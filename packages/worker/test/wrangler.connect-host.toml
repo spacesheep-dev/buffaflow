@@ -1,0 +1,42 @@
+# Test-only config, as wrangler.toml beside it, with the host reached over Connect (HostService on FakeSteps' fetch).
+name = "graph-engine-test-connect-host"
+main = "test-worker.ts"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "HOST"
+service = "graph-engine-test-connect-host"
+entrypoint = "FakeSteps"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine-test-connect-host"
+entrypoint = "Engine"
+
+[[durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject", "Ledger"]
+
+[vars]
+LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}, "test.limited": {"concurrent": 1}}'
+RESUME_AFTER_MS = "1000"
+ALLOW_TEST_CLOCK = "1"
+HOST_PROTOCOL = "connect"
+# Short, so the tests see keep-alives and a stalled reader dropped without waiting 15 s.
+WATCH_PING_MS = "400"

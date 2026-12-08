@@ -1,5 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { Json, NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@graph-engine/core";
+import { fetchHandler, hostRoutes } from "@graph-engine/connect";
 import type { Env } from "../src/env.ts";
 
 export interface TestEnv extends Env {
@@ -98,6 +99,12 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
       call(c: Call): Promise<void>; effect(k: string): Promise<number>; isOpen(k: string): Promise<boolean>;
       cancelled(k: string, j: string): Promise<void>;
     };
+  }
+
+  /** The same host as HostService over Connect (host.proto), for an engine set to HOST_PROTOCOL = "connect". */
+  override async fetch(req: Request): Promise<Response> {
+    const res = fetchHandler(hostRoutes({ runStep: (r) => this.run(r), cancelJob: (r) => this.cancelJob(r), nodeTypes: () => Object.values(FAKE_TYPES) }))(req);
+    return res ?? new Response("not found", { status: 404 });
   }
 
   async nodeTypes(names: string[]): Promise<NodeTypeInfo[]> {

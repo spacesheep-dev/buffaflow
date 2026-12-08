@@ -93,14 +93,11 @@ export const stepStatusFromProto = (s: pb.StepStatus): StepView["status"] => STE
 
 // ---------- graph ----------
 
-/** `refInputs` is in graph.proto and not yet in the contract's GraphNode: carried as it is. */
-type NodeWithRefs = GraphNode & { refInputs?: PortSpec[] };
-
 function portToProto(p: PortSpec): pb.GraphPort {
-  return create(pb.GraphPortSchema, { name: p.name, execution: p.execution ?? false, type: p.type ?? "", required: p.required ?? false, description: (p as { description?: string }).description ?? "" });
+  return create(pb.GraphPortSchema, { name: p.name, execution: p.execution ?? false, type: p.type ?? "", required: p.required ?? false, description: p.description ?? "" });
 }
 function portFromProto(p: pb.GraphPort): PortSpec {
-  const out: PortSpec & { description?: string } = { name: p.name };
+  const out: PortSpec = { name: p.name };
   if (p.execution) out.execution = true;
   if (p.type) out.type = p.type;
   if (p.required) out.required = true;
@@ -124,7 +121,7 @@ function retryFromProto(r: pb.RetryPolicy): RetryPolicy {
   return out;
 }
 
-function nodeToProto(n: NodeWithRefs): pb.GraphNode {
+function nodeToProto(n: GraphNode): pb.GraphNode {
   return create(pb.GraphNodeSchema, {
     id: n.id,
     type: n.type,
@@ -137,7 +134,7 @@ function nodeToProto(n: NodeWithRefs): pb.GraphNode {
   });
 }
 function nodeFromProto(n: pb.GraphNode): GraphNode {
-  const out: NodeWithRefs = { id: n.id, type: n.type };
+  const out: GraphNode = { id: n.id, type: n.type };
   if (some(n.values)) out.values = valuesFromProto(n.values);
   if (n.refInputs.length) out.refInputs = n.refInputs.map(portFromProto);
   if (n.label) out.label = n.label;
@@ -192,15 +189,18 @@ export function nodeTypeToProto(t: NodeTypeInfo): pb.NodeType {
     kind: NODE_KIND.to(t.kind),
     inputs: t.inputs.map(portToProto),
     outputs: t.outputs.map(portToProto),
+    mayWait: (t.mayWait ?? []).map((w) => create(pb.GraphWaitSpecSchema, { on: WAIT_ON.to(w.on), ...(w.timeout !== undefined ? { timeout: durationToProto(w.timeout) } : {}) })),
+    title: t.title ?? "",
     ...(t.timeout !== undefined ? { timeout: durationToProto(t.timeout) } : {}),
     version: t.version ?? "",
   });
 }
-/** A NodeType's title and may_wait have no place in NodeTypeInfo and are left out. */
 export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
   const out: NodeTypeInfo = { name: t.name, kind: NODE_KIND.from(t.kind), inputs: t.inputs.map(portFromProto), outputs: t.outputs.map(portFromProto) };
   if (t.timeout) out.timeout = durationFromProto(t.timeout);
   if (t.version) out.version = t.version;
+  if (t.title) out.title = t.title;
+  if (t.mayWait.length) out.mayWait = t.mayWait.map((w) => (w.timeout ? { on: WAIT_ON.from(w.on), timeout: durationFromProto(w.timeout) } : { on: WAIT_ON.from(w.on) }));
   return out;
 }
 
