@@ -1,4 +1,5 @@
-/* The graph canvas. Sits inside .ge and uses its tokens (styles.css); adds only the colours of value types. */
+/* The graph canvas, in the Focus look (https://spacesheep.dev/@james/graph-engine-ui-every-view, fp-*). Sits inside .ge
+   and uses its tokens (styles.css, focus.css); adds only the colours of value types, for the side panel. */
 .gc{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;background-color:var(--bg);cursor:grab;font-size:13px}
 .gc.panning{cursor:grabbing}
 .gc:focus-visible{box-shadow:inset 0 0 0 2px var(--brand-text)}
@@ -11,76 +12,82 @@
 .t-any{--wc:var(--text-subtle)} .t-text{--wc:#0e8a8a} .t-num{--wc:#c2620e} .t-bool{--wc:#c2378a} .t-list{--wc:#2f6fde} .t-obj{--wc:#7a4fd6} .t-x0{--wc:#6f7d1c} .t-x1{--wc:#a8324a} .t-x2{--wc:#3d7ea6}
 .ge[data-theme="dark"] .t-text{--wc:#4fd1c5} .ge[data-theme="dark"] .t-num{--wc:#f0a35e} .ge[data-theme="dark"] .t-bool{--wc:#f17fc0} .ge[data-theme="dark"] .t-list{--wc:#7fb0ff} .ge[data-theme="dark"] .t-obj{--wc:#b79cff} .ge[data-theme="dark"] .t-x0{--wc:#b8c95a} .ge[data-theme="dark"] .t-x1{--wc:#f08aa0} .ge[data-theme="dark"] .t-x2{--wc:#7cc4ea}
 
-/* wires: execution solid, values dashed in their type's colour */
-.gw{fill:none;stroke-width:1.75;stroke-linecap:round}
-.gw.exec{stroke:var(--text-subtle)}
-.gw.data{stroke:var(--wc);stroke-dasharray:5 4}
-.gw.side{stroke-width:1.25;opacity:.65}
-.gw.ran{stroke:var(--ok)}
+/* wires, as the Focus graph draws them: execution thick and ink, values thinner in the accent (fp-we, fp-wd) */
+.gw{fill:none;stroke-width:2.4;stroke-linecap:round}
+.gw.exec{stroke:var(--brand-ink);stroke-width:3.2}
+.gw.data{stroke:var(--brand-accent)}
+.gw.side{stroke-width:1.5;opacity:.6}
+/* a run draws its wires as the page does, all ink: the nodes say how far it got */
 .gw.bad{stroke:var(--bad)}
-.gw.sel{stroke:var(--brand);stroke-width:2.75;opacity:1}
-.gw.temp{stroke-width:2;pointer-events:none}
+.gw.sel{stroke:var(--brand-accent);stroke-width:4;opacity:1}
+.gw.exec.sel{stroke-dasharray:none;filter:drop-shadow(0 0 0 var(--brand-accent))}
+.gw.temp{stroke-width:2.4;pointer-events:none}
 .gw.temp.no{opacity:.45}
 .gw-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer}
-.gw-hit:hover+.gw{stroke-width:2.75}
+.gw-hit:hover+.gw{stroke-width:4}
 /* a node being dragged in a large graph: see canvas.tsx */
 .gc.dragging .gc-wires{shape-rendering:optimizeSpeed}
 
-/* nodes */
-.gn{position:absolute;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;box-shadow:0 1px 2px rgba(20,16,70,.06);cursor:pointer}
+/* nodes: a Focus card, 2 px ink with a hard shadow (fp-box, fp-sh), a tinted header over a rule (fp-hd, fp-rule).
+   The shadow has no blur, so a pan still moves one layer and paints nothing. */
+.gn{position:absolute;background:var(--brand-surface);border:2px solid var(--brand-ink);border-radius:9px;box-shadow:4px 4px 0 var(--brand-ink);box-sizing:border-box;cursor:pointer;color:var(--brand-ink)}
 .gc.edit .gn{cursor:grab}
-.gn-h{height:34px;display:flex;align-items:center;gap:7px;padding:0 10px;border-bottom:1px solid var(--border-soft);border-radius:8px 8px 0 0;white-space:nowrap}
-.gn-h b{font-weight:600;min-width:0}
+.gn-h{height:32px;box-sizing:border-box;display:flex;align-items:center;gap:7px;padding:0 9px;border-bottom:2px solid var(--brand-ink);border-radius:7px 7px 0 0;white-space:nowrap;background:color-mix(in srgb,var(--brand-ink) 6%,var(--brand-surface))}
+.gn.k-flow .gn-h{background:color-mix(in srgb,var(--brand-accent) 14%,var(--brand-surface))}
+.gn-h b{font-size:14px;font-weight:800;min-width:0;letter-spacing:-.01em}
 /* only labels that may not fit are clipped: see textWidth in canvas.tsx */
 .gn-h .cut,.gp span.cut{overflow:hidden;text-overflow:ellipsis}
-.gn-id{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--text-faint);flex:0 1 auto;min-width:0;max-width:45%}
-.gn-k{width:9px;height:9px;flex:none;border-radius:2px;background:var(--text-subtle)}
-.gn.k-event .gn-k{background:var(--brand);border-radius:50%}
-.gn.k-value .gn-k{background:#0e8a8a;transform:rotate(45deg)}
-.gn.k-flow .gn-k{background:var(--warn)}
-.gn.k-state .gn-k{background:var(--text-faint);border-radius:50% 50% 2px 2px}
-.gn.k-state{border-style:dashed}
-.gn.unknown .gn-h b{color:var(--bad-text)}
-.gn.sel{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-tint)}
-.gn.warn{border-color:var(--warn)}
+/* the kind of node, as the page's fp-k: its family (record, github), "event", or the flow's name */
+.gn-id{margin-left:auto;font:700 10.5px var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--brand-ink);flex:0 1 auto;min-width:0;max-width:45%}
+.gn-k{display:none}
+.gn.k-state{border-style:dashed;box-shadow:none}
+.gn.unknown .gn-h b{color:var(--bad)}
+/* picked: the card itself turns accent, border and shadow, so the highlight is the node's own outline */
+.gn.sel{border-color:var(--brand-accent);box-shadow:4px 4px 0 var(--brand-accent);outline:1px solid var(--brand-accent)}
+.gn.sel .gn-h{border-bottom-color:var(--brand-accent)}
+.gn.warn{border-color:var(--wait)}
 .gn.bad{border-color:var(--bad)}
-.gn.bad.sel{box-shadow:0 0 0 3px var(--bad-tint)}
-.gn-b{position:absolute;top:-9px;right:-9px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:10.5px;font-weight:700;line-height:18px;text-align:center;background:var(--bad);color:var(--on-bad)}
-.gn-b.w{background:var(--warn);color:var(--on-bad)}
+.gn.bad .gn-h{border-bottom-color:var(--bad)}
+.gn-b{position:absolute;top:-10px;right:-10px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:10.5px;font-weight:700;line-height:18px;text-align:center;background:var(--bad);color:var(--brand-surface);border:1.5px solid var(--brand-ink)}
+.gn-b.w{background:var(--wait)}
 
-/* ports: a triangle starts things, a ring carries a value */
-.gp{position:absolute;height:22px;display:flex;align-items:center;font-size:11.5px;color:var(--text-muted);max-width:60%;white-space:nowrap}
-.gp.in{left:0;padding-left:11px}
-.gp.out{right:0;padding-right:11px;flex-direction:row-reverse}
-.gp .pin{position:absolute;top:6px;width:10px;height:10px;box-sizing:border-box}
-.gp.in .pin{left:-5px} .gp.out .pin{right:-5px}
-.gp.data .pin{border-radius:50%;border:2px solid var(--wc);background:var(--surface)}
-.gp.data.wired .pin{background:var(--wc)}
-.gp.exec .pin{background:var(--text-faint);clip-path:polygon(0 0,100% 50%,0 100%)}
-.gp.exec.wired .pin{background:var(--text)}
-.gp.add{color:var(--text-faint)}
+/* ports: a hollow ink triangle starts things (fp-ex), an accent dot carries a value (fp-dp) */
+.gp{position:absolute;height:22px;display:flex;align-items:center;font-size:12.5px;color:var(--brand-muted);max-width:60%;white-space:nowrap}
+.gp{margin-top:-2px}
+.gp.in{left:-2px;padding-left:14px}
+.gp.out{right:-2px;padding-right:14px;flex-direction:row-reverse}
+.gp .pin{position:absolute;box-sizing:border-box}
+.gp.data .pin{top:5.5px;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--brand-ink);background:var(--brand-accent)}
+.gp.in.data .pin{left:-5.5px} .gp.out.data .pin{right:-5.5px}
+.gp.data:not(.wired) .pin{background:var(--brand-surface);border-color:var(--brand-accent);border-width:2px}
+.gp.exec .pin{top:4px;width:13px;height:14px;background:var(--brand-ink);clip-path:polygon(0 0,100% 50%,0 100%)}
+.gp.exec .pin::after{content:"";position:absolute;left:2.2px;top:3.6px;width:6.4px;height:6.8px;background:var(--brand-surface);clip-path:polygon(0 0,100% 50%,0 100%)}
+.gp.in.exec .pin{left:-5px} .gp.out.exec .pin{right:-8px}
+.gp.add{color:var(--brand-muted)}
 .gp.add .pin{opacity:.55}
-.gp.req span::after{content:" *";color:var(--bad-text)}
-.gp.warnp span{color:var(--warn-text);font-weight:600}
-.gp.badp span{color:var(--bad-text);font-weight:600}
-.gp.warnp .pin{filter:drop-shadow(0 0 0 var(--warn)) drop-shadow(0 0 2px var(--warn))}
-.gp.badp .pin{filter:drop-shadow(0 0 0 var(--bad)) drop-shadow(0 0 2px var(--bad))}
+.gp.req span::after{content:" *";color:var(--bad)}
+.gp.warnp span{color:var(--wait);font-weight:700}
+.gp.badp span{color:var(--bad);font-weight:700}
+.gp.warnp .pin{outline:2px solid var(--wait);outline-offset:1px}
+.gp.badp .pin{outline:2px solid var(--bad);outline-offset:1px}
 .gc.edit .gp{cursor:crosshair}
 .gc.linking .gp{opacity:.3}
 .gc.linking .gp.can,.gc.linking .gp.src{opacity:1}
 .gc.linking .gp.can .pin{transform:scale(1.25)}
 .gc.linking .gp.snap .pin{transform:scale(1.7)}
-.gc.linking .gp.snap{color:var(--brand-text);font-weight:600}
+.gc.linking .gp.snap{color:var(--brand-accent);font-weight:700}
 
-/* run mode: the timeline's colours */
-.gn.s-done{border-color:var(--ok-border)} .gn.s-done .gn-h{background:var(--ok-tint)}
-.gn.s-failed{border-color:var(--bad)} .gn.s-failed .gn-h{background:var(--bad-tint);color:var(--bad-text)}
-.gn.s-waiting{border-color:var(--warn)} .gn.s-waiting .gn-h{background:var(--warn-tint)}
-.gn.s-running{border-color:var(--brand)} .gn.s-running .gn-h{background:var(--brand-tint)}
-.gn.s-running .dot{animation:pulse 1.6s ease-in-out infinite}
-.gn.s-idle{border-style:dashed;border-color:var(--idle)}
-.gn.s-idle .gn-h b,.gn.s-idle .gp{color:var(--text-faint)}
-.gn.sel.s-done,.gn.sel.s-failed,.gn.sel.s-waiting,.gn.sel.s-running,.gn.sel.s-idle{box-shadow:0 0 0 3px var(--brand-tint);border-color:var(--brand);border-style:solid}
+/* run mode, as the Run screen's graph: waiting and failed take their colour on border, shadow and header; not run
+   is dashed with no shadow; a done node stays plain ink */
+.gn .dot{width:9px;height:9px;flex:none;border-radius:50%;background:var(--idle)}
+.gn.s-done .dot{background:var(--ok)}
+.gn.s-failed,.gn.s-failed .gn-h{border-color:var(--bad)} .gn.s-failed{box-shadow:inset 0 0 0 1px var(--bad),4px 4px 0 var(--bad)} .gn.s-failed .gn-h{background:var(--bad-tint)} .gn.s-failed .dot{background:var(--bad)}
+.gn.s-waiting,.gn.s-waiting .gn-h{border-color:var(--wait)} .gn.s-waiting{box-shadow:inset 0 0 0 1px var(--wait),4px 4px 0 var(--wait)} .gn.s-waiting .gn-h{background:var(--wait-tint)} .gn.s-waiting .dot{background:var(--wait)}
+.gn.s-running,.gn.s-running .gn-h{border-color:var(--brand-accent)} .gn.s-running{box-shadow:4px 4px 0 var(--brand-accent)} .gn.s-running .gn-h{background:var(--brand-tint)} .gn.s-running .dot{background:var(--brand-accent);animation:pulse 1.6s ease-in-out infinite}
+.gn.s-idle{border-style:dashed;box-shadow:none}
+.gn.s-idle .gn-h b,.gn.s-idle .gp{color:var(--idle)}
+.gn.sel.s-done,.gn.sel.s-failed,.gn.sel.s-waiting,.gn.sel.s-running,.gn.sel.s-idle{border-color:var(--brand-accent);border-style:solid;box-shadow:4px 4px 0 var(--brand-accent)}
+.gn.sel.s-done .gn-h,.gn.sel.s-failed .gn-h,.gn.sel.s-waiting .gn-h,.gn.sel.s-running .gn-h,.gn.sel.s-idle .gn-h{border-bottom-color:var(--brand-accent)}
 @media (prefers-reduced-motion:reduce){.gn.s-running .dot{animation:none}}
 
 /* controls over the canvas */

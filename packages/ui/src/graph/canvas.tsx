@@ -1,5 +1,5 @@
 // The graph canvas: one component for looking at a graph (view), changing it (edit) and watching a run on it (run).
-// Nodes are boxes with their ports, execution wires solid, value wires dashed in their type's colour.
+// Nodes are Focus cards with their ports, execution wires thick and ink, value wires thinner in the accent (graph.css).
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
 import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
@@ -691,12 +691,6 @@ export function GraphCanvas(p: GraphCanvasProps) {
     setPop(null);
   };
 
-  const legendTypes = useMemo(() => {
-    const out = new Map<string, string>();
-    for (const w of still.wires) if (!w.exec && w.type && out.size < 5 && typeClass(w.type) !== "t-any") out.set(w.type.split("<")[0]!, typeClass(w.type));
-    return [...out];
-  }, [still]);
-
   const cls = `gc ${mode}${p.phone ? " phone" : ""}${mapAsk ? " map-on" : mapAsk === false || p.phone ? " no-map" : ""}${link ? " linking" : ""}${side ? " has-side" : ""}`;
 
   return (
@@ -821,18 +815,12 @@ export function GraphCanvas(p: GraphCanvasProps) {
           </svg>
           runs next
         </span>
-        <span class="t-any">
+        <span>
           <svg width="22" height="6">
             <path d="M1 3H21" class="gw data" />
           </svg>
           value
         </span>
-        {legendTypes.map(([name, c]) => (
-          <span key={name} class={c}>
-            <i />
-            {name}
-          </span>
-        ))}
       </div>
       <div class="gc-zoom">
         <button class="btn" onClick={() => zoomBy(0.8)} aria-label="Zoom out">
@@ -901,7 +889,20 @@ const textWidth = (text: string, px: number, mono = false) => {
 };
 /** Room for a port's name (.gp is at most 60% of the node, less its padding) and for a header's title and id. */
 const PORT_ROOM = NODE_W * 0.6 - 11;
-const HEAD_ROOM = NODE_W - 2 - 20 - 16 - 7;
+const HEAD_ROOM = NODE_W - 4 - 18 - 16 - 7; // borders, padding, a run's dot and its gap, the gap before the tag
+
+/**
+ * The word in a node's header, as the design's graph has it: "event" for a trigger, the flow's own name ("for each"),
+ * else the type's family, the part before its last ("spacesheep.record.get" -> "record", "github.list_commits" -> "github").
+ * The node's id stays in its title and the side panel.
+ */
+const kindTag = (n: VNode): string => {
+  if (n.kind === "state") return "";
+  if (n.kind === "event") return "event";
+  if (n.flow || n.kind === "flow") return typeTitle(n.type).toLowerCase();
+  const parts = n.type.split(".");
+  return parts.length > 1 ? parts[parts.length - 2]!.replace(/_/g, " ") : n.kind;
+};
 
 const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: NodeBoxProps) {
   const port = (q: VPort) => {
@@ -917,14 +918,15 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
       </div>
     );
   };
-  const cut = textWidth(n.title, 13) + (n.kind !== "state" ? textWidth(n.id, 10.5, true) : 0) > HEAD_ROOM ? "cut" : undefined;
+  const tag = kindTag(n);
+  const cut = textWidth(n.title, 14) + textWidth(tag, 10.5, true) > HEAD_ROOM ? "cut" : undefined;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
   return (
-    <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text}>
+    <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text ?? (n.kind === "state" ? undefined : `${n.id} · ${n.type}`)}>
       <div class="gn-h">
-        {status ? <span class="dot" /> : <i class="gn-k" />}
+        {status && <span class="dot" />}
         <b class={cut}>{n.title}</b>
-        {n.kind !== "state" && <span class={cut ? "gn-id cut" : "gn-id"}>{n.id}</span>}
+        {tag && <span class={cut ? "gn-id cut" : "gn-id"}>{tag}</span>}
       </div>
       {n.ins.map(port)}
       {n.outs.map(port)}
