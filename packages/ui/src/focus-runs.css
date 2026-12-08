@@ -22,7 +22,7 @@
 .fr-table .ap-link { display: inline-block; padding: 4px 0; border-radius: 4px; }
 .fr-table .ap-link:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
 .fr-table tr.cur td { background: color-mix(in srgb, var(--brand-accent) 7%, transparent); }
-.fr-table tbody tr:hover td { background: color-mix(in srgb, var(--brand-ink) 3%, transparent); }
+.fr-table tbody tr:hover td { background: color-mix(in srgb, var(--brand-ink) 6%, transparent); }
 .fr-table .fr-now { color: var(--brand-muted); max-width: 42ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-table td .skel { height: 12px; }
 .fr-sel { appearance: none; padding-right: var(--s3); background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
