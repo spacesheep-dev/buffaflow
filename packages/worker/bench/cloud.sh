@@ -10,6 +10,8 @@
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
 # 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
 #    clock off), each binding only itself.
+#    Then waits until each answers GET /bench/rev with its own BENCH_REV, so nothing is measured (split's first warm-up
+#    included) while Cloudflare's "nothing here yet" page still answers for the new workers.dev name.
 # 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
 #    GET /bench/rev once a second until the new version answers (up to 3 min). That poll touches neither the Engine nor
 #    a run object: its first new answer is the front door's own cold start, and the run object stays unstarted. Then
@@ -140,8 +142,18 @@ deploy() { # deploy ts|wasm REV [KEY:VALUE, another var]
 echo "Buffaflow bench on Cloudflare, from $COMMIT, $(date -u +%Y-%m-%dT%H:%MZ)"
 DEPLOYING=1
 for e in ts wasm; do deploy $e "$e-0"; done
-for e in ts wasm; do # a new workers.dev name can take a minute to answer
-  for i in $(seq 120); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$(url $e)/")" = 404 ] && break; sleep 2; done
+# A new workers.dev name can take a minute to answer, and until it does Cloudflare's own page answers for it, with a
+# 404 as the Worker's / would: so wait for the Worker's own words, its BENCH_REV, 5 times in a row a second apart (one
+# answer can come from the first place the route is live while the next request lands where it isn't yet).
+for e in ts wasm; do
+  wait_rev $e "$e-0" || fail "$e-0 didn't answer in ${WAITED} s"
+  ok=0
+  for i in $(seq 120); do
+    if [ "$(curl -s "$(url $e)/bench/rev")" = "$e-0" ]; then ok=$((ok + 1)); else ok=0; fi
+    [ $ok = 5 ] && break
+    sleep 1
+  done
+  [ $ok = 5 ] || fail "$e-0 didn't keep answering"
 done
 echo "Deployed: $URL_ts $URL_wasm"
 
