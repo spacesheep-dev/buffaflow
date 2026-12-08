@@ -127,7 +127,9 @@
 .ge.shell.bf .shell-main > .ge { height: 100%; min-height: 0; }
 
 /* a library page (Page in library.tsx): no top bar; a back row on nested pages; the refresh bar on top */
-.ge.page { grid-template-rows: auto auto 1fr auto; position: relative; }
+.ge.page { display: flex; flex-direction: column; position: relative; }
+.ge.page > .pbody { flex: 1 1 auto; min-height: 0; }
+.ge.page > .foot { flex: none; }
 .ap-crumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 16px 28px 0; font-size: 14px; color: var(--brand-muted); }
 .ap-crumbs .sep { color: var(--line-strong); }
 .ap-crumbs [aria-current] { color: var(--brand-ink); font-weight: 600; }
