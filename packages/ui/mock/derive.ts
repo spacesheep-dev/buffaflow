@@ -142,6 +142,7 @@ export function deriveView(run: MockRun): RunView {
           ? ended?.reason
           : undefined;
 
+  const deadlines = ordered.flatMap((s) => (s.status === "waiting" && s.deadline != null ? [s.deadline] : []));
   const index: RunIndexRow = {
     run: first.run,
     scope: first.scope,
@@ -153,6 +154,7 @@ export function deriveView(run: MockRun): RunView {
     steps: doneCount,
     ...(ended ? { endedAt: ended.at } : {}),
     ...(summary ? { summary } : {}),
+    ...(status === "waiting" && deadlines.length ? { deadline: Math.min(...deadlines) } : {}),
   };
   return {
     index,

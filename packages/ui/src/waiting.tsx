@@ -195,7 +195,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
           <ScreenTitle section>Waiting on you</ScreenTitle>
           {data && rows.length > 0 && (
             <p class="k-meta">
-              {rows.length} waiting, {counts("answer") ? "questions first, " : ""}longest wait first
+              {rows.length} waiting, {counts("answer") ? "questions first, " : ""}{rows.some((r) => r.deadline !== undefined) ? "soonest deadline first" : "longest wait first"}
             </p>
           )}
         </div>

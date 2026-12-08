@@ -145,6 +145,9 @@ message RunIndexRow {
   string summary = 9;
   // Steps done.
   uint32 steps = 10;
+  // While it waits: the soonest deadline among the steps it waits on. Unset: it isn't waiting, or none of those
+  // steps has a deadline.
+  google.protobuf.Timestamp deadline = 11;
 }
 
 message GetRunRequest {

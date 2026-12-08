@@ -286,6 +286,11 @@ export interface RunIndexRow {
   endedAt?: number;
   /** For the list: the step that failed, or what it waits on. */
   summary?: string;
+  /**
+   * While it waits: the soonest deadline (ms) among the steps it waits on. Unset: it isn't waiting, or none of
+   * those steps has a deadline. The list of waiting runs orders by it without reading each run.
+   */
+  deadline?: number;
   steps: number; // step_done count
 }
 

@@ -315,6 +315,21 @@ describe("the calls a long list costs: 300 runs", () => {
     expect(calls).toEqual({ ListRuns: 6, GetRun: 3 * WAITING_PAGE + 1 });
   });
 
+  it("the cards that load are the ones that run out first: questions, then soonest deadline, then longest wait", async () => {
+    // Run 196 is a question touched last of all, so by wait alone it is card 50 of 50; its approval runs out first.
+    // Run 8 has a later deadline; run 6 is an event with a sooner one than either, and stays under the questions.
+    const deadline: Record<number, number> = { 196: 5_000, 8: 9_000, 6: 1_000 };
+    const list = rows().map((r, i) => (deadline[i] !== undefined ? { ...r, deadline: deadline[i] } : r));
+    const { got } = serve(() => list);
+    const first = await new Client("http://e").waitingRuns();
+    expect(first.rows.slice(0, 4).map((r) => r.run)).toEqual(["run_196", "run_8", "run_0", "run_4"]);
+    expect(first.rows.find((r) => r.run === "run_196")?.deadline).toBe(5_000); // it came over the wire
+    expect(got.slice(0, 2)).toEqual(["run_196", "run_8"]);
+    const events = first.rows.filter((r) => waitKind(r) === "event");
+    expect(events.slice(0, 2).map((r) => r.run)).toEqual(["run_6", "run_2"]);
+    expect(first.rows.indexOf(events[0]!)).toBe(50);
+  });
+
   it("leaving the screen cancels its pending reads, and they aren't taken for a network that's gone", async () => {
     const { calls } = serve(() => rows(), true);
     const leave = new AbortController();

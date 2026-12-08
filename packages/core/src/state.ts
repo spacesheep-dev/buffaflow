@@ -548,8 +548,8 @@ export function indexRowOf(st: RunState): RunIndexRow {
     if (st.ended.reason !== undefined) row.summary = st.ended.reason;
   } else if (status === "waiting") {
     for (const step of st.waiting) {
-      row.summary = `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
-      break;
+      row.summary ??= `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
+      if (step.deadline != null && (row.deadline === undefined || step.deadline < row.deadline)) row.deadline = step.deadline;
     }
   }
   return row;

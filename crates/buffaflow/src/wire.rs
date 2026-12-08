@@ -520,6 +520,9 @@ pub fn index_row_to(r: &Value) -> Result<Value> {
         }
     }
     copy(r, &mut o, &["summary", "steps"]);
+    if let Some(at) = r.get("deadline").and_then(Value::as_f64) {
+        o.insert("deadline".into(), time_to(at));
+    }
     Ok(o.into())
 }
 fn step_view_to(s: &Value) -> Result<Value> {

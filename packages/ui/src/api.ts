@@ -89,7 +89,10 @@ export function waitKind(r: RunIndexRow): WaitKind {
 
 /** Waiting on you, from one ListRuns: every waiting run's row, and the views of the ones shown. */
 export interface WaitingList {
-  /** Every waiting run (up to 200): questions first, then events, jobs and timers; the longest wait first in each. */
+  /**
+   * Every waiting run (up to 200): questions first, then events, jobs and timers. In each, the soonest deadline
+   * first, then the ones with no deadline, longest wait first.
+   */
   rows: RunIndexRow[];
   /** The runs the screen draws cards for, in order: the first `show` rows of the kind asked for. */
   shown: string[];
@@ -279,7 +282,7 @@ export class Client {
   async waitingRuns(want: { kind?: WaitKind; show?: number } = {}, signal?: AbortSignal, onPart?: (list: WaitingList) => void): Promise<WaitingList> {
     const r = await this.engine.listRuns({ status: ["waiting"], limit: 200 }, signal);
     const rank = (x: RunIndexRow) => WAIT_KINDS.indexOf(waitKind(x));
-    const rows = [...r.runs].sort((a, b) => rank(a) - rank(b) || a.updatedAt - b.updatedAt);
+    const rows = [...r.runs].sort((a, b) => rank(a) - rank(b) || (a.deadline ?? Infinity) - (b.deadline ?? Infinity) || a.updatedAt - b.updatedAt);
     const shown = rows.filter((x) => !want.kind || waitKind(x) === want.kind).slice(0, want.show ?? WAITING_PAGE);
     const waiting = new Set(rows.map((x) => x.run));
     for (const run of this.waitViews.keys()) if (!waiting.has(run)) this.waitViews.delete(run);

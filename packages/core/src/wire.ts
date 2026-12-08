@@ -449,6 +449,7 @@ export function runIndexRowToProto(r: RunIndexRow): pb.RunIndexRow {
     ...(r.endedAt !== undefined ? { endedAt: timeToProto(r.endedAt) } : {}),
     summary: r.summary ?? "",
     steps: r.steps,
+    ...(r.deadline !== undefined ? { deadline: timeToProto(r.deadline) } : {}),
   });
 }
 export function runIndexRowFromProto(m: pb.RunIndexRow | undefined): RunIndexRow {
@@ -465,6 +466,7 @@ export function runIndexRowFromProto(m: pb.RunIndexRow | undefined): RunIndexRow
   };
   if (m.endedAt) r.endedAt = timeFromProto(m.endedAt);
   if (m.summary) r.summary = m.summary;
+  if (m.deadline) r.deadline = timeFromProto(m.deadline);
   return r;
 }
 

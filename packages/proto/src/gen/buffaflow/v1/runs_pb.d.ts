@@ -413,6 +413,14 @@ export declare type RunIndexRow = Message<"buffaflow.v1.RunIndexRow"> & {
    * @generated from field: uint32 steps = 10;
    */
   steps: number;
+
+  /**
+   * While it waits: the soonest deadline among the steps it waits on. Unset: it isn't waiting, or none of those
+   * steps has a deadline.
+   *
+   * @generated from field: google.protobuf.Timestamp deadline = 11;
+   */
+  deadline?: Timestamp | undefined;
 };
 
 /**

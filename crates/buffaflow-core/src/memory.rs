@@ -75,8 +75,8 @@ impl Store for MemoryStore {
         match index.get_mut(&row.run) {
             // The row is put after every append: write over the one kept, text for text, without a new row.
             Some(kept) => {
-                let RunIndexRow { run: _, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps } = row;
-                (kept.started_at, kept.updated_at, kept.ended_at, kept.steps) = (*started_at, *updated_at, *ended_at, *steps);
+                let RunIndexRow { run: _, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, deadline, steps } = row;
+                (kept.started_at, kept.updated_at, kept.ended_at, kept.deadline, kept.steps) = (*started_at, *updated_at, *ended_at, *deadline, *steps);
                 (kept.scope.clone_from(scope), kept.workflow.clone_from(workflow), kept.graph_version.clone_from(graph_version), kept.status.clone_from(status), kept.summary.clone_from(summary));
             }
             None => _ = index.insert(row.run.clone(), row.clone()),

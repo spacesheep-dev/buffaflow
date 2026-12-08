@@ -383,6 +383,9 @@ pub struct RunIndexRow {
     pub updated_at: f64,
     pub ended_at: Option<f64>,
     pub summary: Option<String>,
+    /// While it waits: the soonest deadline (ms) among the steps it waits on. None: it isn't waiting, or none of
+    /// those steps has a deadline.
+    pub deadline: Option<f64>,
     pub steps: u64,
 }
 
@@ -842,6 +845,7 @@ impl ToJson for RunIndexRow {
             .field("updatedAt", &self.updated_at)
             .some("endedAt", &self.ended_at)
             .some("summary", &self.summary)
+            .some("deadline", &self.deadline)
             .field("steps", &self.steps)
             .end();
     }
@@ -859,6 +863,7 @@ impl FromJson for RunIndexRow {
             updated_at: t.need("updatedAt")?,
             ended_at: t.maybe("endedAt")?,
             summary: t.maybe("summary")?,
+            deadline: t.maybe("deadline")?,
             steps: t.need("steps")?,
         })
     }

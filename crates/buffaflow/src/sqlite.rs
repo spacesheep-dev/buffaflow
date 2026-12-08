@@ -160,26 +160,26 @@ impl Db {
     /// Inside a transaction: write a row that stands for the journal up to `seq`; it never replaces one that stands
     /// for more.
     fn write_index(&self, r: &RunIndexRow, seq: u64) -> Result<()> {
-        let (ended, summary) = (r.ended_at.map_or(P::N, num), r.summary.as_deref().map_or(P::N, P::T));
+        let (ended, summary, deadline) = (r.ended_at.map_or(P::N, num), r.summary.as_deref().map_or(P::N, P::T), r.deadline.map_or(P::N, num));
         // The usual change (a step went by) touches no indexed column: this leaves the five indexes alone. No row
         // changed: the full statement below runs.
         let touched = self.change(
-            "UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?
+            "UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?, deadline = ?
              WHERE run = ? AND seq <= ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?",
-            &[num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), P::T(&r.run), P::I(seq as i64), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), num(r.started_at)],
+            &[num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), deadline, P::T(&r.run), P::I(seq as i64), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), num(r.started_at)],
         )?;
         if touched == 1 {
             return Ok(());
         }
         self.change(
-            "INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, stale)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            "INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline, stale)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
              ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
                graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
                started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-               summary = excluded.summary, steps = excluded.steps, seq = excluded.seq
+               summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline
              WHERE runs.seq <= excluded.seq",
-            &[P::T(&r.run), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), P::I((r.status == "failed") as i64), num(r.started_at), num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64)],
+            &[P::T(&r.run), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), P::I((r.status == "failed") as i64), num(r.started_at), num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), deadline],
         )?;
         self.change("DELETE FROM unindexed WHERE run = ?", &[P::T(&r.run)])?;
         Ok(())
@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS runs (
   run TEXT PRIMARY KEY, scope TEXT NOT NULL, workflow TEXT NOT NULL, graph_version TEXT NOT NULL,
   status TEXT NOT NULL, failed INTEGER NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   ended_at INTEGER, summary TEXT, steps INTEGER NOT NULL,
-  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0
+  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0, deadline INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS unindexed (run TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS runs_by_start ON runs (started_at DESC, run DESC);
@@ -244,14 +244,21 @@ pub fn open(path: &str) -> Result<Rc<Db>> {
         db.exec("PRAGMA journal_mode = WAL")?;
     }
     db.exec("PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32000")?;
-    db.tx(|| db.exec(SCHEMA))?;
+    db.tx(|| {
+        db.exec(SCHEMA)?;
+        // Files from before a waiting run's row said its deadline.
+        if db.one("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'deadline'", &[], |_| ())?.is_none() {
+            db.exec("ALTER TABLE runs ADD COLUMN deadline INTEGER")?;
+        }
+        Ok(())
+    })?;
     let db = Rc::new(db);
     // Index rows an append left behind (a crash between an append and its index write) are rebuilt from the journal.
     let _ = SqliteStore(db.clone()).reconcile();
     Ok(db)
 }
 
-const INDEX_COLUMNS: &str = "run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps";
+const INDEX_COLUMNS: &str = "run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline";
 fn index_row(r: &Row) -> RunIndexRow {
     RunIndexRow {
         run: r.text(0).into(),
@@ -264,6 +271,7 @@ fn index_row(r: &Row) -> RunIndexRow {
         ended_at: (!r.is_null(7)).then(|| r.float(7)),
         summary: (!r.is_null(8)).then(|| r.text(8).to_string()),
         steps: r.int(9) as u64,
+        deadline: (!r.is_null(10)).then(|| r.float(10)),
     }
 }
 
@@ -356,14 +364,14 @@ impl Store for SqliteStore {
             None => self.last_seq(&row.run)?,
         };
         // Only steps and updated_at moved: it can wait for the next append's transaction. Anything a list filters or
-        // shows a person (a status, an end, a summary), and a run's first row, is in the file before this returns.
+        // shows a person (a status, an end, a summary, a deadline), and a run's first row, is in the file before this returns.
         let small = {
             let last = &mut self.0.group.borrow_mut().last;
             if last.len() > 20_000 {
                 last.clear();
             }
             last.insert(row.run.clone(), row.clone()).is_some_and(|prev| {
-                prev.status == row.status && prev.ended_at == row.ended_at && prev.summary == row.summary && prev.scope == row.scope && prev.workflow == row.workflow && prev.graph_version == row.graph_version && prev.started_at == row.started_at
+                prev.status == row.status && prev.ended_at == row.ended_at && prev.summary == row.summary && prev.deadline == row.deadline && prev.scope == row.scope && prev.workflow == row.workflow && prev.graph_version == row.graph_version && prev.started_at == row.started_at
             })
         };
         if small {

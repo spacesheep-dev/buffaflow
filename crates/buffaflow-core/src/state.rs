@@ -550,6 +550,7 @@ impl RunState {
             updated_at: self.updated_at,
             ended_at: None,
             summary: None,
+            deadline: None,
             steps: self.steps_done,
         };
         if let Some(e) = &self.ended {
@@ -557,6 +558,7 @@ impl RunState {
             row.summary = e.reason.clone();
         } else if row.status == "waiting" {
             row.summary = self.waiting.keys().next().map(|i| format!("{}: waiting on {}", self.step(*i).id, self.step(*i).wait.as_ref().map_or("answer", |w| &w.on)));
+            row.deadline = self.waiting.keys().filter_map(|i| self.step(*i).deadline).reduce(f64::min);
         }
         row
     }

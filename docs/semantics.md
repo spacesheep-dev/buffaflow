@@ -284,7 +284,8 @@ change; the host can refuse a step.
 
 - `RunIndexRow.status`: `waiting` when no step is ready, running or waiting to retry and at least one is waiting;
   `running` otherwise, until the run ends. `summary`: `"<step>: <message>"` for a failed run, `"<step>: waiting on
-  <on>"` for a waiting one. The row is written after every append.
+  <on>"` for a waiting one, naming the first step that waited. `deadline`: while it waits, the soonest deadline among
+  the steps it waits on; unset when none has one, and when it isn't waiting. The row is written after every append.
 - `StepView.status`: steps open when the run ended show `cancelled`; a step closed by the `skip` answer shows
   `skipped`; nodes with no step show once as `not_run`.
 - `getPayload(run, seq)`: `step_started` → input, `step_done` → outputs, `run_started` → input, `state_set` → value,

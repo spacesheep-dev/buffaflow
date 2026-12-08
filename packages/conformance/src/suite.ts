@@ -164,6 +164,20 @@ export function runConformance(target: ConformanceTarget): void {
     });
 
     describe.skipIf(skip.has("store"))("run index", () => {
+      it("keeps a waiting row's deadline, moves it and drops it", async () => {
+        const { b } = await setup();
+        const run = runId();
+        const row: RunIndexRow = { ...indexRow(run), status: "waiting", summary: "ok: waiting on answer", deadline: 1_900_000_000_000 };
+        await b.store.putIndex(row);
+        expect(await b.store.getIndex(run)).toEqual(row);
+        expect((await b.store.listRuns({ scope: row.scope, status: ["waiting"] })).runs.find((r) => r.run === run)?.deadline).toBe(row.deadline);
+        // only the deadline moved: a list orders by it, so it is there at once
+        const sooner = { ...row, updatedAt: row.updatedAt + 1, deadline: row.deadline! - 60_000 };
+        await b.store.putIndex(sooner);
+        expect(await b.store.getIndex(run)).toEqual(sooner);
+        await b.store.putIndex({ ...sooner, status: "running", summary: undefined, deadline: undefined });
+        expect((await b.store.getIndex(run))?.deadline).toBeUndefined();
+      });
       it("puts, gets and replaces a row", async () => {
         const { b } = await setup();
         const run = runId();
