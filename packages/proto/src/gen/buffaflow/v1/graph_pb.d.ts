@@ -455,6 +455,13 @@ export declare type PortChoice = Message<"buffaflow.v1.PortChoice"> & {
    * @generated from field: google.protobuf.Timestamp at = 4;
    */
   at?: Timestamp | undefined;
+
+  /**
+   * Offered only while another input of the node holds a value: a space's collections, under that space.
+   *
+   * @generated from field: buffaflow.v1.PortChoiceFor for = 5;
+   */
+  for?: PortChoiceFor | undefined;
 };
 
 /**
@@ -462,6 +469,29 @@ export declare type PortChoice = Message<"buffaflow.v1.PortChoice"> & {
  * Use `create(PortChoiceSchema)` to create a new message.
  */
 export declare const PortChoiceSchema: GenMessage<PortChoice>;
+
+/**
+ * The input a choice depends on, and the value it must hold.
+ *
+ * @generated from message buffaflow.v1.PortChoiceFor
+ */
+export declare type PortChoiceFor = Message<"buffaflow.v1.PortChoiceFor"> & {
+  /**
+   * @generated from field: string port = 1;
+   */
+  port: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message buffaflow.v1.PortChoiceFor.
+ * Use `create(PortChoiceForSchema)` to create a new message.
+ */
+export declare const PortChoiceForSchema: GenMessage<PortChoiceFor>;
 
 /**
  * What a node's run may wait on. A run answers done(outputs) or wait(on, timeout); a wait parks the run.

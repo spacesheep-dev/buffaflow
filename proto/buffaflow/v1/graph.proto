@@ -165,6 +165,14 @@ message PortChoice {
   string detail = 3;
   // When it was last active, shown as "5 min ago". Unset: not shown.
   google.protobuf.Timestamp at = 4;
+  // Offered only while another input of the node holds a value: a space's collections, under that space.
+  PortChoiceFor for = 5;
+}
+
+// The input a choice depends on, and the value it must hold.
+message PortChoiceFor {
+  string port = 1;
+  string value = 2;
 }
 
 // What a node's run may wait on. A run answers done(outputs) or wait(on, timeout); a wait parks the run.

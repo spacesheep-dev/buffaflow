@@ -101,7 +101,7 @@ function portToProto(p: PortSpec): pb.GraphPort {
     type: p.type ?? "",
     required: p.required ?? false,
     description: p.description ?? "",
-    choices: (p.choices ?? []).map((c) => create(pb.PortChoiceSchema, { value: c.value, label: c.label, detail: c.detail ?? "", ...(c.at !== undefined ? { at: timeToProto(c.at) } : {}) })),
+    choices: (p.choices ?? []).map((c) => create(pb.PortChoiceSchema, { value: c.value, label: c.label, detail: c.detail ?? "", ...(c.at !== undefined ? { at: timeToProto(c.at) } : {}), ...(c.for ? { for: create(pb.PortChoiceForSchema, c.for) } : {}) })),
   });
 }
 function portFromProto(p: pb.GraphPort): PortSpec {
@@ -115,6 +115,7 @@ function portFromProto(p: pb.GraphPort): PortSpec {
       const o: PortChoice = { value: c.value, label: c.label };
       if (c.detail) o.detail = c.detail;
       if (c.at) o.at = timeFromProto(c.at);
+      if (c.for) o.for = { port: c.for.port, value: c.for.value };
       return o;
     });
   return out;

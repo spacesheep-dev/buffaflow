@@ -105,7 +105,7 @@ describe("wire: views and calls", () => {
     expect(nodeTypeToProto(t).effect).toBe(0); // unset: NODE_EFFECT_UNSPECIFIED, and back to absent
   });
   it("a port's picker choices: label, detail and when, each optional part left out when unset", () => {
-    const choices = [{ value: "ses_1", label: "buffaflow", detail: "on mac-m4", at: 1767225600123 }, { value: "ses_2", label: "loupe" }];
+    const choices = [{ value: "ses_1", label: "buffaflow", detail: "on mac-m4", at: 1767225600123 }, { value: "ses_2", label: "loupe" }, { value: "tasks", label: "Tasks", for: { port: "space", value: "sp_1" } }];
     const t = { name: "s.message", kind: "action" as const, inputs: [{ name: "run", execution: true }, { name: "session", type: "session", choices }], outputs: [{ name: "then", execution: true }] };
     expect(nodeTypeFromProto(nodeTypeToProto(t))).toEqual(t);
     expect(nodeTypeToProto(t).inputs[1]!.choices[1]!.at).toBeUndefined();

@@ -96,6 +96,8 @@ export interface PortChoice {
   label: string;
   detail?: string;
   at?: number;
+  /** Offered only while the node's input `port` holds `value` (a space's collections, under that space). Unset: always. */
+  for?: { port: string; value: string };
 }
 
 /** What the engine must know about a node type to walk a graph. Flow types are built into the core. */
