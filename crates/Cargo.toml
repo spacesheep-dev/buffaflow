@@ -7,9 +7,20 @@ opt-level = 3
 lto = true
 codegen-units = 1
 
-# For wasm, where bytes count: `cargo build --profile wasm --target wasm32-unknown-unknown -p buffaflow-wasm`.
+# For wasm: `cargo build --profile wasm --target wasm32-unknown-unknown -p buffaflow-wasm`. Built small, but for the
+# core and the crates under its hot paths (JSON and maps), which are built fast: bench/RESULTS-rust.md has what each
+# choice costs in bytes and in time.
 [profile.wasm]
 inherits = "release"
 opt-level = "z"
 panic = "abort"
 strip = true
+
+[profile.wasm.package.buffaflow-core]
+opt-level = 2
+[profile.wasm.package.serde_json]
+opt-level = 2
+[profile.wasm.package.indexmap]
+opt-level = 2
+[profile.wasm.package.hashbrown]
+opt-level = 2

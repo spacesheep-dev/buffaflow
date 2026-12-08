@@ -922,7 +922,7 @@ impl Engine {
     fn walk_up(&mut self, ctx: &mut Ctx, closer: usize) -> Result<()> {
         let c = ctx.st.step(closer);
         let scope = c.target_scope().to_string();
-        if c.pulled || scope.is_empty() || c.side.as_ref().is_some_and(|side| scope.len() <= side.len()) || ctx.st.open_main.contains_key(&scope) || ctx.finished.contains(&scope) {
+        if c.pulled || scope.is_empty() || c.side.as_ref().is_some_and(|side| scope.len() <= side.len()) || ctx.st.open_in(&scope) || ctx.finished.contains(&scope) {
             return Ok(());
         }
         let inst = &scope[..scope.rfind('[').unwrap_or(0)];
@@ -932,7 +932,7 @@ impl Engine {
         let started = ctx.st.step(fe).iter_started;
         if started < items.len() {
             self.start_iteration(ctx, fe, started, &items)
-        } else if !ctx.st.open_main.contains_key(inst) {
+        } else if !ctx.st.open_in(inst) {
             self.finish_for_each(ctx, fe, items.len())
         } else {
             Ok(())

@@ -245,8 +245,9 @@ pub struct RunState {
     pub waiting: OrderedSet,
     /// Steps a clock can change: waiting, asking, waiting to retry, running at the host.
     pub timed: OrderedSet,
-    /// Non-side open steps per iteration ("send[3]") and per For each ("send").
-    pub open_main: FastMap<String, i64>,
+    /// Non-side open steps per iteration ("send[3]") and per For each ("send"). A count that comes back to 0 stays
+    /// (an iteration's opens and closes many times): ask `open_in`.
+    open_main: FastMap<String, i64>,
     pub n_for_each_open: i64,
     pub signals: Ordered<String, Signal>,
     pub seen: FastSet<String>,
@@ -325,6 +326,11 @@ impl RunState {
         plan.map(|p| (*p, bracket.is_some())).ok_or_else(|| Error::Invalid(format!("journal of {} names step {id}, which isn't in its graph", self.run)))
     }
 
+    /// Has this iteration or For each a non-side step still open?
+    pub fn open_in(&self, place: &str) -> bool {
+        self.open_main.get(place).is_some_and(|n| *n != 0)
+    }
+
     fn bump(&mut self, i: usize, by: i64) {
         let step = self.steps[i].as_ref().expect("a live step");
         if step.pulled {
@@ -335,9 +341,7 @@ impl RunState {
         let floor = step.side.as_ref().map_or(0, String::len);
         while a.len() > floor && !a.is_empty() {
             match self.open_main.get_mut(a) {
-                Some(n) if *n + by == 0 => _ = self.open_main.remove(a),
                 Some(n) => *n += by,
-                None if by == 0 => {}
                 None => _ = self.open_main.insert(a.to_string(), by),
             }
             a = if a.ends_with(']') { before_bracket(a) } else { scope_of(a) };
