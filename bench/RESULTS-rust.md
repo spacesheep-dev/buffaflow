@@ -95,3 +95,28 @@ tried and taken out: better on linear (3.9 against 4.1 ms), worse on the replay 
 - The wasm side of the upload sizes is the core, its memory store and the fixture runner behind one
   `job(json) -> json` export, in a probe Worker (`crates/buffaflow-wasm/worker`): no Durable Objects, no HTTP routes,
   no telemetry. The TS side is the whole Worker.
+
+## On a SQLite file
+
+One run of each, one after the other, on 2026-12-08 09:32 UTC, main `53d8213`, on AC (34%, charging), load average 5
+to 6 (a browser and the desktop apps; no other build or bench):
+
+- TypeScript: `node bench/run.ts --only sqlite --no-write` (store-sqlite, node:sqlite)
+- Rust: `crates/target/release/examples/bench` of the `buffaflow` crate (`crates/buffaflow/examples/bench.rs`): the
+  memory bench above with the journal in the binary's SQLite store (rusqlite 0.43.0, bundled), a fresh file for each
+  run, opened outside the timer. Both stores: WAL, synchronous = NORMAL.
+
+| Median (p95), ms | TypeScript | Rust | n |
+|---|--:|--:|--:|
+| linear 1,000 | 48.8 (65.8) | 103 (125) | 30 |
+| for_each 10,000 | 529 (577) | 1,083 (1,207) | 15 |
+| for_each 10,000, concurrency 100 | 139 (145) | 108 (143) | 15 |
+| resume 10,001-entry run: new engine, wake | 19.9 (23.6) | 13.2 (14.3) | 30 |
+| resume 10,001-entry run: reopen file, new engine, wake | 19.3 (21.2) | 14.3 (15.2) | 30 |
+
+**On a file, Rust takes about twice TypeScript's time where steps run one at a time (2.1×, 2.0×), and less where
+they don't: 0.78 with 100 at once, 0.66 to 0.74 on a replay.** A run one step at a time is the store's commits, not
+the core: the TS store commits once per append (group commit: an index row whose steps and updated_at alone moved
+waits in memory for the next append's transaction, or the end of the tick), and the Rust store commits twice, the
+append and then `put_index` in a transaction of its own. With 100 steps at once an append carries many entries, so
+commits are few and the core's time shows. The Rust store has no group commit yet.
