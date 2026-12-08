@@ -121,12 +121,22 @@ export function Page(p: {
     el.addEventListener("blur", () => delete el.dataset.quiet, { once: true });
     el.focus({ preventScroll: true });
   }, []);
+  // The back row stays put above the body: once the body has scrolled, a line under the row says what it slides under.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const look = () => setScrolled(el.scrollTop > 0);
+    el.addEventListener("scroll", look, { passive: true });
+    look();
+    return () => el.removeEventListener("scroll", look);
+  }, []);
   return (
     <div class={`ge page${p.phone ? " phone" : ""}`} data-theme={p.theme} ref={root} onKeyDown={p.onKey}>
       {/* Focus: no top bar. The shell's rail says the section; a nested page (a workflow, its start) gets a back
           row; each screen draws its own .ap-head (h1, meta, primary action) and .ap-tools (chips, search). */}
       {p.crumbs.length > 1 && (
-        <nav class="ap-crumbs" aria-label="Where you are">
+        <nav class={scrolled ? "ap-crumbs scrolled" : "ap-crumbs"} aria-label="Where you are">
           {p.crumbs.map((c, i) => (
             <Fragment key={i}>
               {i > 0 && <span class="sep">/</span>}

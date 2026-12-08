@@ -163,8 +163,12 @@
 .ge.page > .foot { flex: none; }
 /* inside a host: the key hints only, as a quiet line in line with the content, no rule or bar */
 .ge.page > .foot.foot-hosted { border-top: 0; background: none; padding: 0 28px; }
-.ap-crumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 16px 28px 0; font-size: 14px; color: var(--brand-muted); }
+.ap-crumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 16px 28px 8px; font-size: 14px; color: var(--brand-muted); }
+/* the body scrolls under the row: a hairline then, drawn as a shadow so the row is the same size with it and without */
+/* the row's 8 px of room above that line come off the top of the body's first thing, so a page starts where it did */
+.ap-crumbs ~ .pbody > :first-child:not(.progress), .ap-crumbs ~ .pbody > .progress + * { margin-top: -8px; }
+.ap-crumbs.scrolled { position: relative; z-index: 1; box-shadow: 0 1px 0 var(--line); }
 .ap-crumbs .sep { color: var(--line-strong); }
 .ap-crumbs [aria-current] { color: var(--brand-ink); font-weight: 600; }
 .ge.page .pbody > .progress { position: sticky; top: 0; bottom: auto; height: 2px; margin-bottom: -2px; z-index: 5; }
-@container (max-width: 640px) { .ap-crumbs { padding: 12px 16px 0; } }
+@container (max-width: 640px) { .ap-crumbs { padding: 12px 16px 8px; } }

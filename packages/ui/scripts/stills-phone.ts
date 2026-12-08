@@ -28,7 +28,8 @@ const origin = `http://localhost:${port}`;
 
 // two workflows as a desktop saves them: a name that isn't the id, and every step placed, five in a row
 const lib = libraryOverConnect(origin);
-const graph = (await lib.getWorkflow((await lib.listWorkflows())[0]!.id)).graph;
+const first = (await lib.listWorkflows())[0]!.id;
+const graph = (await lib.getWorkflow(first)).graph;
 graph.nodes.slice(0, 5).forEach((n, i) => (n.at = { x: i * 280, y: 0 }));
 graph.nodes.slice(5).forEach((n, i) => (n.at = { x: i * 280, y: 260 }));
 const MADE = [
@@ -67,7 +68,30 @@ try {
         const ns = [...r.querySelectorAll(".gc .gn")].map((n) => n.getBoundingClientRect());
         return { top: Math.round(c.top), height: Math.round(c.height), whole: ns.every((b) => b.left >= c.left && b.right <= c.right && b.top >= c.top && b.bottom <= c.bottom), view: innerHeight };
       });
+      const tops = await page.evaluate(() => {
+        const r = document.querySelector("buffaflow-app")!.shadowRoot!;
+        return [".ap-crumbs", ".ap-title", ".ed-check"].map((q) => Math.round(r.querySelector(q)!.getBoundingClientRect().top * 100) / 100).join(", ");
+      });
+      console.log(`graph-${width}-${theme}: crumbs, title and problems line start at ${tops} px`);
       console.log(`graph-${width}-${theme}: box ${box.height} px tall at ${box.top} of ${box.view}, every step in it: ${box.whole}`);
+      if (width < 600) {
+        // a page longer than the screen (a workflow in one column), scrolled: its header slides under the back row,
+        // which has a line under it from the first pixel scrolled and none before
+        await page.goto(`${origin}/?theme=${theme}&base=${encodeURIComponent(origin)}#/workflows/${encodeURIComponent(first)}`);
+        await has(page, ".gc .gn");
+        await page.waitForTimeout(500);
+        const lined = () =>
+          page.evaluate(() => {
+            const r = document.querySelector("buffaflow-app")!.shadowRoot!;
+            return { at: r.querySelector(".pbody")!.scrollTop, line: getComputedStyle(r.querySelector(".ap-crumbs")!).boxShadow !== "none" };
+          });
+        const before = await lined();
+        await page.evaluate(() => document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(".pbody")!.scrollTo(0, 114));
+        await page.waitForTimeout(300);
+        const after = await lined();
+        await shot("scrolled");
+        console.log(`scrolled-${width}-${theme}: line at ${before.at} px: ${before.line}, at ${after.at} px: ${after.line}`);
+      }
       await ctx.close();
     }
   }
