@@ -563,6 +563,9 @@ await libCheck("embedded: screen titles are h2 under the host's h1; New workflow
   await until("the New workflow dialog", async () => (await count(".dialog[role=dialog]")) > 0);
   const v = await axe(page);
   if (v.length) throw new Error(`axe on the dialog: ${describeFindings(v).join("; ")}`);
+  // the library refuses a name past 200 characters, so the field stops there
+  const max = await q(".dialog input").first().getAttribute("maxlength");
+  if (max !== "200") throw new Error(`the name field's maxlength is ${max}, not 200`);
   const id = `smoke-${Date.now().toString(36)}`;
   const typed = `Smoke ${id.slice(6)}`;
   await q(".dialog input").fill(typed);

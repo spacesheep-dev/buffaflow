@@ -94,6 +94,15 @@ describe("LibraryService on buffaflow dev", () => {
     // One saved without a name never had one.
     await lib.saveWorkflow({ id: "plain", graph });
     expect((await lib.getWorkflow({ id: "plain" })).name).toBe("");
+    // A name of 200 characters after trimming is taken; a longer one is refused whole (invalid_argument), and the
+    // name the workflow had stays.
+    const most = "x".repeat(200);
+    await lib.saveWorkflow({ id: "weekly-digest", graph, name: ` ${most} ` });
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe(most);
+    const err = await lib.saveWorkflow({ id: "weekly-digest", graph, name: "x".repeat(201) }).then(() => undefined, (e: ConnectError) => e);
+    expect(err?.code).toBe(Code.InvalidArgument);
+    expect(err?.rawMessage).toBe("name: is 201 characters long; the most is 200");
+    expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe(most);
   });
 
   it("gives a workflow's newest run as an enum and a Timestamp", async () => {

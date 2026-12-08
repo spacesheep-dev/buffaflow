@@ -19,6 +19,8 @@ export interface PageProps {
 }
 
 const nameOf = (w: { id: string; name?: string }) => w.name || w.id;
+/** The longest name a workflow may have: the dev library refuses a longer one (400), so the field stops there. */
+const NAME_MAX = 200;
 
 // ---------- the list ----------
 
@@ -116,7 +118,7 @@ function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; o
         <p>It opens on one trigger. Nothing is saved until you save it.</p>
         <label>
           Name
-          <input ref={first} value={name} placeholder="Release notes" aria-describedby="new-wf-id" aria-invalid={tried && !!bad} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <input ref={first} value={name} maxLength={NAME_MAX} placeholder="Release notes" aria-describedby="new-wf-id" aria-invalid={tried && !!bad} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
         </label>
         <p id="new-wf-id" class={tried && bad ? "bad" : "k-meta"}>
           {tried && bad ? bad : id ? <>Saved as <code>{id}</code></> : "Lower case letters, numbers and dashes make its id."}

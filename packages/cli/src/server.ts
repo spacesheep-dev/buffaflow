@@ -269,8 +269,7 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
       const lib = library(opts, route);
       const id = workflowId(run);
       const body = await readBody(req, BODY_MAX.graph);
-      if (body.name !== undefined && typeof body.name !== "string") throw new HttpError(400, "invalid", "name: must be a string");
-      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(body), body.name as string | undefined));
+      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(body), workflowName(body.name)));
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);
@@ -417,6 +416,22 @@ export function saveWorkflow(lib: Library, id: string, graph: Graph, name?: stri
 export function library(opts: ServeOptions, route: string): Library {
   if (!opts.library) throw new HttpError(404, "not_found", `no route ${route}`);
   return opts.library;
+}
+
+/** The longest display name a workflow may have, in characters, after trimming. */
+export const WORKFLOW_NAME_MAX = 200;
+
+/**
+ * A save's display name: trimmed, and undefined when empty (a save without a name keeps the one it has). One longer
+ * than WORKFLOW_NAME_MAX is refused, not cut short, so nobody loses words without knowing.
+ */
+export function workflowName(name: unknown): string | undefined {
+  if (name === undefined) return undefined;
+  if (typeof name !== "string") throw new HttpError(400, "invalid", "name: must be a string");
+  const trimmed = name.trim();
+  const n = [...trimmed].length;
+  if (n > WORKFLOW_NAME_MAX) throw new HttpError(400, "invalid", `name: is ${n} characters long; the most is ${WORKFLOW_NAME_MAX}`);
+  return trimmed || undefined;
 }
 
 export function workflowId(id: string): string {

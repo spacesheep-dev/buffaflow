@@ -11,7 +11,7 @@ import {
   CheckGraphResponseSchema, GraphProblemSeverity, GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphSchema, LibraryService, ListAllNodeTypesResponseSchema,
   ListWorkflowsResponseSchema, SaveWorkflowResponseSchema, type Graph as ProtoGraph,
 } from "@buffaflow/proto";
-import { saveWorkflow, workflowId, workflowSummaries, type Library } from "./server.ts";
+import { saveWorkflow, workflowId, workflowName, workflowSummaries, type Library } from "./server.ts";
 
 /** A saved graph as the proto message. One the mapping can't read (a timeout of "soon") is a bad file, not a bad call. */
 function savedGraph(graph: Graph, where: string): ProtoGraph {
@@ -70,7 +70,7 @@ export function libraryRoutes(s: LibraryServing) {
         return create(GetWorkflowResponseSchema, { id, graph: savedGraph(w.graph, `workflows/${id}.json`), updatedAt: timeToProto(w.updatedAt), name: w.name ?? "" });
       },
       saveWorkflow: (req) => {
-        const saved = saveWorkflow(lib(s), workflowId(req.id), graphIn(req.graph), req.name || undefined);
+        const saved = saveWorkflow(lib(s), workflowId(req.id), graphIn(req.graph), workflowName(req.name));
         return create(SaveWorkflowResponseSchema, { id: saved.id, updatedAt: timeToProto(saved.updatedAt), problems: saved.problems.map(problemToProto) });
       },
       checkGraph: (req) => {
