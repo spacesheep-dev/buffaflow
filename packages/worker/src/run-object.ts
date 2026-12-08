@@ -121,6 +121,8 @@ export class RunObject extends DurableObject<Env> {
   /** Slots a finished step gave back, kept for the next step of the type until this tick ends. */
   private kept = new Map<string, Map<string, Slot[]>>();
   private keptSoon = false;
+  /** Scope + type the limiter answered has no limit (a deploy took it away): not asked again while this object lives. */
+  private free = new Set<string>();
   private testDropOwed = 0;
   /** Per node type: the longest timeout a step of that type has in this run's graph. */
   private holds: Map<string, number> | undefined;
@@ -670,7 +672,7 @@ export class RunObject extends DurableObject<Env> {
     const limiter: Limiter = {
       async acquire(scope, nodeType) {
         // No limit for this type, and none for "*": nothing to ask. (Tests set limits on the limiter object itself.)
-        if (!self.limited(nodeType)) return { ok: true, release: async () => {} };
+        if (!self.limited(nodeType) || self.free.has(`${scope}\0${nodeType}`)) return { ok: true, release: async () => {} };
         const held = self.takeKept(scope, nodeType);
         if (held) return { ok: true, release: async () => self.giveBack(scope, nodeType, held) };
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
@@ -687,6 +689,7 @@ export class RunObject extends DurableObject<Env> {
         self.spent.limiter += Date.now() - t0;
         self.spent.limiterCalls++;
         if (!got.ok) return { ok: false, retryAt: got.retryAt };
+        if (got.free) self.free.add(`${scope}\0${nodeType}`);
         const slot: Slot = { lease: got.lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), contended: !!got.contended, since: self.now(), uses: 1 };
         return {
           ok: true,
@@ -791,6 +794,7 @@ export class RunObject extends DurableObject<Env> {
         }
       },
       async acquire(scope, type, count) {
+        if (self.free.has(`${scope}\0${type}`)) return { granted: count };
         let byType = self.leases.get(scope);
         if (!byType) self.leases.set(scope, (byType = new Map()));
         let holding = byType.get(type);
@@ -820,6 +824,7 @@ export class RunObject extends DurableObject<Env> {
         }
         self.spent.limiter += Date.now() - t0;
         self.spent.limiterCalls++;
+        if (got.free) self.free.add(`${scope}\0${type}`);
         const since = self.now();
         for (const lease of got.leases) holding.push({ lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), contended: !!got.contended, since, uses: 1 });
         const granted = local + got.granted;

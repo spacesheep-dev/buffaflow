@@ -309,4 +309,33 @@ describe("limiter slots", () => {
     for (const run of [a, b]) expect((await untilStatus(run, ["done", "failed"], 60_000)).index.status).toBe("done");
     await limiter.testSetLimits(null);
   }, 90_000);
+
+  it("a run whose limiter has no limit for the type asks once, then not again (a deploy took the limit away)", async () => {
+    // The test Worker counts every type as limited, as a run object from a deploy with LIMITS would; this limiter has none.
+    const scope = "space_free";
+    // "{}": no limit at all, not even "*" (null would fall back to the test Worker's LIMITS, which has one)
+    const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string | null): Promise<void> };
+    await limiter.testSetLimits("{}");
+    const n = 30;
+    const graph = {
+      version: "v1",
+      nodes: [
+        { id: "ev", type: "test.start" },
+        { id: "each", type: "flow.for_each", values: { items: Array.from({ length: n }, (_, i) => i), concurrency: 1 } },
+        { id: "s", type: "test.limited", values: { value: 1 } },
+      ],
+      wires: [
+        { from: { node: "ev", port: "then" }, to: { node: "each", port: "run" } },
+        { from: { node: "each", port: "each" }, to: { node: "s", port: "run" } },
+      ],
+    } as never;
+    const { run } = await start(graph, {}, scope);
+    expect((await untilStatus(run, ["done", "failed"], 30_000)).index.status).toBe("done");
+    expect((await ledger().calls(run)).filter((c) => c.type === "test.limited")).toHaveLength(n);
+    // one ask per type it met (test.start, flow.for_each, test.limited), not one per step
+    const spent = (await runObject(run).status()).spent;
+    expect(spent.limiterCalls).toBeLessThanOrEqual(3);
+    expect(spent.limiterKept).toBe(0); // no slot to keep: it stopped asking, not kept a slot
+    await limiter.testSetLimits(null);
+  });
 });

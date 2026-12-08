@@ -49,9 +49,9 @@ export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
  * start must be counted here. `contended`: another run waits for the type, so the run keeps the slot only a little (it
  * learns the same later from a poke, RunObject.yieldSlots).
  */
-export type Acquired = { ok: true; lease: string; keepUntil?: number; contended?: true } | { ok: false; retryAt: number };
+export type Acquired = { ok: true; lease: string; keepUntil?: number; contended?: true; free?: true } | { ok: false; retryAt: number };
 /** `count` slots asked at once: the first `granted` were given, in order (their leases), then one was refused. */
-export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; contended?: true };
+export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; contended?: true; free?: true };
 
 /**
  * The limiter for one scope: at most `concurrent` steps of a node type at once, and `perMinute` starts a minute.
@@ -95,7 +95,8 @@ export class LimiterObject extends DurableObject<Env> {
     if (releaseFirst) for (const lease of releaseFirst) this.release(lease);
     const limits = this.testLimits() ?? this.limits;
     const limit = limitFor(limits, nodeType);
-    if (!limit) return { ok: true, lease: "" };
+    // No limit for the type: the run stops asking for it until it restarts (a deploy), see RunObject.free.
+    if (!limit) return { ok: true, lease: "", free: true };
     this.sql.exec("DELETE FROM leases WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM starts WHERE at <= ?", now - MINUTE);
     if (limit.perMinute !== undefined) {
@@ -178,6 +179,7 @@ export class LimiterObject extends DurableObject<Env> {
     for (let i = 0; i < count; i++) {
       const got = this.acquire(nodeType, now, i === 0 ? releaseFirst : undefined, holdMs, who);
       if (!got.ok) return { granted: i, leases, retryAt: got.retryAt, ...more() };
+      if (got.free) return { granted: count, leases: [], free: true };
       leases.push(got.lease);
       keepUntil = got.keepUntil;
       contended ||= !!got.contended;
