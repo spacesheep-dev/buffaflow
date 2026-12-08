@@ -33,7 +33,7 @@ returns `ptr << 32 | len` (0: none).
 | `read_lines(run, after_seq, limit) -> text` | a replay, the reads | lines joined by `\n`, as stored |
 | `last_seq(run) -> f64` | | 0: no journal |
 | `put_index(row)`, `get_index(run) -> text` | the run's index row | JSON, camelCase as `RunIndexRow` |
-| `put_blob(ref, ptr, len)`, `get_blob(ref) -> bytes` | values too big for an entry | the ref is `sha256:<hex>`; who hashes is an open point |
+| `put_blob(ref, ptr, len)`, `get_blob(ref) -> bytes` | values too big for an entry | the ref is `sha256:<hex>`, hashed in the module (`crypto.subtle.digest` is async): the core owns its refs, as the TS core does |
 
 These are `RunStore`-level functions, not SQL: RunObject's append also sets `index_behind`, the alarm, the live views
 and the test cuts in its own transaction. An import that throws in JS fails the call: the answer is
@@ -95,6 +95,10 @@ run and the core does not claim again (see "Where the core stops").
 - `open: true`: the call stopped **inside** a transaction (a `limiter` or `shared_state` need). Nothing of it is
   written yet. Until those needs are answered, every other change op on the handle gets `busy`; reads still work and
   show the journal as stored.
+  In TS a cancel or signal waits for the run's lock instead: RunObject queues change ops while a call is `open` and
+  sends them in order after the answer (the queue is the Worker's).
+- The isolate dies while a call is `open` (`ctx.abort`, eviction): nothing was written, so the next `wake` on a new
+  handle replays the journal and asks again. Slots granted to the dead call run out with their leases.
 - `pending`: all needs not yet answered, and the limiter slots held. Empty: the run is settled as far as this handle
   knows (`settled()`, `testBusy()`, the lease).
 - `effects`: for JS to do after the call, in this order. `timer`: `{at}` to set, `{clear: true}` to clear, absent: no
@@ -128,7 +132,13 @@ ready steps of that type in this pass) where TS asks one at a time and stops at 
 "first `n`, then refused" is the same sequence, so the same steps start in the same order with the same `retryAt`.
 `at` is the call's first `now()`, kept across the park, as TS reads its clock before it awaits.
 
-What I can't promise from reading alone, and will test before building further:
+Tests that gate it, through this API in Node against the TS engine's journal, byte for byte:
+- a limit that refuses part way (2 of 5 granted): the same steps start, in the same order, with the same `retryAt`
+  as TS asking one at a time;
+- a handle dropped while `open`, then `wake` on a new one: asks again, and ends with the same journal;
+- two limited types in one pass.
+
+What I can't promise from reading alone, and those tests settle:
 1. that nothing between a transaction's start and each acquire has an effect outside `Ctx` (the payload cache does;
    it is safe to keep);
 2. that TS's order across **two** limited types in one pass is the order I ask in (by type, first use first);
@@ -145,10 +155,6 @@ the last part I'd build, behind a handle option, so the goldens (which carry no 
 
 ## Open points
 
-- **Blob hashes.** `crypto.subtle.digest` is async (the TS store awaits it), so a sync import can't hash with
-  WebCrypto. Either the module keeps `sha2` (6 KiB raw) and hands `put_blob` the ref it computed, or the Worker
-  hashes with `node:crypto`'s `createHash` (sync, needs `nodejs_compat`). I'd keep `sha2` until the size bar asks
-  for its 6 KiB: no compatibility flag, and the same bytes hashed by the same code as native.
 - **`limited`.** RunObject knows which types have a limit; passing them in `new` means an unlimited type never stops.
 - **Size.** The API adds parsing for about 16 ops; the fixture runner, the memory store and the canned host (about
   65 KiB raw of today's module) leave the Worker's build. `check` stays in.

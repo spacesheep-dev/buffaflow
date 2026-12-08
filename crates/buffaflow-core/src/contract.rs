@@ -360,7 +360,27 @@ impl<'de> Visitor<'de> for EntryVisitor {
         let seq = seq.ok_or_else(|| A::Error::missing_field("seq"))?;
         let at = at.ok_or_else(|| A::Error::missing_field("at"))?;
         let tag = tag.ok_or_else(|| A::Error::missing_field("type"))?;
-        let body = BodyRead::deserialize(Value::Object([(tag, Value::Object(rest))].into_iter().collect())).map_err(A::Error::custom)?;
+        // Its keys came in another order: written out again in the engine's order and read the usual way, so the
+        // entry types have one reader (a second one, over a `Value`, was 27 KiB of the wasm module).
+        use crate::util::{write_json, write_text};
+        let mut line = Vec::with_capacity(128);
+        line.extend_from_slice(b"{\"seq\":");
+        write_json(&seq, &mut line);
+        line.extend_from_slice(b",\"at\":");
+        write_json(&at, &mut line);
+        line.extend_from_slice(b",\"type\":");
+        write_text(&tag, &mut line);
+        for (key, value) in &rest {
+            line.push(b',');
+            write_text(key, &mut line);
+            line.push(b':');
+            write_json(value, &mut line);
+        }
+        line.push(b'}');
+        let line = String::from_utf8(line).map_err(A::Error::custom)?;
+        let mut de = serde_json::Deserializer::from_str(&line);
+        let entry = (&mut de).deserialize_map(EntryVisitor { lines: false }).map_err(A::Error::custom)?;
+        let LineBody::Other(body) = entry.body else { return Err(A::Error::custom("an entry is read whole")) };
         Ok(Line { seq, at, body: LineBody::Other(body) })
     }
 }
