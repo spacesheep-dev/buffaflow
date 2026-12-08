@@ -65,6 +65,7 @@ const failedRun = async () => {
 };
 
 const PAGES: Array<[string, string]> = [
+  ["runs-list", "#/runs"],
   ["workflows", "#/workflows"],
   ["workflow", `#/workflows/${WF}`],
   ["waiting", "#/waiting"],
@@ -98,17 +99,30 @@ for (const w of [1440, 390]) {
       await open(page, base, theme, `#/workflows/${WF}/start`);
       await shot(page, `start-${tag}`);
     }
-    if (want("runs")) {
+    if (want("run")) {
+      // a failed run: its graph, the failed step brought forward
       const failed = await failedRun();
       await open(page, base, theme, `#/runs/${failed}`);
-      await shot(page, `runs-${tag}`);
-      await page.locator("buffaflow-app .tab", { hasText: "Graph" }).click();
       await page.waitForTimeout(300);
-      await shot(page, `run-graph-${tag}`);
-      // the same click on a node opens the same step panel
+      await shot(page, `run-${tag}`);
+      // a click on a node opens its step panel
       await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(300);
-      await shot(page, `run-graph-step-${tag}`);
+      if (w < 600) await page.locator("buffaflow-app .drawer").scrollIntoViewIfNeeded();
+      await shot(page, `run-step-${tag}`);
+      // the same run as a timeline
+      await page.locator("buffaflow-app [role=tab]", { hasText: "Timeline" }).click();
+      await page.waitForTimeout(300);
+      await shot(page, `run-timeline-${tag}`);
+      // a run waiting on an answer: the question brought forward
+      const asks = await engineAt(base).runs({ status: ["waiting"], limit: 20 });
+      const waiting = (asks.find((r) => /answer/.test(r.summary ?? "")) ?? asks[0])?.run;
+      if (waiting) {
+        await open(page, base, theme, `#/runs/${encodeURIComponent(waiting)}`);
+        await page.locator("buffaflow-app [role=tab]", { hasText: "Graph" }).click();
+        await page.waitForTimeout(300);
+        await shot(page, `run-wait-${tag}`);
+      }
     }
 
     if (!noStates) {

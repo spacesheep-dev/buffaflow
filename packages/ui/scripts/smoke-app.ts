@@ -137,11 +137,11 @@ await check("axe finds nothing on any page, light and dark, wide and phone", asy
     ["runs", "#/runs", async () => {}],
     ...(failed
       ? ([
-          ["run", `#/runs/${encodeURIComponent(failed)}`, async () => void (await until("the run", async () => (await count(".head h1")) > 0))],
-          ["run graph", `#/runs/${encodeURIComponent(failed)}`, async () => {
-            await until("the run", async () => (await count(".head h1")) > 0);
-            await page.keyboard.press("g");
+          ["run", `#/runs/${encodeURIComponent(failed)}`, async () => void (await until("the graph", async () => (await count(".gn")) > 0))],
+          ["run timeline", `#/runs/${encodeURIComponent(failed)}`, async () => {
             await until("the graph", async () => (await count(".gn")) > 0);
+            await page.keyboard.press("g");
+            await until("the timeline", async () => (await count(".lane")) > 0);
           }],
         ] as Array<[string, string, () => Promise<void>]>)
       : []),
@@ -152,7 +152,7 @@ await check("axe finds nothing on any page, light and dark, wide and phone", asy
           ["start", `#/workflows/${encodeURIComponent(wf)}/start`, async () => void (await until("the form", async () => (await count(".dialog")) > 0))],
         ] as Array<[string, string, () => Promise<void>]>)
       : []),
-    ["waiting", "#/waiting", async () => void (await until("cards", async () => (await count(".card")) > 0))],
+    ["waiting", "#/waiting", async () => void (await until("cards", async () => (await count(".ap-ask")) > 0))],
     ...(LIB
       ? ([
           ["node types", "#/node-types", async () => {}],
@@ -288,7 +288,7 @@ await libCheck("Start a run, keyboard only: focus stays in the form, Esc closes 
   started = decodeURIComponent(page.url().split("#/runs/")[1]!);
   const runs = { runs: await eng.runs({ workflow: wf, limit: 50 }) };
   if (!runs.runs.some((r) => r.run === started)) throw new Error(`${started} isn't among ${wf}'s runs`);
-  await until("its head", async () => (await text(".head h1")).length > 0);
+  await until("its head", async () => (await text(".fo-head h1")).length > 0);
 });
 
 await libCheck("the same start key opens the first run, not a second", async () => {
@@ -306,7 +306,7 @@ await libCheck("the same start key opens the first run, not a second", async () 
   if (after !== before + 1) throw new Error(`${after - before} runs started with one key`);
 });
 
-await check("a failed run's Graph tab colours its nodes; a node click opens its step", async () => {
+await check("a failed run opens on its graph, nodes coloured; a node click opens its step", async () => {
   // After smoke.ts the seed's failed runs are fixed; the release run Start began fails at its 7th item in a few seconds.
   let failed: { run: string } | undefined;
   await until("a failed run", async () => !!(failed = (await eng.runs({ status: ["failed"], limit: 1 }))[0]), 30000).catch(() => {
@@ -314,8 +314,7 @@ await check("a failed run's Graph tab colours its nodes; a node click opens its 
   });
   if (!failed) throw new Error("no failed run");
   await go(`#/runs/${encodeURIComponent(failed.run)}`);
-  await until("the run", async () => (await count(".head h1")) > 0);
-  await page.keyboard.press("g");
+  await until("the run", async () => (await count(".fo-head h1")) > 0);
   await until("a failed node", async () => (await count(".gn.s-failed")) > 0);
   if ((await count(".gn.s-done")) === 0) throw new Error("no done node");
   const node = q(".gn.s-done").first();
@@ -324,23 +323,40 @@ await check("a failed run's Graph tab colours its nodes; a node click opens its 
   await until(`the panel on ${label}`, async () => (await text(".drawer h2")).includes(label));
 });
 
+await check("Runs with the keyboard: / searches, Enter opens the run, Esc goes back to its row", async () => {
+  const runs = await eng.runs({ limit: 50 });
+  const r = runs.find((x) => x.workflow) ?? runs[0];
+  if (!r) throw new Error("no runs");
+  await go("#/runs");
+  await until("the table", async () => (await count(".fr-table a[data-run]")) > 0);
+  await page.keyboard.press("/");
+  if (!(await focusIs("input.ap-search"))) throw new Error("/ didn't focus the search");
+  await page.keyboard.type(r.run.slice(-8));
+  await until("one row", async () => (await count(".fr-table a[data-run]")) === 1);
+  await page.keyboard.press("Enter");
+  await until("the run", async () => (await count(".fo-head h1")) > 0 && page.url().includes(encodeURIComponent(r.run)));
+  await page.keyboard.press("Escape");
+  await until("the list", async () => (await count(".fr-table")) > 0 && /#\/runs$/.test(page.url()));
+  await until("focus on its row", async () => focusIs(`a[data-run="${r.run}"]`), 3000);
+});
+
 await check("Waiting on you shows each waiting step with its timer", async () => {
   const waiting = (await eng.runs({ status: ["waiting"], limit: 200 })).length;
   await go("#/waiting");
-  await until("cards", async () => (await count(".card")) >= waiting && (await count(".card")) > 0);
-  if (!/(Wakes|Times out) in/.test(await text(".card .timer"))) throw new Error(`timer says "${await text(".card .timer")}"`);
-  const nav = await text(".nav-i.on");
+  await until("cards", async () => (await count(".ap-ask")) >= waiting && (await count(".ap-ask")) > 0);
+  if (!/(Wakes|Times out) in/.test(await text(".ap-ask .timer"))) throw new Error(`timer says "${await text(".ap-ask .timer")}"`);
+  const nav = await text(".ap-rail [aria-current]");
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
 });
 
 await check("Waiting on you's JSON form, keyboard only: it takes focus, Esc gives it back", async () => {
   await go("#/waiting");
-  await until("cards", async () => (await count(".card")) > 0);
+  await until("cards", async () => (await count(".ap-ask")) > 0);
   const opener = () =>
     page.evaluate(() => {
       let el = document.activeElement as HTMLElement | null;
       while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
-      return !!el?.matches(".choices .btn:not(.ghost)") && /…$/.test((el.textContent ?? "").trim()) ? el.textContent!.trim() : "";
+      return !!el?.matches(".choices .k-btn:not(.quiet)") && /…$/.test((el.textContent ?? "").trim()) ? el.textContent!.trim() : "";
     });
   let label = "";
   for (let i = 0; i < 80 && !(label = await opener()); i++) await page.keyboard.press("Tab");
@@ -375,7 +391,7 @@ await check("a run's status change is spoken (aria-live)", async () => {
     target = { run, name: w.name, payload: { ...(w.where ?? {}), choice: "approve" } };
   }
   await go(`#/runs/${encodeURIComponent(target.run)}`);
-  await until("the run", async () => (await count(".head h1")) > 0);
+  await until("the run", async () => (await count(".fo-head h1")) > 0);
   await page.waitForTimeout(500);
   await eng.signal(target.run, { id: `smoke-${Date.now()}`, name: target.name, payload: target.payload as Json });
   await until("the change to be said", async () => / is now /.test(await text('[role="status"][aria-live="polite"]')), 20000);
@@ -402,11 +418,11 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   }
   if (!found) throw new Error("no run is waiting on an answer");
   await go("#/waiting");
-  const card = q(".card").filter({ hasText: found.label }).first();
+  const card = q(".ap-ask").filter({ hasText: found.label }).first();
   await card.waitFor({ timeout: 10000 });
-  const label = (await card.locator(".choices .btn.primary").textContent())!.trim();
+  const label = (await card.locator(".choices .k-btn.primary").textContent())!.trim();
   // with the keyboard: Tab to the card's first choice, Enter
-  await tabTo(".choices .btn.primary", ".card", found.label);
+  await tabTo(".choices .k-btn.primary", ".ap-ask", found.label);
   await page.keyboard.press("Enter");
   await until(`${found.step} to stop waiting`, async () => {
     const v = (await eng.run(found!.run)) as unknown as V;
@@ -444,8 +460,8 @@ await check("1 to 5 move between sections", async () => {
 if (!LIB) {
   await check("with no library, Workflows, Node types and Settings leave the nav, and their links open Runs", async () => {
     await go("#/runs");
-    const items = await page.evaluate(() => [...document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(".nav-i .nl")].map((e) => e.textContent));
-    if (items.join(",") !== "Runs,Waiting on you") throw new Error(`the nav shows ${items.join(", ")}`);
+    const items = await page.evaluate(() => [...document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(".ap-rail a > span:not(.ap-badge)")].map((e) => e.textContent));
+    if (items.join(",") !== "Runs,Waiting") throw new Error(`the nav shows ${items.join(", ")}`);
     for (const hash of ["#/workflows", `#/workflows/${encodeURIComponent(wf)}/start`, "#/node-types", "#/settings"]) {
       await page.goto(`${base}/?theme=light${hash}`);
       await until(`${hash} to open Runs`, async () => /#\/runs(\/|$)/.test(page.url()));

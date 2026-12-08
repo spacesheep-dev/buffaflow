@@ -136,6 +136,10 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
   }, [client]);
   useEffect(loadList, [loadList]);
   useEffect(() => {
+    globalThis.addEventListener?.("online", loadList); // the browser says the network is back (or changed): look now
+    return () => globalThis.removeEventListener?.("online", loadList);
+  }, [loadList]);
+  useEffect(() => {
     const t = setInterval(() => document.visibilityState === "visible" && loadList(), 15_000);
     return () => clearInterval(t);
   }, [loadList]);
@@ -403,6 +407,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
         {said}
       </div>
 
+      <main class="fr-main" aria-label={mode === "list" ? "Runs" : "The open run"}>
       {mode === "list" ? (
         <RunsList
           list={list}
@@ -441,7 +446,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           onRetry={loadList}
         />
       ) : (
-        <section class="fr-run" aria-label="The open run" style={{ "--drawer-h": expanded ? "62%" : "280px" }}>
+        <section class="fr-run" style={{ "--drawer-h": expanded ? "62%" : "280px" }}>
           <RunScreen
             client={client}
             detail={detail}
@@ -477,6 +482,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           />
         </section>
       )}
+      </main>
 
       {dialog && view && (
         <DialogView
@@ -647,8 +653,7 @@ function RunsList({ list, shown, counts, workflows, filter, setFilter, cursor, n
           {workflows.length > 1 && (
             <li>
               <select
-                class="k-chip fr-sel"
-                aria-pressed={!!filter.workflow}
+                class={`k-chip fr-sel${filter.workflow ? " on" : ""}`}
                 value={filter.workflow}
                 onChange={(e) => setFilter((f) => ({ ...f, workflow: (e.target as HTMLSelectElement).value }))}
                 aria-label="Workflow"
@@ -794,7 +799,7 @@ function RunScreen(p: RunScreenProps) {
       <div class="fr-bar">
         <div class="k-chips" role="tablist" aria-label="Show the run as">
           {(["graph", "timeline"] as const).map((t) => (
-            <button key={t} type="button" role="tab" class="k-chip" aria-pressed={p.tab === t} aria-selected={p.tab === t} aria-keyshortcuts="g" onClick={() => p.setTab(t)}>
+            <button key={t} type="button" role="tab" class="k-chip" aria-selected={p.tab === t} onClick={() => p.setTab(t)}>
               {t === "timeline" ? "Timeline" : "Graph"}
             </button>
           ))}
@@ -955,7 +960,7 @@ export function ErrorState({ title, error, onRetry }: { title: string; error: Er
         <b>{title}</b>
         <span class="mono">{describe(error)}</span>
         <div>
-          <button class="btn" onClick={onRetry}>
+          <button class="k-btn line" onClick={onRetry}>
             Retry
           </button>
         </div>
