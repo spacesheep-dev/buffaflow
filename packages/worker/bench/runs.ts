@@ -32,15 +32,25 @@ export interface Timed {
   run: string;
 }
 
+/** A response's JSON; anything else (a Cloudflare error page, say) fails with its status and first 200 characters. */
+export async function readJson<T>(res: Response, what: string): Promise<T> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`${what}: HTTP ${res.status}, not JSON: ${JSON.stringify(text.slice(0, 200))}`);
+  }
+}
+
 export async function once(base: string, scope: string, graph: unknown, pollMs = 10): Promise<Timed> {
   const t0 = performance.now();
   const res = await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, workflow: "bench", graph, input: {} }) });
   const firstByteMs = performance.now() - t0;
-  if (!res.ok) throw new Error(`start: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`start: ${res.status} ${(await res.text()).slice(0, 200)}`);
   const rev = res.headers.get("x-bench-rev");
-  const { run } = (await res.json()) as { run: string };
+  const { run } = await readJson<{ run: string }>(res, "start");
   for (;;) {
-    const v = (await (await fetch(`${base}/v1/runs/${run}`)).json()) as { index?: { status?: string; startedAt?: number; endedAt?: number } };
+    const v = await readJson<{ index?: { status?: string; startedAt?: number; endedAt?: number } }>(await fetch(`${base}/v1/runs/${run}`), `GET /v1/runs/${run}`);
     const status = v.index?.status;
     if (status === "done") return { ms: performance.now() - t0, firstByteMs, serverMs: (v.index!.endedAt ?? NaN) - (v.index!.startedAt ?? NaN), rev, run };
     if (status === "failed" || status === "cancelled") throw new Error(`run ${run} ${status}`);

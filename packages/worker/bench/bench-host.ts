@@ -39,8 +39,13 @@ export default {
   async fetch(req: Request, env: { ENGINE: Fetcher; RUN: DurableObjectNamespace; BENCH_REV?: string }): Promise<Response> {
     const path = new URL(req.url).pathname;
     if (path.startsWith("/bench/spent/")) {
-      const st = await (env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }> }).status();
-      return Response.json({ entries: st.lastSeq, ...st.spent });
+      // A failure comes back as JSON with its message, not as Cloudflare's error page, so cloud.ts can say what it was.
+      try {
+        const st = await (env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }> }).status();
+        return Response.json({ entries: st.lastSeq, ...st.spent });
+      } catch (err) {
+        return Response.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, { status: 500 });
+      }
     }
     if (!path.startsWith("/v1/")) return new Response("not found", { status: 404 });
     const res = await env.ENGINE.fetch(req);

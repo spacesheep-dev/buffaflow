@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # The bench on Cloudflare itself: both engines deployed as workers.dev Workers, measured, then deleted.
 #   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
-#   bench/cloud.sh split        only step 3 (no cold reps): where a For each's time goes, in a few minutes
+#   bench/cloud.sh split        only step 3 (no cold reps), then again with the limiter off: where a For each's time goes
+#   REPS=<n>                    For each reps per engine in step 3, each half (default 3)
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
 # 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
 #    clock off), each binding only itself.
 # 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
 #    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm.
 #    A rep whose first answer came from the old deploy is shown and left out of the medians.
-# 3. For each 10,000 (concurrency 20): one warm-up each, then 3 reps, ts and wasm in turn. Each with the run object's
-#    own account: its calls to the limiter and how long it waited for them, and what is left of the run's time.
+# 3. For each 10,000 (concurrency 20): one warm-up each, then REPS reps, the engines alternating (ts first on odd reps,
+#    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
+#    kept slot, how long it waited for the limiter, and what is left of the run's time.
+#    split only: then both redeployed with no limit on bench.step (so no limiter calls for it), and the same again.
 # 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and Durable
 #    Object namespaces and says whether anything of either is still there.
 # Prints results only: wrangler's own output goes to a temp log, shown only when a step fails. The token is never
@@ -19,6 +22,8 @@ set +x
 cd "$(dirname "$0")/.."
 MODE="${1:-all}"
 [ "$MODE" = all ] || [ "$MODE" = split ] || { echo "bench/cloud.sh [split]"; exit 1; }
+REPS="${REPS:-3}"
+[[ "$REPS" =~ ^[1-9][0-9]*$ ]] || { echo "REPS must be a whole number from 1: $REPS"; exit 1; }
 # The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.
 export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-${BUFFAFLOW_CLOUDFLARE:-}}"
 unset BUFFAFLOW_CLOUDFLARE
@@ -82,10 +87,11 @@ grep -q '"buffaflow-bench-wasm"' "$CFG" && [ "$(grep -c '^workers_dev = true' "$
 
 URL_ts="" URL_wasm=""   # macOS's bash 3.2: no associative arrays
 url() { if [ "$1" = ts ]; then echo "$URL_ts"; else echo "$URL_wasm"; fi; }
-deploy() { # deploy ts|wasm REV
-  local out s u
-  if [ "$1" = wasm ]; then out=$("$W" deploy -c "$CFG" --env wasm --var "BENCH_REV:$2" 2>&1); s=$?
-  else out=$("$W" deploy -c "$CFG" --var "BENCH_REV:$2" 2>&1); s=$?; fi
+deploy() { # deploy ts|wasm REV [KEY:VALUE, another var]
+  local out s u extra=(--var "BENCH_REV:$2")
+  [ -z "${3:-}" ] || extra+=(--var "$3")
+  if [ "$1" = wasm ]; then out=$("$W" deploy -c "$CFG" --env wasm "${extra[@]}" 2>&1); s=$?
+  else out=$("$W" deploy -c "$CFG" "${extra[@]}" 2>&1); s=$?; fi
   printf '%s\n' "$out" >>"$LOG"
   [ $s = 0 ] || fail "deploy $1"
   u=$(printf '%s\n' "$out" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | head -1)
@@ -108,21 +114,33 @@ echo "Deployed: $URL_ts $URL_wasm"
     echo "cold $e $rep: $(tail -1 "$RES")"
   done
 done
-for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e >/dev/null 2>>"$LOG" || fail "warm-up $e"; done
-for rep in 1 2 3; do
-  for e in ts wasm; do
-    node bench/cloud.ts foreach --base "$(url $e)" --engine $e 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep"
-    echo "for each $e $rep: $(tail -1 "$RES")"
+foreach_reps() { # foreach_reps on|off: a warm-up each, then REPS reps, the engines alternating
+  local e rep order
+  for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" >/dev/null 2>>"$LOG" || fail "warm-up $e, limiter $1"; done
+  for rep in $(seq "$REPS"); do
+    if [ $((rep % 2)) = 1 ]; then order="ts wasm"; else order="wasm ts"; fi
+    for e in $order; do
+      node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep, limiter $1"
+      echo "for each $e $rep, limiter $1: $(tail -1 "$RES")"
+    done
   done
-done
+}
+foreach_reps on
+if [ "$MODE" = split ]; then
+  # No "*" and only bench.capped's own limit: bench.step, the step the For each runs, has no limit, so no limiter calls.
+  for e in ts wasm; do deploy $e "$e-nolimit" 'LIMITS:{"bench.capped": {"concurrent": 4}}'; done
+  sleep 5
+  foreach_reps off
+fi
 
 echo; echo "== Results (ms; medians, cold over fresh reps only), from $COMMIT"
 jq -rs '
   . as $in |
   def med: sort | .[(length / 2 | floor)];
-  def row($label; $mode; $f; $fresh):
-    [$label] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == $mode and (($fresh | not) or .fresh))] |
+  def row($label; $mode; $f; $fresh; $lim):
+    [$label] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == $mode and (($fresh | not) or .fresh) and ((.limits // "on") == $lim or .mode != "foreach"))] |
       if length == 0 then "-" else "\(map(.[$f]) | med)  (\(map(.[$f] | tostring) | join(" ")))" end));
+  def row($label; $mode; $f; $fresh): row($label; $mode; $f; $fresh; "on");
   ["", "ts", "wasm"],
   row("Cold: first POST to first byte"; "cold"; "firstByteMs"; true),
   row("Cold: first 10-step run, end to end"; "cold"; "firstRunMs"; true),
@@ -135,6 +153,13 @@ jq -rs '
   row("  of it, waiting on the limiter"; "foreach"; "limiterMs"; false),
   row("  the rest"; "foreach"; "restMs"; false),
   row("  calls to the limiter"; "foreach"; "limiterCalls"; false),
+  row("  steps on a kept slot"; "foreach"; "limiterKept"; false),
   row("  journal entries"; "foreach"; "entries"; false),
+  (if any($in[]; .limits == "off") then
+    row("For each 10,000, limiter off, end to end"; "foreach"; "ms"; false; "off"),
+    row("  on the Worker"; "foreach"; "serverMs"; false; "off"),
+    row("  calls to the limiter"; "foreach"; "limiterCalls"; false; "off"),
+    row("  journal entries"; "foreach"; "entries"; false; "off")
+  else empty end),
   ["Cold reps left out (old deploy answered)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not))] | length | tostring))
   | @tsv' "$RES" | column -t -s $'\t'

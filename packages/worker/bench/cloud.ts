@@ -8,7 +8,7 @@
 //     the host (20 steps wait at once, so their sum is more than the run took) and the index, and the journal's length.
 // Polls every 50 ms (not dev.ts's 10): each GET crosses the internet, so end to end carries up to a poll and a round
 // trip of slack; serverMs (endedAt − startedAt from the run's index) has none.
-import { forEach, linear, median, once, sleep } from "./runs.ts";
+import { forEach, linear, median, once, readJson, sleep } from "./runs.ts";
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -30,8 +30,13 @@ if (mode === "cold") {
   console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, rev: first.rev, fresh: first.rev === rev, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))) })}`);
 } else if (mode === "foreach") {
   const t = await once(base, `foreach_${tag}`, forEach(10_000, 20), 50);
-  const s = (await (await fetch(`${base}/bench/spent/${t.run}`)).json()) as { entries: number; host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number };
-  const out = { engine, mode, ms: r(t.ms), serverMs: r(t.serverMs), limiterMs: s.limiter, limiterCalls: s.limiterCalls, restMs: r(t.serverMs) - s.limiter, hostMs: s.host, hostCalls: s.hostCalls, indexMs: s.index, indexCalls: s.indexCalls, entries: s.entries };
+  const s = await readJson<{ entries: number; host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept?: number; index: number; indexCalls: number; error?: string }>(
+    await fetch(`${base}/bench/spent/${t.run}`),
+    `GET /bench/spent/${t.run}`,
+  );
+  if (s.error) throw new Error(`GET /bench/spent/${t.run}: ${s.error}`);
+  const limits = process.argv.includes("--limits") ? arg("limits") : "on";
+  const out = { engine, mode, limits, ms: r(t.ms), serverMs: r(t.serverMs), limiterMs: s.limiter, limiterCalls: s.limiterCalls, limiterKept: s.limiterKept ?? 0, restMs: r(t.serverMs) - s.limiter, hostMs: s.host, hostCalls: s.hostCalls, indexMs: s.index, indexCalls: s.indexCalls, entries: s.entries };
   console.log(`CLOUDBENCH ${JSON.stringify(out)}`);
 } else {
   throw new Error("mode: cold | foreach");
