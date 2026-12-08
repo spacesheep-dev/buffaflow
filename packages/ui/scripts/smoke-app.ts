@@ -565,6 +565,29 @@ await check("an ask with no choices is answered in its text box, keyboard only, 
   if (sent?.answer !== "Yes, post it" || "choice" in sent) throw new Error(`sent ${JSON.stringify(sent)}`);
 });
 
+await libCheck("Archive takes a workflow out of the list and under Archived; Restore, from its page, brings it back", async () => {
+  // not the workflow the other checks use
+  const target = ((await eng.workflows()) ?? []).map((w) => w.name || w.id).find((n) => n !== wf);
+  if (!target) throw new Error("no second workflow to archive");
+  await go("#/workflows");
+  const card = (n: string) => q(".ap-wf").filter({ has: page.locator("h2", { hasText: n }) });
+  await card(target).first().waitFor({ timeout: 10000 });
+  await card(target).locator(".ap-wf-act").click();
+  await until(`${target} to leave the list`, async () => (await card(target).count()) === 0, 5000);
+  const chip = q(".k-chip").filter({ hasText: "Archived" });
+  await chip.waitFor({ timeout: 5000 });
+  await chip.click();
+  await until(`${target} under Archived`, async () => (await card(target).count()) === 1, 5000);
+  if (!/Archived/.test(await card(target).locator(".ap-last").innerText())) throw new Error("the archived card doesn't say when it was archived");
+  await card(target).locator("h2 a").click();
+  const banner = q(".ed-archived");
+  await banner.waitFor({ timeout: 10000 });
+  await banner.getByRole("button", { name: "Restore" }).click();
+  await until("the banner to go", async () => (await count(".ed-archived")) === 0, 5000);
+  await go("#/workflows");
+  await until(`${target} back in the list`, async () => (await card(target).count()) === 1, 10000);
+});
+
 await libCheck("Node types lists the engine's catalogue, flow types included", async () => {
   // one row per type; the section rows (an integration, a kind) are .ty-sec
   const types = LIB ? ((await eng.nodeTypes().catch(() => undefined)) ?? []) : [];

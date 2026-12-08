@@ -174,6 +174,8 @@ export interface MockWorkflow {
   updatedAt: number;
   /** Who its runs run as (WorkflowSummary.runsAs): set on Release notes only. */
   runsAs?: string;
+  /** When it was archived (ArchiveWorkflow). Unset: it isn't. */
+  archivedAt?: number;
 }
 
 export function workflows(now: number): MockWorkflow[] {
