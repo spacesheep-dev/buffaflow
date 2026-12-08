@@ -251,6 +251,10 @@ describe("refs: a {{ node.port }} in a text value", () => {
     expect(compile(graph, types).error).toBeUndefined();
     const wired = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ a.out }}" }, refInputs: [{ name: "a.out" }] })], [w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")]);
     expect(checkGraph(wired, types)).toEqual([]);
+    // a ref input that is listed with no wire is one problem, in compile's words
+    const listed = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ a.out }}" }, refInputs: [{ name: "a.out" }] })], [w("ev.then", "a.run"), w("a.then", "b.run")]);
+    expect(checkGraph(listed, types).map((p) => p.message)).toEqual(["b: {{ a.out }} needs a wire from a.out"]);
+    expect(compile(listed, types).error).toBe("b: {{ a.out }} needs a wire from a.out");
     // {{ port }} is the node's own input, not a ref: nothing to wire
     const own = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ name }}" } })], [w("ev.then", "a.run"), w("a.then", "b.run")]);
     expect(checkGraph(own, types).filter(unwiredRef)).toEqual([]);

@@ -418,9 +418,11 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
     };
     for (const r of refProblems(p.node, sources)) err(r.message, { node: p.id, port: r.port });
     // A ref with no wire into it is never filled in: the engine gives it nothing. Nobody means that, so it is an
-    // error here (compile lets it run: unwiredRef).
+    // error here (compile lets it run: unwiredRef). A ref input the node lists has its own words just above (it needs
+    // a wire, or reads what isn't there), so this is said only where there is no ref input at all: one problem a ref.
+    const listed = new Set((Array.isArray(p.node.refInputs) ? p.node.refInputs : []).map((r) => r?.name));
     for (const ref of refsIn(p.node)) {
-      if (!p.dataIn.has(ref.name)) err(`${p.id}: {{ ${ref.name} }} has no wire, so it fills in empty`, { node: p.id, port: ref.name });
+      if (!p.dataIn.has(ref.name) && !listed.has(ref.name)) err(`${p.id}: {{ ${ref.name} }} has no wire, so it fills in empty`, { node: p.id, port: ref.name });
     }
   }
 

@@ -460,8 +460,10 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
             out.err(message, Some(p.id), Some(&port), None);
         }
         // A ref with no wire into it is never filled in: the engine gives it nothing. Nobody means that, so it is an
-        // error here (compile lets it run: is_unwired_ref).
-        for r in refs_in(p.node).iter().filter(|r| !p.data_in.iter().any(|d| d.0 == r.name)) {
+        // error here (compile lets it run: is_unwired_ref). A ref input the node lists has its own words just above (it
+        // needs a wire, or reads what isn't there), so this is said only where there is no ref input at all.
+        let listed = |name: &str| p.node.get("refInputs").and_then(Value::as_array).into_iter().flatten().any(|r| r.get("name").and_then(Value::as_str) == Some(name));
+        for r in refs_in(p.node).iter().filter(|r| !p.data_in.iter().any(|d| d.0 == r.name) && !listed(r.name)) {
             out.err(format!("{}: {{{{ {} }}}} has no wire, so it fills in empty", p.id, r.name), Some(p.id), Some(r.name), None);
         }
     }

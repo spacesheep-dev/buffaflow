@@ -66,6 +66,11 @@ fn a_ref_with_no_wire_is_an_error_that_compile_takes_and_wired_it_is_clean() {
     assert_eq!(both(&graph), (vec![("error".into(), "a.out".into(), "b: {{ a.out }} has no wire, so it fills in empty".into())], None));
     let wired = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ a.out }}" }, "refInputs": [{ "name": "a.out" }] }))], vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")]);
     assert_eq!(both(&wired), (vec![], None));
+    // a ref input that is listed with no wire is one problem, in compile's words
+    let listed = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ a.out }}" }, "refInputs": [{ "name": "a.out" }] }))], vec![w("ev.then", "a.run"), w("a.then", "b.run")]);
+    let (problems, compiled) = both(&listed);
+    assert_eq!(problems, vec![("error".into(), "a.out".into(), "b: {{ a.out }} needs a wire from a.out".into())]);
+    assert_eq!(compiled.as_deref(), Some("b: {{ a.out }} needs a wire from a.out"));
     // {{ port }} is the node's own input, not a ref: nothing to wire
     let own = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ name }}" } }))], vec![w("ev.then", "a.run"), w("a.then", "b.run")]);
     assert!(!both(&own).0.iter().any(|p| p.2.ends_with("fills in empty")), "{:?}", both(&own));
