@@ -195,11 +195,8 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows" }]} loads={[list as Loaded<unknown>]} keys={[["⇥", "workflows"], ["⏎", "open"]]}>
       <div class="ap-head">
         <ScreenTitle section>Workflows</ScreenTitle>
-        {list.data && (
-          <p class="k-meta">
-            {list.data.length} {list.data.length === 1 ? "workflow" : "workflows"}
-          </p>
-        )}
+        {/* the count follows the view: the live list's, or how many are archived */}
+        {source && <p class="k-meta">{shelf === "archived" ? `${source.length} archived` : `${source.length} ${source.length === 1 ? "workflow" : "workflows"}`}</p>}
         {newButton}
       </div>
       {((list.data?.length ?? 0) > 3 || archived.length > 0 || shelf === "archived") && (
