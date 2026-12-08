@@ -8,6 +8,7 @@ import type { PageProps } from "./workflows.tsx";
 
 const KINDS: NodeKind[] = ["event", "action", "value", "flow"];
 const KIND_WORD: Record<NodeKind, string> = { event: "Events", action: "Actions", value: "Values", flow: "Flow" };
+const KIND_ONE: Record<NodeKind, string> = { event: "event", action: "action", value: "value", flow: "flow" };
 const KIND_SAYS: Record<NodeKind, string> = {
   event: "Start a run",
   action: "Do something through the host",
@@ -74,7 +75,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
     [all, kind],
   );
   const count = (k: NodeKind) => all.filter((t) => t.kind === k).length;
-  const meta = kinds.map((k) => `${count(k)} ${KIND_WORD[k].toLowerCase()}`).join(", ");
+  const meta = kinds.map((k) => `${count(k)} ${count(k) === 1 || k === "flow" ? KIND_ONE[k] : KIND_WORD[k].toLowerCase()}`).join(", ");
 
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Node types" }]} loads={[load as Loaded<unknown>]}>

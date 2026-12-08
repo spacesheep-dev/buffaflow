@@ -13,7 +13,7 @@
 .ty-list .ap-table td:first-child .mono { font-weight: 700; font-size: 14px; }
 
 /* Settings */
-.se-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 22px; padding: 0 28px; }
+.se-grid { align-items: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 22px; padding: 0 28px; }
 .se-card { padding: 18px 20px; }
 .ink.se-card { border: 1px solid var(--line-strong); box-shadow: none; }
 .se-card h2 { margin: 0 0 8px; font-size: 18px; }
