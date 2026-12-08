@@ -1,12 +1,12 @@
 // The library's logic: routes, the start form's fields, Waiting on you's order and answers, and paging a run's events.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { create, toJson } from "@bufbuild/protobuf";
-import { journalEntryToProto, runViewToProto, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
+import { journalEntryToProto, runViewToProto, type Json, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
 import { GetRunResponseSchema, ListRunEventsResponseSchema } from "@buffaflow/proto";
 import { Client, MAX_EVENTS } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
-import { choicesFor, waitingSteps } from "../src/waiting.tsx";
+import { answerFormFor, choicesFor, questionOf, textAnswer, waitingSteps } from "../src/waiting.tsx";
 import { startFields } from "../src/workflows.tsx";
 import { nodeTypes, workflows } from "../mock/library.ts";
 
@@ -92,6 +92,52 @@ describe("Waiting on you", () => {
   it("events, jobs and timers have no buttons: the JSON form sends them", () => {
     const v = view("r", [step({ waitingOn: { on: "event", match: { name: "x" } } })]);
     expect(choicesFor(waitingSteps([v])[0]!, nodeTypes)).toEqual([]);
+  });
+});
+
+describe("answering an ask in place", () => {
+  /** One step waiting on an answer, on a node of `type` with `values`. */
+  const asking = (type: string, values?: Record<string, Json>, where: Record<string, Json> = {}) =>
+    waitingSteps([view("r", [step({ step: "q", node: "q", waitingOn: { on: "answer", match: { name: "answer", where } } })], [{ id: "q", type, label: "Post the notes?", ...(values ? { values } : {}) }])])[0]!;
+
+  it("an ask with choices gets a button each", () => {
+    const f = answerFormFor(asking("ask", { choices: ["approve", "reject"] }), nodeTypes);
+    expect(f.kind).toBe("choices");
+    expect(f.kind === "choices" && f.choices.map((c) => c.label)).toEqual(["Approve", "Reject"]);
+    // a type's extra execution outputs are choices too
+    expect(answerFormFor(asking("ask"), nodeTypes).kind).toBe("choices");
+  });
+
+  it("Spacesheep's ask (no choices, an untyped answer) gets a text box", () => {
+    expect(answerFormFor(asking("spacesheep.ask"), nodeTypes)).toEqual({ kind: "text" });
+  });
+
+  it("a type the host doesn't describe gets a text box too, not JSON", () => {
+    expect(answerFormFor(asking("somewhere.ask"), [])).toEqual({ kind: "text" });
+  });
+
+  it("only an ask whose answer is an object or a list falls back to JSON", () => {
+    expect(answerFormFor(asking("ask.form"), nodeTypes)).toEqual({ kind: "json" });
+    const listy = { ...nodeTypes.find((t) => t.name === "ask.form")!, name: "ask.list", outputs: [{ name: "answer", type: "list" }] };
+    expect(answerFormFor(asking("ask.list"), [listy])).toEqual({ kind: "json" });
+  });
+
+  it("events, jobs and timers aren't asks: their signal goes through the JSON form", () => {
+    const w = waitingSteps([view("r", [step({ waitingOn: { on: "event", match: { name: "x" } } })])])[0]!;
+    expect(answerFormFor(w, nodeTypes)).toEqual({ kind: "signal" });
+  });
+
+  it("a typed answer is sent as {answer}, with the wait's match values", () => {
+    expect(textAnswer(asking("spacesheep.ask", undefined, { key: "run_x/q", to: "james" }), "Yes, post it")).toEqual({ key: "run_x/q", to: "james", answer: "Yes, post it" });
+  });
+
+  it("the heading is the question the step got, else the node's typed one, else none (the label)", () => {
+    const w = asking("spacesheep.ask", { question: "Post these?" });
+    expect(questionOf(w, { question: "Post the release notes to the team?", to: "james" })).toBe("Post the release notes to the team?");
+    expect(questionOf(w)).toBe("Post these?");
+    expect(questionOf(asking("spacesheep.ask", { question: "Post {{ draft.title }}?" }))).toBeUndefined();
+    expect(questionOf(asking("spacesheep.ask"), { question: "  " })).toBeUndefined();
+    expect(questionOf(asking("spacesheep.ask"))).toBeUndefined();
   });
 });
 

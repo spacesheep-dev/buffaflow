@@ -32,6 +32,27 @@ export const nodeTypes: NodeTypeInfo[] = [
     timeout: "2d",
     version: "2",
   },
+  // Spacesheep's ask (sshost's shared/graph-host.ts): no choices, the answer is free, sent as {key, to, answer}
+  {
+    name: "spacesheep.ask",
+    kind: "action",
+    title: "Ask a person",
+    inputs: [ex("in"), d("question", "string", true), d("to", "string"), d("timeout", "string")],
+    outputs: [ex("then"), ex("timeout"), ex("failed"), { name: "answer" }],
+    timeout: "10s",
+    mayWait: [{ on: "answer", timeout: "604800s" }],
+    version: "1",
+  },
+  // an ask whose answer is an object: answered with JSON
+  {
+    name: "ask.form",
+    kind: "action",
+    title: "Ask for details",
+    inputs: [ex("run"), d("question", "string", true), d("to", "string")],
+    outputs: [ex("then"), ex("timeout"), ex("failed"), d("answer", "object")],
+    timeout: "1d",
+    version: "1",
+  },
   action("post", [d("channel", "string", true), d("text", "string", true)], [d("post", "string")], "15s", "5"),
   action("http", [d("url", "string", true), d("method", "string")], [d("status", "number"), d("body", "object")], "30s", "1"),
   { name: "code", kind: "value", inputs: [d("items", "array")], outputs: [d("value", "number")], version: "1" },
@@ -76,7 +97,7 @@ const chain = (nodes: ReturnType<typeof n>[], data: Array<[string, string, strin
   version: "v1",
 });
 
-/** Two more workflows, so Waiting on you has an ask with choices and an event wait. */
+/** More workflows, so Waiting on you has an ask with choices, one without (Spacesheep's), one answered with JSON, and an event wait. */
 const extra = {
   blogPost: chain(
     [n("asked", "trigger", "Draft requested"), n("draft", "model", "Draft the post"), n("approve", "ask", "Approve the post?", { question: "Publish this draft?" }), n("publish", "post", "Publish")],
@@ -86,6 +107,11 @@ const extra = {
       ["draft", "text", "publish", "text"],
     ],
   ),
+  shareNotes: chain(
+    [n("merged", "trigger", "Release merged"), n("draft", "model", "Draft the notes"), n("post_ok", "spacesheep.ask", "Post the notes?", { question: "Post the release notes to the team?" }), n("post", "post", "Post to #releases")],
+    [["draft", "text", "post", "text"]],
+  ),
+  expense: chain([n("filed", "trigger", "Trip filed"), n("costs", "ask.form", "Trip costs", { question: "What did the trip cost, by category?" }), n("save", "record.set", "Save the claim")], [["costs", "answer", "save", "fields"]]),
   deploy: chain([n("tagged", "trigger", "Release tagged"), n("wait_ci", "flow.wait", "Wait for CI"), n("deploy", "http", "Deploy")], [["tagged", "repo", "deploy", "url"]]),
 };
 
@@ -103,7 +129,22 @@ export function extraRuns(now: number): MockRun[] {
   b.step("tagged", t1, 10, {}, { repo: "spacesheep-dev/buffaflow" }, ["wait_ci"]);
   b.started("wait_ci", t1 + 20, {});
   b.wait("wait_ci", t1 + 40, { on: "event", match: { name: "github.check.completed", where: { conclusion: "success" } }, timeout: "1h" }, t1 + 40 + 3600e3);
+  const c = new Journal(runId(now - 3 * 3600e3));
+  const t2 = now - 3 * 3600e3;
+  c.start(t2, extra.shareNotes, { repo: "spacesheep-dev/spacesheep" });
+  c.step("merged", t2, 10, {}, { repo: "spacesheep-dev/spacesheep" }, ["draft"]);
+  c.step("draft", t2 + 20, 14_000, { prompt: "spacesheep-dev/spacesheep" }, { text: "## Faster boards\n…", tokens: 640 }, ["post_ok"]);
+  c.started("post_ok", t2 + 14_100, { question: "Post the release notes to the team?" });
+  c.wait("post_ok", t2 + 14_300, { on: "answer", match: { name: "answer", where: { key: `${c.run}/post_ok`, to: "james" } }, timeout: "604800s" }, t2 + 14_300 + 7 * 86400e3);
+  const e = new Journal(runId(now - 5 * 3600e3));
+  const t3 = now - 5 * 3600e3;
+  e.start(t3, extra.expense, { trip: "Berlin" });
+  e.step("filed", t3, 10, {}, { trip: "Berlin" }, ["costs"]);
+  e.started("costs", t3 + 30, { question: "What did the trip cost, by category?", to: "James" });
+  e.wait("costs", t3 + 200, { on: "answer", match: { name: "answer", where: { ask: "ask_9F3" } }, timeout: "1d" }, t3 + 200 + 86400e3);
   return [
+    { workflow: "Share release notes", entries: c.entries },
+    { workflow: "Expense claim", entries: e.entries },
     { workflow: "Publish blog post", entries: a.entries },
     { workflow: "Deploy on tag", entries: b.entries },
   ];
@@ -112,6 +153,8 @@ export function extraRuns(now: number): MockRun[] {
 const NAMES: Record<string, string> = {
   blogPost: "Publish blog post",
   deploy: "Deploy on tag",
+  shareNotes: "Share release notes",
+  expense: "Expense claim",
   releaseNotes: "Release notes",
   invoice: "Invoice totals",
   digest: "Weekly digest",

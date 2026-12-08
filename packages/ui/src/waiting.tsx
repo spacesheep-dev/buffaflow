@@ -1,5 +1,6 @@
-// Waiting on you: every waiting step across runs, soonest deadline first. Answer an ask with its choices, send an
-// event or a job's result as JSON, and see when each timer wakes or times out.
+// Waiting on you: every waiting step across runs, soonest deadline first. Answer an ask in place (its choices, a text
+// box, or JSON when its answer is an object), send an event or a job's result as JSON, and see when each timer wakes
+// or times out.
 import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@buffaflow/core";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client } from "./api.ts";
@@ -58,6 +59,41 @@ export function choicesFor(w: Waiting, types: NodeTypeInfo[]): Choice[] {
   return (type?.outputs ?? [])
     .filter((o) => o.execution && !["then", "failed", "timeout"].includes(o.name))
     .map((o) => ({ label: cap(o.name), payload: { ...where, choice: o.name } }));
+}
+
+/**
+ * How a waiting step's card answers it. "choices": one button each. "text": a text box and Send, sent as {answer}
+ * (Spacesheep's ask, and any ask whose answer isn't structured). "json": the JSON form, only for an ask whose type
+ * says its `answer` is an object or a list. "signal": not an ask (an event, a job, a timer): the JSON form, behind
+ * its button.
+ */
+export type AnswerForm = { kind: "choices"; choices: Choice[] } | { kind: "text" } | { kind: "json" } | { kind: "signal" };
+
+const STRUCTURED = new Set(["object", "array", "list"]);
+
+export function answerFormFor(w: Waiting, types: NodeTypeInfo[]): AnswerForm {
+  const choices = choicesFor(w, types);
+  if (choices.length > 0) return { kind: "choices", choices };
+  if (w.step.waitingOn?.on !== "answer") return { kind: "signal" };
+  const answer = types.find((t) => t.name === w.node?.type)?.outputs.find((o) => o.name === "answer" && !o.execution);
+  return answer?.type && STRUCTURED.has(answer.type) ? { kind: "json" } : { kind: "text" };
+}
+
+/** A typed answer's payload: the wait's match values, and the words as `answer`. */
+export function textAnswer(w: Waiting, text: string): Json {
+  return { ...((w.step.waitingOn?.match?.where ?? {}) as Record<string, Json>), answer: text };
+}
+
+/**
+ * The question an ask puts: its `question` input as the step got it (`input`, from its step_started entry), else
+ * the node's own typed value when it has no {{ refs }} left to fill. Undefined: none, so the card uses the label.
+ */
+export function questionOf(w: Waiting, input?: Json): string | undefined {
+  const given = input && typeof input === "object" && !Array.isArray(input) ? input.question : undefined;
+  if (typeof given === "string" && given.trim()) return given.trim();
+  const typed = w.node?.values?.question;
+  if (typeof typed === "string" && typed.trim() && !typed.includes("{{")) return typed.trim();
+  return undefined;
 }
 
 export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
@@ -124,7 +160,8 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
 function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: Waiting; types: NodeTypeInfo[]; now: number; say: (t: string, bad?: boolean) => void; onDone: () => void }) {
   const wait = w.step.waitingOn;
   const on = wait?.on ?? "event";
-  const choices = choicesFor(w, types);
+  const form0 = answerFormFor(w, types);
+  const choices = form0.kind === "choices" ? form0.choices : [];
   const [open, setOpen] = useState(false);
   // The JSON form takes focus when it opens and gives it back to what opened it when it closes (Esc or Cancel).
   const form = useRef<HTMLTextAreaElement>(null);
@@ -137,16 +174,32 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
     setOpen(false);
     requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : article.current?.querySelector<HTMLElement>(".choices .k-btn"))?.focus());
   };
+  const run = w.view.index.run;
+  // The question as the step got it: its step_started input (wired or templated), fetched once and cached.
+  const seq = on === "answer" && !isAsking(w.step) ? w.step.firstSeq : undefined;
+  const [input, setInput] = useState<Json | undefined>(() => (seq ? client.cached<Json>(`payload:${run}:${seq}`)?.data : undefined));
+  useEffect(() => {
+    if (!seq) return;
+    let live = true;
+    client.getPayload(run, seq).then(
+      (v) => live && setInput(v),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [run, seq]);
+  const [text, setText] = useState("");
   const article = useRef<HTMLElement>(null);
   useEffect(() => {
     if (open) form.current?.focus();
   }, [open]);
   const [name, setName] = useState(wait?.match?.name ?? (on === "job" ? "job.done" : on === "answer" ? "answer" : ""));
-  const [payload, setPayload] = useState(JSON.stringify(wait?.match?.where ?? {}, null, 2));
+  const [payload, setPayload] = useState(JSON.stringify(form0.kind === "json" ? { ...(wait?.match?.where ?? {}), answer: {} } : (wait?.match?.where ?? {}), null, 2));
   const [bad, setBad] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const run = w.view.index.run;
   const title = stepTitle(w.view, w.step);
+  const question = on === "answer" ? questionOf(w, input) : undefined;
 
   const send = (sigName: string, body: Json | undefined, what: string) => {
     setBusy(true);
@@ -172,6 +225,10 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
     }
     send(name.trim(), body, `Sent “${name.trim()}” to ${title}`);
   };
+  const sendText = () => {
+    if (!text.trim()) return setBad("Write an answer first.");
+    send(wait?.match?.name ?? "answer", textAnswer(w, text.trim()), `Answered ${title}`);
+  };
 
   const left = w.step.deadline ? w.step.deadline - now : undefined;
   const when =
@@ -191,7 +248,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
   const askedAt = asked ? (now - asked.getTime() < 20 * 3600e3 ? fmtClock(asked.getTime()) : asked.toLocaleDateString("en-GB", { day: "numeric", month: "short" })) : undefined;
 
   return (
-    <article ref={article} class="ink ap-ask" aria-label={`${title}, ${KIND[on]}`}>
+    <article ref={article} class="ink ap-ask" aria-label={`${question ?? title}, ${KIND[on]}`}>
       <p class="ap-src">
         <a class="ap-link" href={`#/runs/${encodeURIComponent(run)}`}>
           <b>{w.view.index.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span>
@@ -201,7 +258,8 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
         </span>
         <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
       </p>
-      <h2>{title}</h2>
+      <h2>{question ?? title}</h2>
+      {question && question !== title && <p class="ap-node">{title}</p>}
       {on === "job" && wait?.job && (
         <p>
           Handed off as job <span class="mono">{wait.job}</span>. It wakes when the job reports back, or send its result here.
@@ -230,12 +288,38 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
               {c.label}
             </button>
           ))}
-          <button type="button" class="k-btn quiet" onClick={(e) => (open ? closeForm() : openForm(e))} aria-expanded={open}>
-            {open ? "Hide JSON" : "Send JSON…"}
-          </button>
         </div>
       )}
-      {choices.length === 0 && !open && (
+      {form0.kind === "text" && (
+        <form
+          class="ap-answer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendText();
+          }}
+        >
+          <textarea
+            aria-label={`Your answer to “${question ?? title}”`}
+            placeholder="Your answer"
+            rows={2}
+            value={text}
+            disabled={busy}
+            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                sendText();
+              }
+            }}
+          />
+          <div class="btn-row choices">
+            <button type="submit" class="k-btn primary" disabled={busy}>
+              {busy ? "Sending…" : "Send"}
+            </button>
+          </div>
+        </form>
+      )}
+      {(form0.kind === "json" || form0.kind === "signal") && !open && (
         <div class="btn-row choices">
           <button type="button" class="k-btn line" onClick={openForm}>
             {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
