@@ -113,12 +113,12 @@ describe("LibraryService on graph-engine dev", () => {
     for (const secret of ["topsecret", "Bearer", "hunter2", "me:", "sekrit"]) expect(text).not.toContain(secret);
   });
 
-  it("answers with Connect codes: a bad id, a missing workflow, a file proto JSON can't read", async () => {
+  it("answers with Connect codes: a bad id, a missing workflow, a file the protos can't carry", async () => {
     const { lib, wf } = await start();
     expect(await code(lib.getWorkflow({ id: "../etc" }))).toBe(Code.InvalidArgument);
     expect(await code(lib.getWorkflow({ id: "nope" }))).toBe(Code.NotFound);
     const { graph } = scaffold("late");
-    graph.nodes[1]!.timeout = "30m"; // a Duration proto3 JSON refuses: seconds only
+    graph.nodes[1]!.timeout = "soon"; // saved by hand: no Duration
     await lib.saveWorkflow({ id: "late", graph: fromJson(GraphSchema, scaffold("late").graph as never) });
     writeFileSync(join(wf, "late.json"), JSON.stringify(graph));
     expect(await code(lib.getWorkflow({ id: "late" }))).toBe(Code.FailedPrecondition);
