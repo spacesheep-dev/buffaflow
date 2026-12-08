@@ -18,6 +18,10 @@ commit it was measured on.
 | Tried, no gain, kept: `pending` only when it changes | answers 18.1 MB (30.0 with the limiter) | 7.4 MB (9.1); no speed change on Cloudflare | 26c27cf, e517865; pass ce65a92 |
 | Tried, not kept: `wasm-opt -Oz`; core at opt-level "s" | 226,771 bytes gzipped, first run's end 11.07 ms | 223,451, 12.35 ms; 209,808, 9.91 ms, warm 8% to 45% slower | on 3923c0e (table under "the first run") |
 | Local, not Cloudflare: index rows pushed to the index object in a For each 10,000 | 46 / 450 | 16 / 17 | 969c9c8 |
+| Speed check, 2026-12-08 15:40 UTC, local `wrangler dev` (`bench/dev.ts`), TypeScript / wasm: linear 1,000; For each 10,000 at concurrency 20; For each 1,000 under a limit of 4; first 10-step run; the same warm | | 950 / 1,008 ms; 3,790 / 4,024 ms; 1,089 / 1,086 ms; 45 / 70 ms; 31 / 46 ms | ae38f16 (3 reps; 5 new `wrangler dev` for the first run) |
+| Speed check, 2026-12-08 16:00 UTC, TypeScript engine in memory against 54fba36 (medians of 8 rounds, the two taken in turn): linear 1,000; For each 10,000; the same at concurrency 100; resume 10,001 entries | 5.58, 75.5, 61.2 ms against 4.99, 69.3, 54.4: 9 to 13% slower (ae38f16; the cause is 3b67ec1) | 5.18, 70.5, 55.6, 17.5 ms against 5.06, 70.1, 55.0, 17.7: +2.3%, +0.6%, +1.0%, -1.1% | 454dc99 |
+| The same check, Rust: native, as wasm, and through the wasm API | | native and wasm level or faster than this file's tables; the API 3 to 7% slower, the first run 3% (inside the spread) | ae38f16 |
+| Soak after 454dc99: seeds 101 and 202 × 10,000, in memory | | 0 differences | 454dc99 |
 
 Written by hand on 2026-12-08 07:46 UTC (branch `bfrust`, after the speed pass) from three programs run one after the
 other, three rounds, on the same machine:
