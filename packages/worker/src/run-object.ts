@@ -34,6 +34,21 @@ const NODE_TYPE_TTL_MS = 5 * 60_000;
 const INDEX_RETRY_MS = 1000;
 const INDEX_PUSH_EVERY_MS = 250;
 const INDEX_RETRY_MAX_MS = 60_000;
+/**
+ * A limiter slot a finished step gives back goes to this run's next step of its type, without asking the limiter, for
+ * at most this many steps or this long from when it was granted, whichever comes first. Then it goes back, so a run
+ * waiting for that type gets it (the limiter serves the longest waiting first).
+ */
+const KEEP_STEPS = 50;
+const KEEP_MS = 1000;
+
+/** A limiter slot this run holds: its lease, until when it may be kept (the limiter's say), when granted, steps served. */
+interface Slot {
+  lease: string;
+  keepUntil?: number;
+  since: number;
+  uses: number;
+}
 
 const enc = new TextEncoder();
 
@@ -92,8 +107,11 @@ export class RunObject extends DurableObject<Env> {
   /** Limiter slots to give back, per scope, and whether a send is on its way. */
   private owed = new Map<string, string[]>();
   private owedSoon = false;
-  /** Leases held by this run's steps, per scope and node type, for a release by type (the wasm core's). */
-  private leases = new Map<string, Map<string, string[]>>();
+  /** Slots held by this run's steps, per scope and node type, for a release by type (the wasm core's). */
+  private leases = new Map<string, Map<string, Slot[]>>();
+  /** Slots a finished step gave back, kept for the next step of the type until this tick ends. */
+  private kept = new Map<string, Map<string, Slot[]>>();
+  private keptSoon = false;
   private testDropOwed = 0;
   /** Per node type: the longest timeout a step of that type has in this run's graph. */
   private holds: Map<string, number> | undefined;
@@ -102,7 +120,7 @@ export class RunObject extends DurableObject<Env> {
   private pushedShape: string | undefined;
   private pushSoon = false;
   /** Where this instance's time went, for status(): calls out of the object, and ms waited for their answers. */
-  private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, index: 0, indexCalls: 0 };
+  private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, limiterKept: 0, index: 0, indexCalls: 0 };
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -237,7 +255,7 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { engine: "ts" | "wasm"; run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
+  status(): { engine: "ts" | "wasm"; run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
     return {
       engine: core().name,
       bytes: this.ctx.storage.sql.databaseSize,
@@ -640,13 +658,15 @@ export class RunObject extends DurableObject<Env> {
       async acquire(scope, nodeType) {
         // No limit for this type, and none for "*": nothing to ask. (Tests set limits on the limiter object itself.)
         if (!self.limited(nodeType)) return { ok: true, release: async () => {} };
+        const held = self.takeKept(scope, nodeType);
+        if (held) return { ok: true, release: async () => self.giveBack(scope, nodeType, held) };
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
         const owed = self.owed.get(scope);
         if (owed) self.owed.delete(scope);
         const t0 = Date.now();
         let got: Awaited<ReturnType<typeof stub.acquire>>;
         try {
-          got = await stub.acquire(nodeType, self.now(), owed, self.holdMs(nodeType));
+          got = await stub.acquire(nodeType, self.now(), owed, self.holdMs(nodeType), self.run);
         } catch (err) {
           if (owed) self.owe(scope, owed); // not told: tell it again
           throw err;
@@ -654,11 +674,11 @@ export class RunObject extends DurableObject<Env> {
         self.spent.limiter += Date.now() - t0;
         self.spent.limiterCalls++;
         if (!got.ok) return { ok: false, retryAt: got.retryAt };
-        const lease = got.lease;
+        const slot: Slot = { lease: got.lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), since: self.now(), uses: 1 };
         return {
           ok: true,
           release: async () => {
-            if (lease) self.owe(scope, [lease]);
+            if (slot.lease) self.giveBack(scope, nodeType, slot);
           },
         };
       },
@@ -758,30 +778,44 @@ export class RunObject extends DurableObject<Env> {
         }
       },
       async acquire(scope, type, count) {
+        let byType = self.leases.get(scope);
+        if (!byType) self.leases.set(scope, (byType = new Map()));
+        let holding = byType.get(type);
+        if (!holding) byType.set(type, (holding = []));
+        // Kept slots first: only what they don't cover is asked of the limiter.
+        const mine: Slot[] = [];
+        for (let slot; mine.length < count && (slot = self.takeKept(scope, type)); ) mine.push(slot);
+        holding.push(...mine);
+        const local = mine.length;
+        if (local === count) return { granted: count };
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
         const owed = self.owed.get(scope);
         if (owed) self.owed.delete(scope);
         const t0 = Date.now();
         let got: Awaited<ReturnType<typeof stub.acquireMany>>;
         try {
-          got = await stub.acquireMany(type, self.now(), owed, self.holdMs(type), count);
+          got = await stub.acquireMany(type, self.now(), owed, self.holdMs(type), count - local, self.run);
         } catch (err) {
           if (owed) self.owe(scope, owed); // not told: tell it again
+          // The kept ones taken above go back with the next ask, as the core sees none of this call's slots.
+          for (const slot of mine) {
+            const at = holding.indexOf(slot);
+            if (at >= 0) holding.splice(at, 1);
+            self.owe(scope, [slot.lease]);
+          }
           throw err;
         }
         self.spent.limiter += Date.now() - t0;
         self.spent.limiterCalls++;
-        let byType = self.leases.get(scope);
-        if (!byType) self.leases.set(scope, (byType = new Map()));
-        const held = byType.get(type);
-        if (held) held.push(...got.leases);
-        else byType.set(type, [...got.leases]);
-        return got.retryAt !== undefined ? { granted: got.granted, retryAt: got.retryAt } : { granted: got.granted };
+        const since = self.now();
+        for (const lease of got.leases) holding.push({ lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), since, uses: 1 });
+        const granted = local + got.granted;
+        return got.retryAt !== undefined ? { granted, retryAt: got.retryAt } : { granted };
       },
       release(scope, type) {
-        // The oldest lease of that type: the ones left run out no sooner than the steps still holding them need.
-        const lease = self.leases.get(scope)?.get(type)?.shift();
-        if (lease) self.owe(scope, [lease]);
+        // The oldest slot of that type: the ones left run out no sooner than the steps still holding them need.
+        const slot = self.leases.get(scope)?.get(type)?.shift();
+        if (slot) self.giveBack(scope, type, slot);
       },
       limited: this.env.ALLOW_TEST_CLOCK === "1" || this.limits.byType["*"] ? ["*"] : Object.keys(this.limits.byType),
       trace: this.env.TRACE_CONTEXT !== "0",
@@ -832,8 +866,54 @@ export class RunObject extends DurableObject<Env> {
     return this.holds.get(nodeType);
   }
 
+  /**
+   * A kept slot for the next step of this type, if one is still good: within the limiter's keepUntil (so its lease
+   * covers the step's hold time) and inside KEEP_STEPS and KEEP_MS. One that isn't goes back to the limiter.
+   */
+  private takeKept(scope: string, type: string): Slot | undefined {
+    const list = this.kept.get(scope)?.get(type);
+    const now = this.now();
+    for (let slot; list && (slot = list.shift()); ) {
+      if (this.keepable(slot, now)) {
+        slot.uses++;
+        this.spent.limiterKept++;
+        return slot;
+      }
+      this.owe(scope, [slot.lease]);
+    }
+    return undefined;
+  }
+
+  private keepable(slot: Slot, now: number): boolean {
+    return slot.keepUntil !== undefined && now < slot.keepUntil && slot.uses < KEEP_STEPS && now - slot.since < KEEP_MS;
+  }
+
+  /** A finished step's slot: kept for this run's next step of the type, or given back. Kept ones unused go back at the tick's end. */
+  private giveBack(scope: string, type: string, slot: Slot): void {
+    if (!slot.lease) return; // a type with no limit: nothing was held
+    if (!this.keepable(slot, this.now())) {
+      this.owe(scope, [slot.lease]);
+      return;
+    }
+    let byType = this.kept.get(scope);
+    if (!byType) this.kept.set(scope, (byType = new Map()));
+    const list = byType.get(type);
+    if (list) list.push(slot);
+    else byType.set(type, [slot]);
+    if (this.keptSoon) return;
+    this.keptSoon = true;
+    this.ctx.waitUntil(
+      new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
+        this.keptSoon = false;
+        for (const [sc, byType] of this.kept) for (const list of byType.values()) this.owe(sc, list.splice(0).map((s) => s.lease));
+        this.kept.clear();
+      }),
+    );
+  }
+
   /** Slots to give back: with the next acquire, or by themselves once this tick is over. */
   private owe(scope: string, leases: string[]): void {
+    if (leases.length === 0) return;
     if (this.testDropOwed > 0) {
       this.testDropOwed--;
       return;
