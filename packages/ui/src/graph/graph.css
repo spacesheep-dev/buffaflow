@@ -95,7 +95,9 @@
 
 /* controls over the canvas */
 .gc-bar,.gc-zoom,.gc-legend,.gc-mini,.gc-pop,.gc-side{cursor:default}
-.gc-bar{position:absolute;top:10px;left:10px;display:flex;gap:6px;align-items:center;z-index:3;flex-wrap:wrap;max-width:calc(100% - 20px)}
+/* a strip of the canvas's own ground, so nodes panned up pass cleanly under it (topOf in canvas.tsx keeps 48 px clear) */
+.gc-bar{position:absolute;top:0;left:0;right:0;min-height:48px;box-sizing:border-box;padding:10px;display:flex;gap:6px;align-items:center;z-index:3;flex-wrap:wrap;background:var(--bg);border-bottom:1px solid var(--line-soft)}
+.gc:focus-visible .gc-bar{top:2px;left:2px;right:2px} /* the canvas's ring stays whole above it */
 .gc-bar .btn{box-shadow:var(--shadow)}
 .gc-bar .note{font-size:12px;color:var(--text-subtle);padding:0 4px}
 .gc-bar .note.bad{color:var(--bad-text);font-weight:600}
