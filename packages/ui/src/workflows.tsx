@@ -333,11 +333,11 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
     // a new one's first save gives it its name; after that, no name keeps it
     const back = await client.saveWorkflow(id, g, p.fresh ? p.freshName : undefined);
     setSaved({ at: Date.now(), graph: g });
+    wf.reload();
     if (p.fresh) {
       // made: from here on it's the workflow's own page, and the list has it
       setUnsaved(false);
       p.go(`#/workflows/${encodeURIComponent(id)}`, true);
-      wf.reload();
     }
     setSaid(back.length ? `Saved, with ${back.length} ${back.length === 1 ? "problem" : "problems"} to fix` : "Saved");
     return back;
@@ -360,7 +360,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
         ) : (
           <StartScreen
             client={client}
-            wf={wf.data}
+            wf={saved?.graph && saved.at > wf.data.updatedAt ? { ...wf.data, graph: saved.graph } : wf.data}
             name={name}
             types={types}
             runs={runs.data}
