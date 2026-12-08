@@ -237,12 +237,14 @@ pub fn deep_equal(a: &Value, b: &Value) -> bool {
 
 /// A signal matches when every key of `where` is in the payload with a deeply equal value.
 pub fn contains(payload: Option<&Value>, wher: Option<&Value>) -> bool {
-    let Some(Value::Object(w)) = wher else { return true };
-    if w.is_empty() {
-        return true;
+    let has = |k: &str, v: &Value| matches!(payload, Some(Value::Object(p)) if p.get(k).is_some_and(|x| deep_equal(x, v)));
+    match wher {
+        Some(Value::Object(w)) => w.iter().all(|(k, v)| has(k, v)),
+        // Not the contract's shape, but JS walks these too (`for k in where`): a list by its indexes, a text by its letters.
+        Some(Value::Array(w)) => w.iter().enumerate().all(|(i, v)| has(&i.to_string(), v)),
+        Some(Value::String(w)) => w.encode_utf16().enumerate().all(|(i, c)| has(&i.to_string(), &String::from_utf16(&[c]).map_or(Value::Null, Value::String))),
+        _ => true,
     }
-    let Some(Value::Object(p)) = payload else { return false };
-    w.iter().all(|(k, v)| p.get(k).is_some_and(|x| deep_equal(x, v)))
 }
 
 pub fn is_blob_ref(v: &Value) -> bool {

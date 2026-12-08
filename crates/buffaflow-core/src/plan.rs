@@ -405,16 +405,18 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
     let mut queue = vec![events[0]];
     let mut qi = 0;
     while qi < queue.len() {
-        let p = plan.nodes[queue[qi]].clone();
+        let at = queue[qi];
         qi += 1;
-        if p.flow == Some(Flow::Collect) && p.chain.is_empty() {
-            fail!("Collect {} must be inside a For each", p.id);
+        let exec = std::mem::take(&mut plan.nodes[at].exec); // held aside while its targets are written; back below
+        let (id, flow, own) = (plan.nodes[at].id.clone(), plan.nodes[at].flow, plan.nodes[at].chain.clone());
+        if flow == Some(Flow::Collect) && own.is_empty() {
+            fail!("Collect {} must be inside a For each", id);
         }
-        for (port, list) in &p.exec {
-            let mut chain = p.chain.clone();
-            if p.flow == Some(Flow::ForEach) && port == "each" {
-                chain.push(p.id.clone());
-            } else if p.flow == Some(Flow::Collect) && port == "then" {
+        for (port, list) in &exec {
+            let mut chain = own.clone();
+            if flow == Some(Flow::ForEach) && port == "each" {
+                chain.push(id.clone());
+            } else if flow == Some(Flow::Collect) && port == "then" {
                 chain.pop();
             }
             for t in list {
@@ -428,6 +430,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
                 }
             }
         }
+        plan.nodes[at].exec = exec;
     }
     for i in 0..plan.nodes.len() {
         if plan.nodes[i].flow == Some(Flow::Collect) && plan.nodes[i].reachable {

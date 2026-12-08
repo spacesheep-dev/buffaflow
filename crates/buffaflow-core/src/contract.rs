@@ -151,7 +151,7 @@ pub enum Then {
 }
 
 /// One journal entry. Its JSON is journal format 1, keys in the contract's order (the TypeScript core's `entryLine`).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Entry {
     pub seq: u64,
     pub at: f64,
@@ -159,9 +159,32 @@ pub struct Entry {
     pub body: Body,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Body {
+/// Read by hand: serde reads an enum tagged inside ("type") by buffering the whole entry, twice under `flatten`, and
+/// a replay is all reads. So the tag is taken out first and the rest is read as the variant, with nothing buffered.
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut all = serde_json::Map::deserialize(d)?;
+        let seq = all.remove("seq").and_then(|v| v.as_u64()).ok_or_else(|| D::Error::missing_field("seq"))?;
+        let at = all.remove("at").and_then(|v| v.as_f64()).ok_or_else(|| D::Error::missing_field("at"))?;
+        let Some(Value::String(tag)) = all.remove("type") else { return Err(D::Error::missing_field("type")) };
+        let body = BodyRead::deserialize(Value::Object([(tag, Value::Object(all))].into_iter().collect())).map_err(D::Error::custom)?;
+        Ok(Entry { seq, at, body })
+    }
+}
+
+/// The entry types, once: written with the tag inside (`Body`), read with it outside (`BodyRead`, for `Entry` above).
+macro_rules! bodies {
+    ($($variants:tt)*) => {
+        #[derive(Clone, Debug, Serialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        pub enum Body { $($variants)* }
+        #[derive(Deserialize)]
+        #[serde(remote = "Body", rename_all = "snake_case")]
+        enum BodyRead { $($variants)* }
+    };
+}
+bodies! {
     RunStarted {
         format: u32,
         run: String,
