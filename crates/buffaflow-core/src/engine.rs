@@ -752,6 +752,7 @@ impl Engine {
             scope: ctx.st.scope.clone(),
             actor: ctx.st.actor.clone(),
             resume: s.resume.as_deref().cloned(),
+            trace: ctx.st.trace.clone(),
         };
         self.calls_made += 1;
         ctx.rt.inflight.insert(s.id.to_string(), (s.run_seq, self.calls_made));
@@ -1255,7 +1256,7 @@ impl Engine {
                     run: run.clone(),
                     scope: req.scope.clone(),
                     workflow: req.workflow.clone().filter(|w| !w.is_empty()),
-                    trace: None,
+                    trace: req.trace,
                     graph: Rc::new(req.graph),
                     input: stored,
                     start_key: req.start_key,
@@ -1351,24 +1352,63 @@ impl Engine {
     }
 
     /// The answer to a `run_step` that returned None. A stale one (its attempt timed out, the run ended) is dropped.
-    pub fn answer(&mut self, run: &str, step: &str, run_seq: u64, mut result: Value) -> Result<()> {
-        js_normalise(&mut result);
+    pub fn answer(&mut self, run: &str, step: &str, run_seq: u64, result: Value) -> Result<()> {
+        self.answer_all(run, vec![(step.to_string(), run_seq, result)])
+    }
+
+    /// Answers that came together: journaled in one append, in the order given (the order their steps started), as
+    /// the answers a host gives at once are.
+    pub fn answer_all(&mut self, run: &str, mut answers: Vec<(String, u64, Value)>) -> Result<()> {
+        if self.parked.contains_key(run) {
+            return Err(Error::Parked);
+        }
+        answers.iter_mut().for_each(|a| js_normalise(&mut a.2));
         let mut rt = self.take_runtime(run);
-        let held = rt.held.iter().position(|h| h.0 == step && h.1 == run_seq).map(|i| rt.held.remove(i).2);
+        let mut slots = Vec::new();
+        for (step, run_seq, _) in &answers {
+            if let Some(i) = rt.held.iter().position(|h| h.0 == *step && h.1 == *run_seq) {
+                slots.push(rt.held.remove(i).2);
+            }
+        }
         let scope = rt.st.as_ref().map(|st| st.scope.clone()).unwrap_or_default();
         self.keep_runtime(run, rt);
-        self.release(&scope, held.as_slice());
-        let res = self.transact(run, false, &mut |eng, ctx| ctx.map_or(Ok(()), |ctx| eng.handle_result(ctx, step, run_seq, &result)));
+        self.release(&scope, &slots);
+        let res = self.transact(run, false, &mut |eng, ctx| {
+            let Some(ctx) = ctx else { return Ok(()) };
+            answers.iter().try_for_each(|(step, run_seq, result)| eng.handle_result(ctx, step, *run_seq, result))
+        });
         if let (Err(Error::Parked), Some(parked)) = (&res, self.parked.get_mut(run)) {
-            parked.flown.push((step.to_string(), run_seq));
+            parked.flown.extend(answers.iter().map(|a| (a.0.clone(), a.1)));
         }
         if let Some(rt) = self.runtimes.get_mut(run) {
-            if rt.inflight.get(step).is_some_and(|f| f.0 == run_seq) {
-                rt.inflight.remove(step);
+            for (step, run_seq, _) in &answers {
+                if rt.inflight.get(step).is_some_and(|f| f.0 == *run_seq) {
+                    rt.inflight.remove(step);
+                }
             }
         }
         let drained = self.drain();
         res.and(drained)
+    }
+
+    /// Is this engine still waiting for the host's answer to this call?
+    pub fn in_flight(&self, run: &str, step: &str, run_seq: u64) -> bool {
+        let of = |rt: &Runtime| rt.inflight.get(step).is_some_and(|f| f.0 == run_seq);
+        self.parked.get(run).map(|p| &p.ctx.rt).or(self.runtimes.get(run)).is_some_and(of) && !self.parked.get(run).is_some_and(|p| p.flown.iter().any(|f| f.0 == step && f.1 == run_seq))
+    }
+
+    /// The limiter slots held by calls the host hasn't answered: step, node type.
+    pub fn held(&self, run: &str) -> Vec<(String, String)> {
+        self.parked.get(run).map(|p| &p.ctx.rt).or(self.runtimes.get(run)).map_or(vec![], |rt| rt.held.iter().map(|h| (h.0.clone(), h.2.clone())).collect())
+    }
+
+    /// The run's index row from its journal alone (after a crash the stored row may be behind). None: no such run.
+    pub fn index_row(&mut self, run: &str) -> Result<Option<RunIndexRow>> {
+        let mut rt = self.take_runtime(run);
+        let loaded = self.load(run, &mut rt, true);
+        let row = rt.st.as_ref().map(|st| st.index_row());
+        self.keep_runtime(run, rt);
+        loaded.map(|_| row)
     }
 
     pub fn retry_step(&mut self, run: &str, step: &str, actor: Option<Value>) -> Result<()> {

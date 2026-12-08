@@ -146,7 +146,7 @@ fn cmd_run(args: &Args, color: bool) -> Result<i32, Failed> {
     let scope = args.flag("scope").unwrap_or("local").to_string();
     app.host.learn(&graph, Some(&scope), None);
     // The run's id isn't known until it starts: its entries are kept, and printed once it is.
-    let req = StartRequest { scope, workflow: args.flag("workflow").map(String::from), graph, input: Some(input), start_key: args.flag("start-key").map(String::from), actor: None };
+    let req = StartRequest { scope, workflow: args.flag("workflow").map(String::from), graph, input: Some(input), start_key: args.flag("start-key").map(String::from), actor: None, trace: None };
     let started = app.start_printing(req, !quiet)?;
     if started.existing && !quiet {
         println!("start key {:?} is {}'s already: not started again", args.flag("start-key").unwrap_or(""), started.run);

@@ -141,6 +141,9 @@ pub struct StepRequest {
     pub actor: Option<Value>,
     #[serde(default, skip_serializing_if = "no")]
     pub resume: Option<Resume>,
+    /// The run's trace context, when it has one: a host makes its step's span a child of it.
+    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
+    pub trace: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -569,6 +572,9 @@ pub struct StartRequest {
     pub start_key: Option<String>,
     #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
     pub actor: Option<Value>,
+    /// The run's W3C trace context ({traceparent, tracestate?}), written in run_started as given.
+    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
+    pub trace: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

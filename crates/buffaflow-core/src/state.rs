@@ -228,6 +228,8 @@ pub struct RunState {
     pub input: Value,
     pub start_key: Option<String>,
     pub actor: Option<Value>,
+    /// The run's trace context, as run_started has it.
+    pub trace: Option<Value>,
     pub node_types: Obj,
     pub plan: Rc<Plan>,
     pub seq: u64,
@@ -561,7 +563,7 @@ impl RunState {
 }
 
 pub fn apply(state: &mut Option<Box<RunState>>, e: &Entry, node_types: NodeTypes) -> Result<()> {
-    if let Body::RunStarted { format, run, scope, workflow, graph, input, start_key, actor, node_types: seen, .. } = &e.body {
+    if let Body::RunStarted { format, run, scope, workflow, graph, input, start_key, actor, trace, node_types: seen, .. } = &e.body {
         if *format > JOURNAL_FORMAT {
             return Err(Error::Invalid(format!("journal of {run} is format {format}; this engine reads up to {JOURNAL_FORMAT}")));
         }
@@ -573,6 +575,7 @@ pub fn apply(state: &mut Option<Box<RunState>>, e: &Entry, node_types: NodeTypes
             input: input.clone(),
             start_key: start_key.clone(),
             actor: actor.clone(),
+            trace: trace.clone(),
             node_types: seen.clone(),
             plan: Rc::new(compile(graph, node_types)),
             seq: e.seq,

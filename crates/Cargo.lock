@@ -63,6 +63,7 @@ version = "0.0.0"
 dependencies = [
  "buffaflow-core",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

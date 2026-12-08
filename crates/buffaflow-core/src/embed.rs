@@ -42,7 +42,7 @@ pub fn run_once(graph: &Value, input: Option<Value>, node_types: Option<&Value>,
     let backend = MemoryBackend::new(None);
     let asked: Asked = Default::default();
     let mut engine = Engine::new(backend.deps(LaterHost { types: node_types.cloned(), asked: asked.clone() }), Options::default());
-    let run = engine.start(StartRequest { scope: "embed".into(), workflow: None, graph: graph.clone(), input, start_key: None, actor: None })?.run;
+    let run = engine.start(StartRequest { scope: "embed".into(), workflow: None, graph: graph.clone(), input, start_key: None, actor: None, trace: None })?.run;
     let mut status = String::new();
     for _guard in 0..1_000_000 {
         let next = asked.borrow_mut().pop_front();

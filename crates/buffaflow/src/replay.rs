@@ -297,6 +297,7 @@ fn attempt(journal: &Journal, resolved: &[Value], host_file: Option<&Value>, lat
         input: Some(first["input"].clone()).filter(|i| !i.is_null()),
         start_key: text(&first["startKey"]),
         actor: first.get("actor").cloned(),
+        trace: first.get("trace").cloned(),
     };
     let mut failure = engine.start(start).err();
     while failure.is_none() {

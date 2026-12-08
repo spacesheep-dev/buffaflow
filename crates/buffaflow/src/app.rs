@@ -544,6 +544,7 @@ impl App {
             input: body.get("input").cloned(),
             start_key: body.get("startKey").filter(|k| !k.is_null()).map(|k| name_of(Some(k), "startKey")).transpose()?,
             actor: body.get("actor").cloned(),
+            trace: None,
         };
         self.host.learn(&req.graph, Some(&req.scope), req.actor.as_ref());
         let started = self.engine.start(req)?;

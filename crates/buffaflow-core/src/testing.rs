@@ -175,6 +175,7 @@ pub fn run_fixture_with(name: &str, graph: &Value, file: &Value, store: Option<R
         input: Some(file.get("input").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}))),
         start_key: text(file, "startKey"),
         actor: file.get("actor").cloned(),
+        trace: None,
     };
     let mut started = None;
     around(&mut engine, &make, lim, &scope, &run, &mut |engine| {
