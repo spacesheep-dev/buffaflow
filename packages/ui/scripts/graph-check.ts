@@ -562,6 +562,16 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.locator(".gc-zoom .btn", { hasText: "Fit" }).tap();
   check("phone: Fit shows the whole graph", await allInView(page));
   check("phone: after Fit the zoom bar covers no node", (await covered(page)).length === 0, (await covered(page)).join(", "));
+  // a workflow placed on a wider screen: opened readable its steps are cut at the side, so it opens whole
+  await open(page, "graph=demo&placed=1&mode=edit&theme=light");
+  check("phone: a graph placed on a wide screen opens whole, with no tap on Fit", await allInView(page), await page.locator(".gc-zoom .pct").innerText());
+  check("phone: opened whole, the zoom bar covers no node", (await covered(page)).length === 0, (await covered(page)).join(", "));
+  for (let i = 0; i < 6; i++) await page.locator('.gc-zoom .btn[aria-label="Zoom in"]').tap();
+  const zoomedIn = !(await allInView(page));
+  await page.setViewportSize({ width: 700, height: 390 });
+  await page.waitForTimeout(400);
+  check("phone: turned, it is whole again, wherever it had been moved to", zoomedIn && (await allInView(page)), `zoomed in first: ${zoomedIn}, ${await page.locator(".gc-zoom .pct").innerText()}`);
+  await page.setViewportSize({ width: 390, height: 844 });
   await open(page, "graph=demo&mode=edit&theme=light");
   const t0 = await tf(page);
   const cdp = await ctx.newCDPSession(page);

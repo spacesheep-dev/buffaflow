@@ -1,0 +1,71 @@
+// Stills of what a phone gets of a workflow made on a wide screen: the Workflows cards with long ids beside their
+// names, and the view-only graph of a workflow whose steps were placed in a row. 390 and 1440 wide, light and dark.
+//
+//   node scripts/stills-phone.ts [outDir]   (run `pnpm build` first; starts the mock on a free port)
+import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
+import { mkdirSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Page } from "playwright-core";
+import { libraryOverConnect } from "../src/library-client.ts";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const out = process.argv[2] ?? join(tmpdir(), "buffaflow-phone");
+mkdirSync(out, { recursive: true });
+const CHROME = process.env.CHROME ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1155/chrome-mac/headless_shell");
+
+const port = await new Promise<number>((ok) => {
+  const probe = createServer().listen(0, () => {
+    const p = (probe.address() as AddressInfo).port;
+    probe.close(() => ok(p));
+  });
+});
+const mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
+await new Promise<void>((ok) => mock.stdout!.once("data", () => ok()));
+const origin = `http://localhost:${port}`;
+
+// two workflows as a desktop saves them: a name that isn't the id, and every step placed, five in a row
+const lib = libraryOverConnect(origin);
+const graph = (await lib.getWorkflow((await lib.listWorkflows())[0]!.id)).graph;
+graph.nodes.slice(0, 5).forEach((n, i) => (n.at = { x: i * 280, y: 0 }));
+graph.nodes.slice(5).forEach((n, i) => (n.at = { x: i * 280, y: 260 }));
+const MADE = [
+  ["task-triage-weekly-digest-for-the-platform-team", "Weekly digest for the platform team"],
+  ["e2e-phone-1765210000000-archive-and-restore", "Archive and restore"],
+] as const;
+for (const [id, name] of MADE) await lib.saveWorkflow(id, graph, name);
+
+const browser = await chromium.launch({ executablePath: CHROME });
+const shots: string[] = [];
+const has = (page: Page, sel: string) => page.waitForFunction((s) => !!document.querySelector("buffaflow-app")?.shadowRoot?.querySelector(s), sel, { timeout: 30000 });
+
+try {
+  for (const theme of ["light", "dark"] as const) {
+    for (const width of [390, 1440]) {
+      const ctx = await browser.newContext({ viewport: { width, height: width > 600 ? 900 : 844 }, deviceScaleFactor: 2, colorScheme: theme, hasTouch: width < 600, isMobile: width < 600 });
+      const page = await ctx.newPage();
+      const shot = async (name: string) => {
+        const file = join(out, `${name}-${width}-${theme}.png`);
+        await page.screenshot({ path: file });
+        shots.push(file);
+      };
+      await page.goto(`${origin}/?theme=${theme}&base=${encodeURIComponent(origin)}#/workflows`);
+      await has(page, ".ap-wf");
+      await page.locator(".ap-wf", { hasText: MADE[0][1] }).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      await shot("cards");
+      await page.goto(`${origin}/?theme=${theme}&base=${encodeURIComponent(origin)}#/workflows/${MADE[0][0]}`);
+      await has(page, ".gc .gn");
+      await page.locator(".ed-canvas").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      await shot("graph");
+      await ctx.close();
+    }
+  }
+} finally {
+  await browser.close();
+  mock.kill();
+}
+console.log(shots.join("\n"));

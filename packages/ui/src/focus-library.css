@@ -68,6 +68,8 @@
 .st-cli code { font-family: var(--font-mono); color: var(--brand-ink); display: block; max-width: 100%; margin-top: 4px; overflow-wrap: anywhere; user-select: all; }
 
 @container (max-width: 640px) {
+  /* a narrow card: the id on its own line under the title, cut with its whole text in its title; the title has the width */
+  .ap-wf-top { flex-direction: column; align-items: stretch; gap: 2px; }
   .ap-wfs { padding: 0 16px; grid-template-columns: minmax(0, 1fr); }
   .ed { padding: 16px; grid-template-columns: minmax(0, 1fr); }
   .ed-left { max-height: none; }

@@ -281,7 +281,7 @@ function WorkflowCard({ w, graph, types, now, busy, onArchive }: { w: WorkflowSu
           </a>
         </h2>
         {/* the id only when it says something the name doesn't: a catalog that names each workflow by its id shows it once */}
-        {w.name && w.name !== w.id && <span class="mono k-meta">{w.id}</span>}
+        {w.name && w.name !== w.id && <span class="mono k-meta" title={w.id}>{w.id}</span>}
       </div>
       {order?.trigger && <p class="ap-trig">{startsLine(order.trigger)}</p>}
       {strip.length > 0 && (

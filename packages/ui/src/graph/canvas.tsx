@@ -272,6 +272,10 @@ export function GraphCanvas(p: GraphCanvasProps) {
   /** Above and below, where the wires that go round a row run. */
   const PAD_Y = 30;
   /** The whole graph in view, however small that makes it: the Fit button and F. */
+  /** A phone that was given "edit" can only look: the graph opens whole, and is whole again when the phone is turned. */
+  const wholeRef = useRef(false);
+  wholeRef.current = !!p.phone && p.mode === "edit";
+  const lastW = useRef(0);
   const fit = useCallback(() => {
     const el = root.current;
     if (!el || !el.clientWidth) return;
@@ -295,6 +299,10 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const b = v.bounds;
     const w = widthOf(el);
     const h = heightOf(el);
+    // a phone's look at a workflow placed on a wider screen: readable, its steps would be cut at the side with
+    // nothing to say so, so it opens whole, as the Fit button gives it. One laid out for this screen (a single
+    // column) fits the width and opens readable at its start, as below.
+    if (wholeRef.current && b.w * READABLE_K > w - 48 + 0.5) return fit();
     // the margin gives way before the size does: a graph that fits readable within a narrow margin (the side panel
     // open beside three columns) is shown whole, not panned with a column under the panel
     const pad = b.w * READABLE_K <= w - 48 ? Math.min(padOf(el), Math.max(24, (w - b.w * READABLE_K) / 2)) : padOf(el);
@@ -356,6 +364,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
       placeMini();
       const pad = padOf(el);
       setRoom((r) => r ?? { w: (widthOf(el) - pad * 2) / READABLE_K, h: (heightOf(el) - PAD_Y * 2) / READABLE_K });
+      // a turned phone (its width changes) shows the whole graph again, wherever it had been moved to
+      if (wholeRef.current && lastW.current && lastW.current !== el.clientWidth) moved.current = false;
+      lastW.current = el.clientWidth;
       if (moved.current) paint();
       else home();
     };
