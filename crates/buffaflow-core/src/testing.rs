@@ -126,48 +126,83 @@ pub fn run_fixture(name: &str, graph: &Value, file: &Value) -> Result<FixtureRun
 
 /// The same run with its journal in `store` (None: memory), so any store is held to the same goldens.
 pub fn run_fixture_on(name: &str, graph: &Value, file: &Value, store: Option<Rc<dyn Store>>) -> Result<FixtureRun> {
+    run_fixture_with(name, graph, file, store, &|l| Box::new(l), &|engine, _, _, _, _, call| call(engine))
+}
+
+struct OneRun(String);
+impl Ids for OneRun {
+    fn run(&self) -> String {
+        self.0.clone()
+    }
+}
+
+/// Every change call of a fixture goes through one of these: (engine, a new engine over the same backend, the
+/// backend's limiter, scope, run, the call).
+pub type Around<'a> = &'a dyn Fn(&mut Engine, &dyn Fn() -> Engine, Option<&crate::memory::MemoryLimiter>, &str, &str, &mut dyn FnMut(&mut Engine) -> Result<()>) -> Result<()>;
+
+/// The same run with the engine's limiter made from the backend's by `limiter`, and every change call made through
+/// `around`: for a limiter the engine can't ask inside a call (tests/limiter_asks.rs).
+pub fn run_fixture_with(name: &str, graph: &Value, file: &Value, store: Option<Rc<dyn Store>>, limiter: &dyn Fn(Rc<crate::memory::MemoryLimiter>) -> Box<dyn Limiter>, around: Around) -> Result<FixtureRun> {
     let backend = MemoryBackend::new(file.get("limits").cloned());
     let host = Rc::new(CannedHost::new(file.clone()));
-    let make = || Engine::new(backend.deps_on(host.clone(), store.clone()), Options::default());
+    // A fixture starts one run: the backend's first id.
+    let run = backend.ids.run();
+    let make = || {
+        let mut deps = backend.deps_on(host.clone(), store.clone());
+        deps.limiter = backend.limiter.clone().map(limiter);
+        // A start that is made again (its limiter slots were refused) is the same run.
+        deps.ids = Box::new(OneRun(run.clone()));
+        Engine::new(deps, Options::default())
+    };
     let mut engine = make();
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(String::from);
+    let scope = text(file, "scope").unwrap_or("space_test".into());
+    let lim = backend.limiter.as_deref();
     let fire = |engine: &mut Engine, until: f64| -> Result<()> {
         for _guard in 0..100_000 {
             let Some((_, at)) = backend.timer.next().filter(|next| next.1 <= until) else { break };
             backend.clock.set(at);
-            backend.timer.take(backend.clock.now()).iter().try_for_each(|due| engine.wake(due))?;
+            for due in backend.timer.take(backend.clock.now()) {
+                around(engine, &make, lim, &scope, &due, &mut |engine| engine.wake(&due))?;
+            }
         }
         Ok(())
     };
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(String::from);
-    let run = engine
-        .start(StartRequest {
-            scope: text(file, "scope").unwrap_or("space_test".into()),
-            workflow: Some(text(file, "workflow").unwrap_or(name.into())),
-            graph: graph.clone(),
-            input: Some(file.get("input").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}))),
-            start_key: text(file, "startKey"),
-            actor: file.get("actor").cloned(),
-        })?
-        .run;
+    let req = StartRequest {
+        scope: scope.clone(),
+        workflow: Some(text(file, "workflow").unwrap_or(name.into())),
+        graph: graph.clone(),
+        input: Some(file.get("input").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}))),
+        start_key: text(file, "startKey"),
+        actor: file.get("actor").cloned(),
+    };
+    let mut started = None;
+    around(&mut engine, &make, lim, &scope, &run, &mut |engine| {
+        started = Some(engine.start(req.clone())?.run);
+        Ok(())
+    })?;
+    // A start that parked gave no answer: the run is the one it was to make.
+    let run = started.unwrap_or_else(|| run.clone());
     for item in file.get("script").and_then(Value::as_array).into_iter().flatten() {
         if let Some(signal) = item.get("signal") {
-            engine.signal(&run, serde_json::from_value(signal.clone()).map_err(|e| Error::Invalid(e.to_string()))?)?;
+            let signal: Signal = serde_json::from_value(signal.clone()).map_err(|e| Error::Invalid(e.to_string()))?;
+            around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.signal(&run, signal.clone()))?;
         } else if let Some(advance) = item.get("advance") {
             let ms = advance.as_str().and_then(duration_ms).ok_or_else(|| Error::Invalid(format!("{name}: bad advance {advance}")))?;
             let target = backend.clock.0.get() + ms;
             fire(&mut engine, target)?;
             backend.clock.set(target);
         } else if let Some(reason) = text(item, "cancel") {
-            engine.cancel(&run, &reason)?;
+            around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.cancel(&run, &reason))?;
         } else if let Some(step) = text(item, "retryStep") {
-            engine.retry_step(&run, &step, None)?;
+            around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.retry_step(&run, &step, None))?;
         } else if let Some(node) = text(item, "resetToNode") {
-            engine.reset_to_node(&run, &node, None)?;
+            around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.reset_to_node(&run, &node, None))?;
         } else if item.get("restart").is_some() {
             engine = make();
-            engine.wake(&run)?;
+            around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.wake(&run))?;
         } else if item.get("wake").is_some() {
-            engine.wake(&run)?;
+            around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.wake(&run))?;
         }
     }
     fire(&mut engine, f64::MAX)?;

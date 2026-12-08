@@ -672,6 +672,13 @@ pub trait Limiter {
     /// Ok: a slot, given back with `release`. Err: the time to try again.
     fn acquire(&self, scope: &str, node_type: &str) -> std::result::Result<(), f64>;
     fn release(&self, scope: &str, node_type: &str);
+    /// True: this limiter can't answer inside a call (it is another process, asked with an await). The engine then
+    /// never calls `acquire` for the type: it works its transaction out as if each slot were given, writes nothing,
+    /// and the call ends with `Error::Parked`. The caller gets the slots (`Engine::asked`) and says what it got
+    /// (`Engine::grant`). `release` is still called for every slot given back.
+    fn asks(&self, _scope: &str, _node_type: &str) -> bool {
+        false
+    }
 }
 
 pub trait Ids {

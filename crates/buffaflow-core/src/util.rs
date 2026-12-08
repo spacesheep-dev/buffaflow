@@ -20,6 +20,9 @@ pub enum Error {
         actual: u64,
     },
     Store(String),
+    /// The call's transaction is worked out but not written: it took limiter slots the limiter couldn't give inside
+    /// the call (`Limiter::asks`). `Engine::asked` says which; `Engine::grant` writes it, or says to call again.
+    Parked,
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -29,6 +32,7 @@ impl Error {
             Error::NotFound(_) => "not_found",
             Error::Invalid(_) => "invalid",
             Error::Conflict(_) | Error::JournalConflict { .. } => "conflict",
+            Error::Parked => "busy",
             Error::Store(_) => "internal",
         }
     }
@@ -37,6 +41,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NotFound(m) | Error::Invalid(m) | Error::Conflict(m) | Error::Store(m) => f.write_str(m),
+            Error::Parked => f.write_str("the run's last call is waiting for its limiter slots"),
             Error::JournalConflict { run, expected, actual } => write!(f, "journal of {run} is at {actual}, not {expected}"),
         }
     }

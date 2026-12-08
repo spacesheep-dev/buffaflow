@@ -244,6 +244,9 @@ impl<T: Limiter> Limiter for Rc<T> {
     fn release(&self, scope: &str, node_type: &str) {
         (**self).release(scope, node_type)
     }
+    fn asks(&self, scope: &str, node_type: &str) -> bool {
+        (**self).asks(scope, node_type)
+    }
 }
 impl<T: Ids> Ids for Rc<T> {
     fn run(&self) -> String {

@@ -62,6 +62,7 @@ impl<K: Hash + Eq + Clone, V: Clone> Lately<K, V> {
     }
 }
 
+#[derive(Clone)]
 struct Call {
     id: u64,
     step: String,
@@ -89,6 +90,11 @@ struct Runtime {
     /// Just replayed from the store: the index row and the job cancels may not have landed before a crash.
     cold: bool,
     index_stale: bool,
+    /// What the caller said of the slots a parked transaction asked for, by node type: how many of them are still to
+    /// be used, and the time to try again if the limiter refused the one after them.
+    grants: Vec<(String, u32, Option<f64>)>,
+    /// The time of a transaction that is being worked out again with its `grants`.
+    now: Option<f64>,
 }
 
 struct Ctx {
@@ -102,6 +108,8 @@ struct Ctx {
     shared: Vec<(String, Value)>,
     cancels: Vec<Cancel>,
     acquired: Vec<String>,
+    /// Slots taken as given from a limiter that answers after the call (`Limiter::asks`), in the order taken.
+    asked: Vec<String>,
     refused: FastSet<String>,
     finished: FastSet<String>,
     progress: bool,
@@ -121,6 +129,14 @@ struct Resolved {
     error: Option<String>,
 }
 
+struct Parked {
+    ctx: Ctx,
+    /// The call whose answer it journals (`Engine::answer`): no longer in flight once it is written.
+    flown: Vec<(String, u64)>,
+    /// The answers that came at once which it journals: worked out again from these if a slot is refused.
+    batch: Option<Vec<(Call, Value)>>,
+}
+
 pub struct Engine {
     d: Deps,
     o: Options,
@@ -130,6 +146,8 @@ pub struct Engine {
     lately: Lately<(String, u64), Rc<Value>>,
     launches: VecDeque<(String, Vec<Call>, Vec<Cancel>)>,
     calls_made: u64,
+    /// Transactions worked out and not written, by run: each waits for `grant`.
+    parked: FastMap<String, Parked>,
 }
 
 fn needs_blob(v: &Value) -> bool {
@@ -148,7 +166,7 @@ fn ended(ctx: &Ctx) -> bool {
 
 impl Engine {
     pub fn new(deps: Deps, options: Options) -> Engine {
-        Engine { d: deps, o: options, runtimes: Default::default(), blobs: Lately::new(64), lately: Lately::new(256), launches: VecDeque::new(), calls_made: 0 }
+        Engine { d: deps, o: options, runtimes: Default::default(), blobs: Lately::new(64), lately: Lately::new(256), launches: VecDeque::new(), calls_made: 0, parked: Default::default() }
     }
 
     // ---------- blobs ----------
@@ -293,6 +311,19 @@ impl Engine {
 
     /// Write what the transaction decided. Err: the append failed (nothing written). Ok(Some): a later write failed.
     fn commit(&mut self, ctx: &mut Ctx) -> Result<Option<Error>> {
+        if !ctx.asked.is_empty() {
+            return Err(Error::Parked);
+        }
+        self.write(ctx)
+    }
+    /// Slots the caller got for a transaction and it didn't use go back; its time is no longer kept.
+    fn drop_grants(&self, ctx: &mut Ctx) {
+        let spare: Vec<String> = std::mem::take(&mut ctx.rt.grants).into_iter().flat_map(|(ty, left, _)| std::iter::repeat_n(ty, left as usize)).collect();
+        self.release(&ctx.st.scope, &spare);
+        ctx.rt.now = None;
+    }
+    fn write(&mut self, ctx: &mut Ctx) -> Result<Option<Error>> {
+        self.drop_grants(ctx);
         if let Some(first) = ctx.out.first() {
             self.d.store.append(&ctx.run, &ctx.out, first.seq - 1)?;
         }
@@ -343,6 +374,7 @@ impl Engine {
         }
         self.release(&ctx.st.scope, &ctx.acquired);
         ctx.acquired.clear();
+        ctx.asked.clear();
     }
 
     /// The journal's cap: a run whose journal has reached it fails here, at the end of the transaction that reached it.
@@ -360,15 +392,16 @@ impl Engine {
         (st.ready.compact(), st.open_steps.compact(), st.waiting.compact(), st.timed.compact(), st.joins.compact(), st.signals.compact());
         Ctx {
             run: run.to_string(),
-            rt,
             st,
-            now: self.d.clock.now(),
+            now: rt.now.unwrap_or_else(|| self.d.clock.now()),
+            rt,
             out: vec![],
             calls: vec![],
             closers: vec![],
             shared: vec![],
             cancels: vec![],
             acquired: vec![],
+            asked: vec![],
             refused: FastSet::default(),
             finished: FastSet::default(),
             progress: false,
@@ -393,6 +426,9 @@ impl Engine {
 
     /// One transaction: the state, `f` (which emits entries), the walk, one append.
     fn transact<R>(&mut self, run: &str, fresh: bool, f: &mut dyn FnMut(&mut Engine, Option<&mut Ctx>) -> Result<R>) -> Result<R> {
+        if self.parked.contains_key(run) {
+            return Err(Error::Parked);
+        }
         let mut rt = self.take_runtime(run);
         for attempt in 0.. {
             if let Err(e) = self.load(run, &mut rt, fresh || attempt > 0) {
@@ -402,6 +438,13 @@ impl Engine {
             let Some(st) = rt.st.take() else { break };
             let mut ctx = self.new_ctx(run, rt, st);
             let done = f(self, Some(&mut ctx)).and_then(|r| Ok((r, self.finish(&mut ctx, true)?)));
+            if matches!(done, Err(Error::Parked)) {
+                self.parked.insert(run.to_string(), Parked { ctx, flown: vec![], batch: None });
+                return Err(Error::Parked);
+            }
+            if matches!(&done, Err(e) if !matches!(e, Error::JournalConflict { .. }) || attempt >= 5) {
+                self.drop_grants(&mut ctx);
+            }
             rt = self.settle_ctx(ctx, done.is_ok());
             match done {
                 Ok((r, failure)) => {
@@ -435,7 +478,9 @@ impl Engine {
     /// transaction's in one append, in the order their steps started.
     fn drain(&mut self) -> Result<()> {
         let mut first_error = Ok(());
-        while let Some((run, calls, cancels)) = self.launches.pop_front() {
+        // A run whose transaction waits for its limiter slots makes no calls until `grant`, which drains again.
+        while self.launches.front().is_some_and(|l| !self.parked.contains_key(&l.0)) {
+            let Some((run, calls, cancels)) = self.launches.pop_front() else { break };
             let mut batch = Vec::new();
             let mut waiting = Vec::new();
             for call in calls {
@@ -472,6 +517,10 @@ impl Engine {
             let Some(ctx) = ctx else { return Ok(()) };
             batch.iter().try_for_each(|(call, res)| eng.handle_result(ctx, &call.step, call.run_seq, res))
         });
+        if let (Err(Error::Parked), Some(parked)) = (&res, self.parked.get_mut(run)) {
+            parked.batch = Some(batch.to_vec());
+            return res;
+        }
         // Only now are these calls no longer in flight: a wake that ran meanwhile must not call the host again.
         if let Some(rt) = self.runtimes.get_mut(run) {
             for (call, _) in batch {
@@ -659,7 +708,24 @@ impl Engine {
         if ctx.refused.contains(node_type) {
             return None;
         }
-        match limiter.acquire(&ctx.st.scope, node_type) {
+        let got = if limiter.asks(&ctx.st.scope, node_type) {
+            // Answered after the call: what the caller said of an earlier try at this transaction, slot by slot in
+            // the order asked; past that, taken as given, and the transaction waits to be confirmed.
+            match ctx.rt.grants.iter_mut().find(|g| g.0 == node_type) {
+                Some(g) if g.1 > 0 => {
+                    g.1 -= 1;
+                    Ok(())
+                }
+                Some(&mut (_, _, Some(retry_at))) => Err(retry_at),
+                _ => {
+                    ctx.asked.push(node_type.to_string());
+                    return Some(Some(node_type.to_string()));
+                }
+            }
+        } else {
+            limiter.acquire(&ctx.st.scope, node_type)
+        };
+        match got {
             Ok(()) => {
                 ctx.acquired.push(node_type.to_string());
                 Some(Some(node_type.to_string()))
@@ -1177,7 +1243,9 @@ impl Engine {
             js_normalise(&mut req.graph);
             let mut input = req.input.take().unwrap_or(Value::Null);
             js_normalise(&mut input);
-            let now = self.d.clock.now();
+            let rt = self.take_runtime(&run);
+            let now = rt.now.unwrap_or_else(|| self.d.clock.now());
+            self.keep_runtime(&run, rt);
             let stored = self.stored(&input)?;
             let mut first = Entry {
                 seq: 1,
@@ -1207,6 +1275,13 @@ impl Engine {
             let mut ctx = self.new_ctx(&run, rt, st);
             (ctx.now, ctx.out) = (now, vec![first]);
             let written = self.begin(&mut ctx, &input).and_then(|walk| self.finish(&mut ctx, walk));
+            if matches!(written, Err(Error::Parked)) {
+                self.parked.insert(run, Parked { ctx, flown: vec![], batch: None });
+                return Err(Error::Parked);
+            }
+            if written.is_err() {
+                self.drop_grants(&mut ctx);
+            }
             let rt = self.settle_ctx(ctx, written.is_ok());
             self.keep_runtime(&run, rt);
             let drained = self.drain();
@@ -1284,6 +1359,9 @@ impl Engine {
         self.keep_runtime(run, rt);
         self.release(&scope, held.as_slice());
         let res = self.transact(run, false, &mut |eng, ctx| ctx.map_or(Ok(()), |ctx| eng.handle_result(ctx, step, run_seq, &result)));
+        if let (Err(Error::Parked), Some(parked)) = (&res, self.parked.get_mut(run)) {
+            parked.flown.push((step.to_string(), run_seq));
+        }
         if let Some(rt) = self.runtimes.get_mut(run) {
             if rt.inflight.get(step).is_some_and(|f| f.0 == run_seq) {
                 rt.inflight.remove(step);
@@ -1316,6 +1394,102 @@ impl Engine {
             }
             eng.emit(ctx, Body::StepReset { step: node.into(), by: "reset".into(), actor: actor.clone() })
         })
+    }
+
+    // ---------- a limiter that answers after the call ----------
+
+    /// The slots the run's parked transaction took as given, by node type in the order first asked, with how many.
+    /// Empty: nothing is parked.
+    pub fn asked(&self, run: &str) -> Vec<(String, u32)> {
+        let mut out: Vec<(String, u32)> = Vec::new();
+        for ty in self.parked.get(run).map_or(&[][..], |p| &p.ctx.asked) {
+            match out.iter_mut().find(|o| o.0 == *ty) {
+                Some(o) => o.1 += 1,
+                None => out.push((ty.clone(), 1)),
+            }
+        }
+        out
+    }
+
+    /// What the limiter said of the slots `asked` lists: per node type, how many it gave (the first so many, in the
+    /// order asked) and, if it refused the next, the time to try again.
+    /// - Ok(true): written, as an engine that asked slot by slot would have written it.
+    /// - Ok(false): nothing is written (a slot was refused, or another writer got to the journal first). Make the
+    ///   call that parked again, with the same arguments: it is worked out with these answers.
+    /// - Err(Parked): worked out again, and it needs slots these answers don't cover: `asked`, then `grant`, again.
+    pub fn grant(&mut self, run: &str, answers: &[(String, u32, Option<f64>)]) -> Result<bool> {
+        let Some(Parked { mut ctx, flown, batch }) = self.parked.remove(run) else { return Err(Error::Conflict(format!("run {run} has no call waiting for limiter slots"))) };
+        let asked: Vec<(String, u32)> = {
+            let mut out: Vec<(String, u32)> = Vec::new();
+            for ty in &ctx.asked {
+                match out.iter_mut().find(|o| o.0 == *ty) {
+                    Some(o) => o.1 += 1,
+                    None => out.push((ty.clone(), 1)),
+                }
+            }
+            out
+        };
+        let given = |ty: &str| answers.iter().find(|a| a.0 == ty).map_or(0, |a| a.1);
+        let all = asked.iter().all(|(ty, n)| given(ty) >= *n);
+        if all {
+            // As worked out. The slots are this transaction's now, as if `acquire` had given them.
+            ctx.acquired.append(&mut ctx.asked);
+            match self.write(&mut ctx) {
+                Ok(failure) => {
+                    let rt = self.settle_ctx(ctx, true);
+                    self.keep_runtime(run, rt);
+                    if let Some(rt) = self.runtimes.get_mut(run) {
+                        for (step, run_seq) in &flown {
+                            if rt.inflight.get(step).is_some_and(|f| f.0 == *run_seq) {
+                                rt.inflight.remove(step);
+                            }
+                        }
+                        for (call, _) in batch.iter().flatten() {
+                            if rt.inflight.get(&call.step).is_some_and(|f| f.1 == call.id) {
+                                rt.inflight.remove(&call.step);
+                            }
+                        }
+                    }
+                    let drained = self.drain();
+                    return failure.map_or(Ok(()), Err).and(drained).map(|_| true);
+                }
+                Err(Error::JournalConflict { .. }) => {
+                    // Another writer got there first: the slots go back (`unmake`), and the call is made again.
+                    let rt = self.settle_ctx(ctx, false);
+                    self.keep_runtime(run, rt);
+                    return self.again(run, batch);
+                }
+                Err(e) => {
+                    let rt = self.settle_ctx(ctx, false);
+                    self.keep_runtime(run, rt);
+                    return Err(e);
+                }
+            }
+        }
+        // Not as worked out: keep the answers and the time, drop the transaction (the slots it was given are in the
+        // answers, not in `acquired`: they stay held), and let the same call work it out again.
+        for (ty, _) in &asked {
+            let (n, retry_at) = answers.iter().find(|a| a.0 == *ty).map_or((0, None), |a| (a.1, a.2));
+            match ctx.rt.grants.iter_mut().find(|g| g.0 == *ty) {
+                Some(g) => (g.1, g.2) = (g.1 + n, retry_at),
+                None => ctx.rt.grants.push((ty.clone(), n, retry_at)),
+            }
+        }
+        ctx.rt.now = Some(ctx.now);
+        let rt = self.settle_ctx(ctx, false);
+        self.keep_runtime(run, rt);
+        self.again(run, batch)
+    }
+    /// A parked transaction that wasn't written: the caller's to make again, unless it journals answers that came
+    /// at once, which only the engine has.
+    fn again(&mut self, run: &str, batch: Option<Vec<(Call, Value)>>) -> Result<bool> {
+        let Some(batch) = batch else { return Ok(false) };
+        let res = self.answers(run, &batch);
+        if matches!(res, Err(Error::Parked)) {
+            return res.map(|_| true);
+        }
+        let drained = self.drain();
+        res.and(drained).map(|_| true)
     }
 
     pub fn list_runs(&self, q: &ListRunsQuery) -> Result<RunsPage> {
