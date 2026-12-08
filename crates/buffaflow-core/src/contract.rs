@@ -51,6 +51,20 @@ pub struct PortSpec {
     pub required: bool,
     #[serde(default, skip_serializing_if = "no")]
     pub description: Option<String>,
+    /// Values the editor offers in a picker for this input (a host's sessions, say); the field still takes typed text, a {{ ref }} or a wire.
+    #[serde(default, skip_serializing_if = "no")]
+    pub choices: Option<Vec<PortChoice>>,
+}
+
+/// One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PortChoice {
+    pub value: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "no")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "no")]
+    pub at: Option<f64>,
 }
 
 /// What the engine must know about a node type to walk a graph. Flow types are built into the core.

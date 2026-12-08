@@ -114,12 +114,32 @@ pub fn run_status_from(v: &Value) -> Result<&'static str> {
 fn port_to(p: &Value) -> Value {
     let mut o = Obj::new();
     copy(p, &mut o, &["name", "execution", "type", "required", "description"]);
+    let choice = |c: &Value| {
+        let mut o = Obj::new();
+        copy(c, &mut o, &["value", "label", "detail"]);
+        if let Some(at) = c.get("at").and_then(Value::as_f64) {
+            o.insert("at".into(), time_to(at));
+        }
+        Value::Object(o)
+    };
+    put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
     o.into()
 }
 fn port_from(p: &Value) -> Value {
     let mut o = Obj::new();
     o.insert("name".into(), text(p, "name").into());
     copy(p, &mut o, &["execution", "type", "required", "description"]);
+    let choice = |c: &Value| {
+        let mut o = Obj::new();
+        o.insert("value".into(), text(c, "value").into());
+        o.insert("label".into(), text(c, "label").into());
+        copy(c, &mut o, &["detail"]);
+        if let Some(at) = time_from(field(c, "at")) {
+            o.insert("at".into(), at.into());
+        }
+        Value::Object(o)
+    };
+    put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
     o.into()
 }
 fn retry_to(r: &Value) -> Result<Value> {
