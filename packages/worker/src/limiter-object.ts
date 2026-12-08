@@ -95,7 +95,7 @@ export class LimiterObject extends DurableObject<Env> {
     if (releaseFirst) for (const lease of releaseFirst) this.release(lease);
     const limits = this.testLimits() ?? this.limits;
     const limit = limitFor(limits, nodeType);
-    // No limit for the type: the run stops asking for it until it restarts (a deploy), see RunObject.free.
+    // No limit for the type: the run stops asking for it for a while (RunObject FREE_MS).
     if (!limit) return { ok: true, lease: "", free: true };
     this.sql.exec("DELETE FROM leases WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM starts WHERE at <= ?", now - MINUTE);

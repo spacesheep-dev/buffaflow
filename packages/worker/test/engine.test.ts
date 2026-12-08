@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { JournalEntry, RunView } from "@buffaflow/core";
+import type { JournalEntry, RunId, RunView } from "@buffaflow/core";
 import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
 
 describe("a run in its Durable Object", () => {
@@ -336,6 +336,47 @@ describe("limiter slots", () => {
     const spent = (await runObject(run).status()).spent;
     expect(spent.limiterCalls).toBeLessThanOrEqual(3);
     expect(spent.limiterKept).toBe(0); // no slot to keep: it stopped asking, not kept a slot
+    await limiter.testSetLimits(null);
+  });
+
+  it("a limiter's no-limit answer holds 30 s: after that the run asks again (a limit a newer deploy added takes hold)", async () => {
+    const scope = "space_free_30s";
+    const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string | null): Promise<void> };
+    await limiter.testSetLimits("{}");
+    // s1 at 0 s asks; s2 at 10 s doesn't (the answer is 10 s old); s3 at 35 s asks again (35 s old)
+    const graph = {
+      version: "v1",
+      nodes: [
+        { id: "ev", type: "test.start" },
+        { id: "s1", type: "test.limited", values: { value: 1 } },
+        { id: "w1", type: "flow.wait", values: { duration: "10s" } },
+        { id: "s2", type: "test.limited", values: { value: 2 } },
+        { id: "w2", type: "flow.wait", values: { duration: "25s" } },
+        { id: "s3", type: "test.limited", values: { value: 3 } },
+      ],
+      wires: [["ev", "s1"], ["s1", "w1"], ["w1", "s2"], ["s2", "w2"], ["w2", "s3"]].map(([from, to]) => ({ from: { node: from, port: "then" }, to: { node: to, port: "run" } })),
+    } as never;
+    const run = `run_${"0".repeat(22)}9901` as RunId;
+    const ro = runObject(run);
+    const T0 = 1_000_000;
+    await ro.testUseClock(T0);
+    const calls = async () => (await ro.status()).spent.limiterCalls;
+    const parkedAt = async (step: string) => until(async () => ((await engine.getRun(run)) as RunView | undefined)?.steps.find((s) => s.step === step && s.status === "waiting"), 10_000, `${step} waiting`);
+    await ro.start(run, { scope, workflow: "wf", graph, input: {} });
+
+    await parkedAt("w1");
+    const first = await calls();
+    expect(first).toBeGreaterThanOrEqual(1);
+    await ro.testSetNow(T0 + 10_000);
+    await ro.testAlarm();
+    await parkedAt("w2");
+    expect(await calls()).toBe(first); // s2, 10 s on: still free
+
+    await ro.testSetNow(T0 + 35_000);
+    await ro.testAlarm();
+    expect((await untilStatus(run, ["done", "failed"], 10_000)).index.status).toBe("done");
+    expect(await calls()).toBe(first + 1); // s3, 35 s on: asked again
+    expect((await ledger().calls(run)).filter((c) => c.type === "test.limited")).toHaveLength(3);
     await limiter.testSetLimits(null);
   });
 });
