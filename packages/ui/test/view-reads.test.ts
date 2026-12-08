@@ -57,6 +57,31 @@ test("the next read waits 4 × the last read's time, and 250 ms when that is les
   expect(q.at).toEqual([250, 510]);
 });
 
+test("the run's end doesn't wait 4 × the last read: 250 ms on, or straight after the read in flight", async () => {
+  const s = slow(1000);
+  const r = viewReads(s.read);
+  r.entry();
+  await vi.advanceTimersByTimeAsync(1300); // read 250 to 1250; the next is due at 5250
+  r.entry(true);
+  await vi.advanceTimersByTimeAsync(249);
+  expect(s.at).toEqual([250]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(s.at).toEqual([250, 1550]);
+
+  const q = slow(1000);
+  const f = viewReads(q.read);
+  f.entry();
+  await vi.advanceTimersByTimeAsync(700); // reading from 250 to 1250
+  f.entry(true);
+  f.entry(); // a later entry doesn't put the wait back
+  await vi.advanceTimersByTimeAsync(549);
+  expect(q.at).toEqual([250]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(q.at).toEqual([250, 1250]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(q.at).toEqual([250, 1250]); // and nothing after it
+});
+
 test("a read that fails is over too, and stop ends it", async () => {
   let n = 0;
   const r = viewReads(() => (n++, Promise.reject(new Error("offline"))));

@@ -250,7 +250,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           if (!d.data || d.data.view.index.run !== runId || d.data.events.some((x) => x.seq === e.seq)) return d;
           return { ...d, at: Date.now(), data: { ...d.data, events: [...d.data.events, e] } };
         });
-        views.entry();
+        views.entry(e.type === "run_ended");
       },
       setLive,
     );
@@ -1016,27 +1016,32 @@ function Call({ view, step, types, actions: a, onAnswer, onPick }: { view: RunVi
  * When the open run's view is read again as its entries come. A view is the whole run (3 MB for a For each of 10,000),
  * made by the run's own object, so: 250 ms after the last entry, as before; never while a read is in flight (an entry
  * that comes meanwhile gets one more read after it); and no sooner than 4 × the last read's time after it ended, so a
- * view that takes 180 ms is read at most about once a second.
+ * view that takes 180 ms is read at most about once a second. The run's end doesn't wait that long (the page's status
+ * comes from the view): `last` reads 250 ms on, or straight after the read in flight.
  */
-export function viewReads(read: () => Promise<unknown>): { entry(): void; stop(): void } {
+export function viewReads(read: () => Promise<unknown>): { entry(last?: boolean): void; stop(): void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let dirty = false;
   let stopped = false;
+  let ended = false; // the run's end is waiting for its read
   let next = 0; // no read before this
-  const entry = () => {
+  const entry = (last = false) => {
     if (stopped) return;
+    ended ||= last;
     if (busy) return void (dirty = true);
     clearTimeout(timer);
-    timer = setTimeout(go, Math.max(250, next - performance.now()));
+    timer = setTimeout(go, ended ? 250 : Math.max(250, next - performance.now()));
   };
   const go = () => {
     busy = true;
+    ended = false;
     const began = performance.now();
     const done = () => {
       busy = false;
       next = performance.now() + 4 * (performance.now() - began);
-      if (dirty) entry();
+      if (dirty && ended && !stopped) go();
+      else if (dirty) entry();
       dirty = false;
     };
     read().then(done, done);
