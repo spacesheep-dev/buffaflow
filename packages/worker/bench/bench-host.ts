@@ -2,7 +2,7 @@
 // through `wrangler dev`) the runs UI's /v1 HTTP routes in front, passed to the Engine entrypoint as Spacesheep would.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { fetchHandler, hostRoutes } from "@buffaflow/connect";
-import type { NodeTypeInfo, StepRequest, StepResult } from "@buffaflow/core";
+import type { NodeTypeInfo, RunId, RunView, StepRequest, StepResult } from "@buffaflow/core";
 import { RunObject as Run } from "../src/run-object.ts";
 
 const exec = (name: string) => ({ name, execution: true });
@@ -37,13 +37,30 @@ export class BenchSteps extends WorkerEntrypoint {
  *  the previous deploy (its code and vars) for a while after the front door answers from the new one, so x-bench-rev
  *  alone doesn't say which LIMITS a run had: /bench/spent gives each run object's own. */
 export class RunObject extends Run {
+  /** Whole views read while the run was still going (a poll of GET /v1/runs/<run>), and the ms they took on this
+   *  object's clock. On Cloudflare that clock stands still while code runs, so the ms can read 0 there: the front
+   *  door's x-bench-ms is the time to trust. */
+  private views = { views: 0, viewsMs: 0 };
   benchRev(): string {
     return (this.env as { BENCH_REV?: string }).BENCH_REV ?? "";
+  }
+  benchViews(): { views: number; viewsMs: number } {
+    return { ...this.views };
+  }
+  override async getRun(run: RunId): Promise<RunView | undefined> {
+    const t0 = Date.now();
+    const view = await super.getRun(run);
+    if (view && view.index.endedAt === undefined) {
+      this.views.views++;
+      this.views.viewsMs += Date.now() - t0;
+    }
+    return view;
   }
 }
 
 /** The bench's front door: /v1 goes to the Engine over its service binding (the deployed Worker has no public route).
- *  /bench/spent/<run> is that run object's own account of its waits (RunObject.status), for bench/cloud.ts.
+ *  /bench/spent/<run> is that run object's own account of its waits (RunObject.status), for bench/cloud.ts, with the
+ *  whole views it gave mid-run; /bench/state/<run> is its status alone. x-bench-ms on a /v1 answer is this door's wait for it.
  *  BENCH_REV (bench/cloud.sh sets it on each deploy) comes back as x-bench-rev, so a cold rep knows the new deploy answered.
  *  GET /bench/rev answers it alone, touching neither the Engine nor a run object: cloud.sh polls it after a deploy until
  *  the new version answers, so the cold rep after it meets a new run object, not the old deploy. */
@@ -54,18 +71,25 @@ export default {
     if (path.startsWith("/bench/spent/")) {
       // A failure comes back as JSON with its message, not as Cloudflare's error page, so cloud.ts can say what it was.
       try {
-        const stub = env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }>; benchRev(): Promise<string> };
-        const [st, rev] = await Promise.all([stub.status(), stub.benchRev()]);
-        return Response.json({ entries: st.lastSeq, rev, ...st.spent });
+        const stub = env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }>; benchRev(): Promise<string>; benchViews(): Promise<Record<string, number>> };
+        const [st, rev, views] = await Promise.all([stub.status(), stub.benchRev(), stub.benchViews()]);
+        return Response.json({ entries: st.lastSeq, rev, ...st.spent, ...views });
       } catch (err) {
         return Response.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, { status: 500 });
       }
     }
+    if (path.startsWith("/bench/state/")) {
+      // The run's status alone, from its own index row: what `--poll status` asks instead of the whole view.
+      const stub = env.RUN.getByName(path.slice("/bench/state/".length)) as unknown as { status(): Promise<{ runStatus?: string }> };
+      return Response.json({ status: (await stub.status()).runStatus });
+    }
     if (!path.startsWith("/v1/")) return new Response("not found", { status: 404 });
+    const t0 = Date.now();
     const res = await env.ENGINE.fetch(req);
-    if (!env.BENCH_REV) return res;
     const out = new Response(res.body, res);
-    out.headers.set("x-bench-rev", env.BENCH_REV);
+    // This door's wait for the Engine's answer (the run object's work and the hops to it; no internet in it).
+    out.headers.set("x-bench-ms", String(Date.now() - t0));
+    if (env.BENCH_REV) out.headers.set("x-bench-rev", env.BENCH_REV);
     return out;
   },
 } satisfies ExportedHandler<{ ENGINE: Fetcher; RUN: DurableObjectNamespace; BENCH_REV?: string }>;

@@ -3,11 +3,15 @@
 #   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
 #   bench/cloud.sh split        only step 3 (no cold reps), then again with the limiter off: where a For each's time goes
 #   REPS=<n>                    For each reps per engine in step 3, each half (default 3)
+#   POLL=view                   the For each reps ask for the whole run view every 50 ms, to measure what a poller
+#                               costs the run (default status: the status alone, and the whole view once at the end)
 #   LIMITS=default              each cold rep also with the Worker's own LIMITS (wrangler.toml: "*" counted per minute,
 #                               so every step asks the limiter), first, then with the bench's; its rows are added
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
 # 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
 #    clock off), each binding only itself.
+#    Then waits until each answers GET /bench/rev with its own BENCH_REV, so nothing is measured (split's first warm-up
+#    included) while Cloudflare's "nothing here yet" page still answers for the new workers.dev name.
 # 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
 #    GET /bench/rev once a second until the new version answers (up to 3 min). That poll touches neither the Engine nor
 #    a run object: its first new answer is the front door's own cold start, and the run object stays unstarted. Then
@@ -19,8 +23,9 @@
 #    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
 #    kept slot, how long it waited for the limiter, and what is left of the run's time.
 #    split only: then both redeployed with no limit on bench.step (so no limiter calls for it), and the same again.
-# 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and Durable
-#    Object namespaces and says whether anything of either is still there.
+# 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and deletes
+#    through the API any of the two wrangler left (a deploy that failed after its upload), and says whether anything
+#    of either, or a Durable Object namespace of theirs, is still there.
 # Prints results only: wrangler's own output goes to a temp log, shown only when a step fails. The token is never
 # printed: it's exported for wrangler, and curl reads it from a pipe (printf is a builtin, so it isn't in ps either).
 set -uo pipefail
@@ -37,6 +42,8 @@ case "${LIMITS:-}" in
   default) [ -n "$DEFAULT_LIMITS" ] || { echo "No LIMITS in wrangler.toml"; exit 1; }; COLD_LIMITS="default on" ;;  # on last: step 3 runs on it
   *) echo "LIMITS must be default or unset: $LIMITS"; exit 1 ;;
 esac
+POLL="${POLL:-status}"
+[ "$POLL" = view ] || [ "$POLL" = status ] || { echo "POLL must be view or status: $POLL"; exit 1; }
 [[ "$REPS" =~ ^[1-9][0-9]*$ ]] || { echo "REPS must be a whole number from 1: $REPS"; exit 1; }
 # The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.
 export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-${BUFFAFLOW_CLOUDFLARE:-}}"
@@ -66,7 +73,18 @@ cleanup() {
   if [ -n "${ACCOUNT:-}" ]; then
     # A refused or failed list is no proof they're gone: say so instead of "none".
     ok='if .success != true then "CHECK FAILED: Cloudflare didn'"'"'t answer the list" else empty end'
-    left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r "$ok"', (.result[]?.id | select(. == "'"${NAMES[0]}"'" or . == "'"${NAMES[1]}"'"))' 2>&1)
+    # wrangler can refuse a Worker that is there: one whose deploy failed after its upload (the script exists, the
+    # rest of the deploy doesn't), or while Cloudflare's API is failing. So the list decides, not wrangler: whatever
+    # of ours it still shows is deleted through the API itself, and looked for again, up to 5 times 5 s apart.
+    for try in 1 2 3 4 5 6; do
+      left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r "$ok"', (.result[]?.id | select(. == "'"${NAMES[0]}"'" or . == "'"${NAMES[1]}"'"))' 2>&1)
+      [ -n "$left" ] && [ $try -lt 6 ] || break
+      [ $try = 1 ] || sleep 5
+      for n in "${NAMES[@]}"; do
+        printf '%s\n' "$left" | grep -qFx "$n" || continue
+        if [ "$(api DELETE "/accounts/$ACCOUNT/workers/scripts/$n?force=true" | jq -r '.success' 2>/dev/null)" = true ]; then echo "deleted $n through the API (try $try)"; else echo "delete $n through the API: refused (try $try)"; fi
+      done
+    done
     echo "Workers still there: ${left:-none}"
     ns=$(api GET "/accounts/$ACCOUNT/workers/durable_objects/namespaces?per_page=1000" | jq -r --arg a "${NAMES[0]}" --arg b "${NAMES[1]}" "$ok"', (.result[]? | select(.script == $a or .script == $b) | "\(.id) \(.script) \(.class)")' 2>&1)
     echo "Durable Object namespaces still there: ${ns:-none}"
@@ -136,8 +154,18 @@ deploy() { # deploy ts|wasm REV [KEY:VALUE, another var]
 echo "Buffaflow bench on Cloudflare, from $COMMIT, $(date -u +%Y-%m-%dT%H:%MZ)"
 DEPLOYING=1
 for e in ts wasm; do deploy $e "$e-0"; done
-for e in ts wasm; do # a new workers.dev name can take a minute to answer
-  for i in $(seq 120); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$(url $e)/")" = 404 ] && break; sleep 2; done
+# A new workers.dev name can take a minute to answer, and until it does Cloudflare's own page answers for it, with a
+# 404 as the Worker's / would: so wait for the Worker's own words, its BENCH_REV, 5 times in a row a second apart (one
+# answer can come from the first place the route is live while the next request lands where it isn't yet).
+for e in ts wasm; do
+  wait_rev $e "$e-0" || fail "$e-0 didn't answer in ${WAITED} s"
+  ok=0
+  for i in $(seq 120); do
+    if [ "$(curl -s "$(url $e)/bench/rev")" = "$e-0" ]; then ok=$((ok + 1)); else ok=0; fi
+    [ $ok = 5 ] && break
+    sleep 1
+  done
+  [ $ok = 5 ] || fail "$e-0 didn't keep answering"
 done
 echo "Deployed: $URL_ts $URL_wasm"
 
@@ -154,11 +182,11 @@ echo "Deployed: $URL_ts $URL_wasm"
 done
 foreach_reps() { # foreach_reps on|off: a warm-up each, then REPS reps, the engines alternating
   local e rep order
-  for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" >/dev/null 2>>"$LOG" || fail "warm-up $e, limiter $1"; done
+  for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" --poll "$POLL" >/dev/null 2>>"$LOG" || fail "warm-up $e, limiter $1"; done
   for rep in $(seq "$REPS"); do
     if [ $((rep % 2)) = 1 ]; then order="ts wasm"; else order="wasm ts"; fi
     for e in $order; do
-      node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep, limiter $1"
+      node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" --poll "$POLL" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep, limiter $1"
       echo "for each $e $rep, limiter $1: $(tail -1 "$RES")"
     done
   done
@@ -177,7 +205,7 @@ if [ "$MODE" = split ]; then
   foreach_reps off
 fi
 
-echo; echo "== Results (ms; medians, cold over fresh reps only), from $COMMIT"
+echo; echo "== Results (ms; medians, cold over fresh reps only), from $COMMIT, For each polled by $POLL"
 jq -rs '
   . as $in |
   def med: sort | .[(length / 2 | floor)];
@@ -221,6 +249,12 @@ jq -rs '
   row("  steps on a kept slot"; "foreach"; "limiterKept"; false),
   row("  pokes (another run waited)"; "foreach"; "pokes"; false),
   row("  journal entries"; "foreach"; "entries"; false),
+  row("  polls answered mid-run"; "foreach"; "polls"; false),
+  row("    whole views the run object gave mid-run"; "foreach"; "views"; false),
+  row("    their time at the bench door"; "foreach"; "pollsDoorMs"; false),
+  row("    their time from here"; "foreach"; "pollsMs"; false),
+  row("    their size (KB)"; "foreach"; "pollsKb"; false),
+  row("  the whole view at the end"; "foreach"; "lastViewMs"; false),
   row("Two For each 2,000 in one scope, both done"; "pair"; "ms"; false),
   row("  how far apart they ended"; "pair"; "apartMs"; false),
   row("  calls to the limiter (both)"; "pair"; "limiterCalls"; false),
@@ -244,6 +278,8 @@ jq -rs '
     row("For each 10,000, limiter off, end to end"; "foreach"; "ms"; false; "off"),
     row("  on the Worker"; "foreach"; "serverMs"; false; "off"),
     row("  calls to the limiter"; "foreach"; "limiterCalls"; false; "off"),
+    row("  polls answered mid-run"; "foreach"; "polls"; false; "off"),
+    row("    their time at the bench door"; "foreach"; "pollsDoorMs"; false; "off"),
     row("  journal entries"; "foreach"; "entries"; false; "off")
   else empty end),
   ["Cold reps left out (old deploy answered: the POST or a run object)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not) and (.limits // "on") == "on")] | length | tostring))
