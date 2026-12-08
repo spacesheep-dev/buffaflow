@@ -3,7 +3,7 @@
 // the actions, and the four states.
 import type { JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, StepView } from "@buffaflow/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { trapTab, useFocusTrap } from "./focus.ts";
+import { deepActive, trapTab, useFocusTrap } from "./focus.ts";
 import { ApiError, OfflineError, type Client, type RunDetail } from "./api.ts";
 import {
   buildRows,
@@ -376,6 +376,12 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
   useLayoutEffect(() => {
     rootRef.current?.focus({ preventScroll: true });
   }, []);
+  // A screen change (a link, Back, the URL) can drop focus with the control that had it: give it to the screen, so its
+  // keys still work. Not when something on it has focus already (the row Esc came back to, the search).
+  useLayoutEffect(() => {
+    const at = deepActive();
+    if (rootRef.current && (!at || !rootRef.current.contains(at))) rootRef.current.focus({ preventScroll: true });
+  }, [mode, runId]);
 
   // ---------- render ----------
 

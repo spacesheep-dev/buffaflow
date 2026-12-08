@@ -330,7 +330,14 @@ await check("Runs with the keyboard: / searches, Enter opens the run, Esc goes b
   await go("#/runs");
   await until("the table", async () => (await count(".fr-table a[data-run]")) > 0);
   await page.keyboard.press("/");
-  if (!(await focusIs("input.ap-search"))) throw new Error("/ didn't focus the search");
+  if (!(await focusIs("input.ap-search"))) {
+    const at = await page.evaluate(() => {
+      let el = document.activeElement as HTMLElement | null;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
+      return el ? `${el.tagName}.${el.className}` : "nothing";
+    });
+    throw new Error(`/ didn't focus the search (focus on ${at})`);
+  }
   await page.keyboard.type(r.run.slice(-8));
   await until("one row", async () => (await count(".fr-table a[data-run]")) === 1);
   await page.keyboard.press("Enter");
