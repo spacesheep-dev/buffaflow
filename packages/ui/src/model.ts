@@ -124,18 +124,32 @@ export function sortRuns(rows: RunIndexRow[]): RunIndexRow[] {
   return [...rows].sort((a, b) => Number(needsLook(b)) - Number(needsLook(a)) || b.startedAt - a.startedAt);
 }
 
-export function filterRuns(rows: RunIndexRow[], f: ListFilter): RunIndexRow[] {
+/** A workflow's name by its id, from the library's list: only those with a name of their own. */
+export type WorkflowNames = ReadonlyMap<string, string>;
+
+export function workflowNames(list?: ReadonlyArray<{ id: string; name?: string }>): WorkflowNames {
+  return new Map((list ?? []).filter((w) => w.name?.trim()).map((w) => [w.id, w.name!.trim()]));
+}
+
+/** What a run's workflow is called on screen: its name, else its id (no library, or no name). The id stays the key. */
+export function workflowLabel(id: string, names?: WorkflowNames): string {
+  return names?.get(id) || id;
+}
+
+/** The query finds a run by its workflow's name as well as its id, its run id and its summary. */
+export function filterRuns(rows: RunIndexRow[], f: ListFilter, names?: WorkflowNames): RunIndexRow[] {
   const q = f.query.trim().toLowerCase();
+  const has = (s: string | undefined) => !!s && s.toLowerCase().includes(q);
   return rows.filter(
     (r) =>
       (f.chip === "all" || (f.chip === "look" ? needsLook(r) : r.status === f.chip)) &&
       (!f.workflow || r.workflow === f.workflow) &&
-      (!q || r.workflow.toLowerCase().includes(q) || r.run.toLowerCase().includes(q) || (r.summary ?? "").toLowerCase().includes(q)),
+      (!q || has(r.workflow) || has(names?.get(r.workflow)) || has(r.run) || has(r.summary)),
   );
 }
 
-export function chipCounts(rows: RunIndexRow[], f: ListFilter): Record<Chip, number> {
-  const base = filterRuns(rows, { ...f, chip: "all" });
+export function chipCounts(rows: RunIndexRow[], f: ListFilter, names?: WorkflowNames): Record<Chip, number> {
+  const base = filterRuns(rows, { ...f, chip: "all" }, names);
   const c: Record<Chip, number> = { look: 0, all: base.length, running: 0, waiting: 0, done: 0, failed: 0, cancelled: 0 };
   for (const r of base) {
     c[r.status]++;

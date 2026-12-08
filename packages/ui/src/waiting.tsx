@@ -5,7 +5,7 @@ import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@buffaflo
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
-import { fmtClock, fmtDur, isAsking, shortRun, stepTitle } from "./model.ts";
+import { fmtClock, fmtDur, isAsking, shortRun, stepTitle, workflowLabel, type WorkflowNames } from "./model.ts";
 import type { PageProps } from "./workflows.tsx";
 import { ScreenTitle } from "./hosted.tsx";
 
@@ -97,7 +97,7 @@ export function questionOf(w: Waiting, input?: Json): string | undefined {
   return undefined;
 }
 
-export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
+export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; names?: WorkflowNames }) {
   const { client } = p;
   const now = useNow();
   const load = useLoad(client, "waiting", () => client.waitingRuns(), 10_000);
@@ -148,7 +148,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
           ) : (
             <div class="ap-asks">
               {shown.map((w) => (
-                <WaitCard key={`${w.view.index.run}/${w.step.step}`} client={client} w={w} types={p.types.data ?? []} now={now} say={p.say} onDone={load.reload} />
+                <WaitCard key={`${w.view.index.run}/${w.step.step}`} client={client} w={w} types={p.types.data ?? []} names={p.names} now={now} say={p.say} onDone={load.reload} />
               ))}
               {filter === "all" && timers > 0 && timers < items.length && <p class="ap-note">Runs sleeping on a timer are last: they wake on their own.</p>}
             </div>
@@ -158,7 +158,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
   );
 }
 
-function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: Waiting; types: NodeTypeInfo[]; now: number; say: (t: string, bad?: boolean) => void; onDone: () => void }) {
+function WaitCard({ client, w, types, names, now, say, onDone }: { client: Client; w: Waiting; types: NodeTypeInfo[]; names?: WorkflowNames; now: number; say: (t: string, bad?: boolean) => void; onDone: () => void }) {
   const wait = w.step.waitingOn;
   const on = wait?.on ?? "event";
   const form0 = answerFormFor(w, types);
@@ -252,7 +252,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
     <article ref={article} class="ink ap-ask" aria-label={`${question ?? title}, ${KIND[on]}`}>
       <p class="ap-src">
         <a class="ap-link" href={`#/runs/${encodeURIComponent(run)}`}>
-          <b>{w.view.index.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span>
+          <b>{workflowLabel(w.view.index.workflow, names) || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span>
         </a>
         <span class="fr-sep" aria-hidden="true">
           {" · "}
