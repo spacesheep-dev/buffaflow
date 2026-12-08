@@ -222,3 +222,22 @@ Tried and not kept, each against the same module in the same run of the script:
 | Core and hashbrown at opt-level "z" | 440,718 | 179,389 | 8.82 | slower again (a warm 10-step run 0.54 against 0.42) | trades speed |
 | Core at opt-level 1 | 591,977 | 227,253 | 10.99 | not run | no smaller |
 
+
+## Tried and not kept: warming the module at the Worker's top level
+
+The idea: instantiate the module at the Worker's top level and take one small run through it there, so V8 compiles
+the run's path while the isolate starts and not inside the first request (branch `first-run`, 1efea88, not merged).
+
+| | wasm, as it is | wasm, warmed | TypeScript |
+|---|---|---|---|
+| Node: warm-up at startup / first 10-step run (ms) | none / 9.45 | 11.00 / 0.70 | none / 4.30 |
+| Local workerd, 10 new isolates: first POST to first byte (ms) | 74.9 | 60.3 | 57.6 |
+| Local workerd: first 10-step run on the Worker (ms) | 32 | 23 | 23 |
+| Cloudflare: Worker Startup Time, as wrangler reports it (ms) | | 34 to 44 | 23 to 31 |
+| Cloudflare: first run on the Worker, fresh reps (ms) | 400 (the pass before) | 348 (3 reps) | 483 (2 reps; 391 the pass before) |
+| Cloudflare: first POST to first byte (ms) | | 851 | 968 |
+
+Local workerd loads the script before any request, so the warm-up is free there and takes 15 ms off the first
+request. On Cloudflare it is about 9 ms more startup, which every new isolate pays, for requests that run no graph
+too (a list, a read), and cold reps spread by 100 to 150 ms, so a gain of 10 ms can't be seen. The work is moved, not
+saved, so it stays out: the first run pays the lazy compile, as before.

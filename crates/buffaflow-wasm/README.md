@@ -195,6 +195,13 @@ span id from `random`, `tracestate` kept); a start with none gives it a new samp
 with `trace: true`, and no trace otherwise (the goldens have none). Every `step` need's `request.trace` is a new
 span in the run's trace. A `traceparent` that isn't `00-<32 hex>-<16 hex>-<2 hex>` counts as none.
 
+## The first run
+
+V8 compiles a wasm function on its first call, so a new isolate's first run pays about 10 ms that later runs don't.
+A warm-up run at the Worker's top level moves that into the isolate's startup; it was tried and not kept, as on
+Cloudflare it added about 9 ms to every startup for a gain inside the noise (bench/RESULTS-rust.md, "Tried and not
+kept: warming the module at the Worker's top level").
+
 ## Size
 
 A Worker's module is built without features (`cargo build --profile wasm --target wasm32-unknown-unknown -p
