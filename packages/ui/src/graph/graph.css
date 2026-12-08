@@ -42,12 +42,12 @@
 .gn-k{display:none}
 .gn.k-state{border-style:dashed;box-shadow:none}
 .gn.unknown .gn-h b{color:var(--bad)}
-/* picked: the card itself turns accent, border and shadow, so the highlight is the node's own outline */
-.gn.sel{border-color:var(--brand-accent);box-shadow:4px 4px 0 var(--brand-accent);outline:1px solid var(--brand-accent)}
-.gn.sel .gn-h{border-bottom-color:var(--brand-accent)}
 .gn.warn{border-color:var(--wait)}
 .gn.bad{border-color:var(--bad)}
 .gn.bad .gn-h{border-bottom-color:var(--bad)}
+/* picked: the card itself turns accent, border and shadow, so the highlight is the node's own outline */
+.gn.sel,.gn.sel.warn,.gn.sel.bad{border-color:var(--brand-accent);box-shadow:4px 4px 0 var(--brand-accent);outline:1px solid var(--brand-accent)}
+.gn.sel .gn-h,.gn.sel.bad .gn-h{border-bottom-color:var(--brand-accent)}
 .gn-b{position:absolute;top:-10px;right:-10px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:10.5px;font-weight:700;line-height:18px;text-align:center;background:var(--bad);color:var(--brand-surface);border:1.5px solid var(--brand-ink)}
 .gn-b.w{background:var(--wait)}
 

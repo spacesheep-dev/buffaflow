@@ -66,7 +66,7 @@ const failedRun = async () => {
 
 const PAGES: Array<[string, string]> = [
   ["workflows", "#/workflows"],
-  ["workflow", `#/workflows/${WF}`],
+  ["editor", `#/workflows/${WF}`],
   ["waiting", "#/waiting"],
   ["node-types", "#/node-types"],
   ["settings", "#/settings"],
@@ -86,13 +86,12 @@ for (const w of [1440, 390]) {
       await open(page, base, theme, hash);
       await shot(page, `${name}-${tag}`);
     }
-    if (want("workflow")) {
-      // a node picked: its ports and settings beside the graph
+    if (want("editor")) {
+      // a step picked: the canvas's panel opens beside it, with its settings and inputs (a phone only looks)
       await open(page, base, theme, `#/workflows/${WF}`);
       await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(200);
-      if (w < 600) await page.locator("buffaflow-app .side").scrollIntoViewIfNeeded();
-      await shot(page, `workflow-node-${tag}`);
+      await shot(page, `editor-node-${tag}`);
     }
     if (want("start")) {
       await open(page, base, theme, `#/workflows/${WF}/start`);
