@@ -106,6 +106,40 @@ export class RunSql {
   }
 
   /**
+   * The wasm core's append: its lines (entries with their seq) kept byte for byte, as `append` keeps its entries, in
+   * the same transaction as `index_behind`. The entries as written, or the journal's last seq on a conflict.
+   */
+  appendLines(lines: string, expectSeq: number, retryAt?: number): JournalEntry[] | { conflict: number } {
+    this.need();
+    return this.storage.transactionSync(() => {
+      const actual = this.lastSeq();
+      if (actual !== expectSeq) return { conflict: actual };
+      const written: JournalEntry[] = [];
+      for (const line of lines.split("\n")) {
+        if (!line) continue;
+        const entry = JSON.parse(line) as JournalEntry;
+        if (entry.seq !== expectSeq + written.length + 1) throw new Error(`line ${entry.seq} out of order after ${expectSeq + written.length}`);
+        this.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (?, ?, ?, ?)", entry.seq, entry.type, entry.at, line);
+        written.push(entry);
+      }
+      if (written.length) {
+        this.set("index_behind", written[written.length - 1]!.seq);
+        if (retryAt !== undefined && this.get("index_retry_at") === undefined) this.set("index_retry_at", retryAt);
+      }
+      return written;
+    });
+  }
+
+  /** Stored lines after `afterSeq`, as stored, joined by "\n"; `limit` 0: to the end. */
+  lines(afterSeq: number, limit: number): string {
+    if (!this.made) return "";
+    const rows = limit > 0
+      ? this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq LIMIT ?", afterSeq, limit)
+      : this.sql.exec<{ body: string }>("SELECT body FROM journal WHERE seq > ? ORDER BY seq", afterSeq);
+    return rows.toArray().map((r) => r.body).join("\n");
+  }
+
+  /**
    * Entries after `afterSeq`, in order. With a `limit` it is a page: at most `limit` entries and about PAGE_BYTES of
    * them (always at least one), so a page of big payloads fits in this object's memory and in one answer between
    * Workers. Every reader pages on from the last seq it got until a page comes back empty.
@@ -144,6 +178,18 @@ export class RunSql {
       });
     }
     return { blob: id, bytes: data.length };
+  }
+
+  /** A blob under the ref its writer hashed (the wasm core hashes its own: crypto.subtle is async). */
+  putBlobAt(id: string, data: Uint8Array): void {
+    this.need();
+    const have = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM blobs WHERE id = ?", id).one().n;
+    if (have > 0) return;
+    this.storage.transactionSync(() => {
+      for (let i = 0, part = 0; i < data.length || part === 0; i += BLOB_PART, part++) {
+        this.sql.exec("INSERT INTO blobs (id, part, bytes) VALUES (?, ?, ?)", id, part, data.slice(i, i + BLOB_PART));
+      }
+    });
   }
 
   getBlob(ref: BlobRef): Uint8Array {

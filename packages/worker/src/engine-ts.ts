@@ -4,13 +4,13 @@ import type { EngineCore } from "./engine-core.ts";
 /** The TypeScript core: `ENGINE = "ts"`, the default build. */
 export const tsCore: EngineCore = {
   name: "ts",
-  createEngine,
+  createEngine: (opts) => createEngine(opts),
   checkGraph(graph, types) {
     const byName = new Map([...types, ...FLOW_NODE_TYPES].map((t) => [t.name, t]));
     return checkGraph(graph, (name) => byName.get(name));
   },
   flowNodeTypes: () => FLOW_NODE_TYPES,
-  indexRow(page) {
+  indexRow(_run, page) {
     let st: ReturnType<typeof apply> | undefined;
     for (let seq = 0; ; ) {
       const entries = page(seq);

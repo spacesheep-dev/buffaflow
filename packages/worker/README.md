@@ -50,7 +50,18 @@ check, state, refs, telemetry, memory, testing) reaches the wasm build. `@buffaf
 for this. The test Worker hands core's `cannedHost` to the run objects (`useTestHosts`), so no deployed build
 carries it.
 
-The wasm build isn't wired yet: `src/engine-wasm.ts` refuses every call until the wasm API is built.
+The wasm build imports the module from `crates/target` (build it first: `pnpm wasm` at the top). `src/engine-wasm.ts`
+drives its API (`crates/buffaflow-wasm/README.md`): the module never waits, so each host step, limiter ask and
+shared-state read comes back as a need that the run object answers with another call. One queue in it carries every
+change call and every batch of step answers, in order, and holds through a call left `open` (waiting on limiter slots
+or shared state) until the answer that closes it. If such an ask fails, the handle is dropped and the next wake
+replays on a new one. The run object hands the core its store synchronously (`RunSide`): lines are kept byte for byte as
+the core wrote them. The limiter is asked for a type's slots by count (`LimiterObject.acquireMany`). Slots come back
+by type, so the run object keeps its leases per scope and type and gives back the oldest.
+
+The Worker suite runs on both: `vitest.config.ts` (TS) and `vitest.wasm.config.ts` (wasm, `test/wrangler.wasm.toml`),
+both in the top-level `pnpm test`. A test checks each runs the core it means to (`status().engine`).
+`node bench/dev.ts --engine wasm` benches the wasm build.
 
 ## The alarm
 

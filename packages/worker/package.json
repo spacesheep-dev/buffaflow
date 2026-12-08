@@ -6,6 +6,7 @@
   "main": "./src/index.ts",
   "scripts": {
     "test": "vitest run",
+    "test:wasm": "vitest run -c vitest.wasm.config.ts",
     "typecheck": "tsc -p . --noEmit && tsc -p dev/ui --noEmit",
     "dev": "wrangler dev",
     "dev:local": "wrangler dev -c dev/wrangler.toml -c wrangler.toml --local",

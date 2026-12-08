@@ -14,7 +14,8 @@
     "bench:worker": "node bench/worker.ts",
     "buffaflow": "node packages/cli/bin/buffaflow.ts",
     "bench:telemetry": "node bench/telemetry.ts",
-    "proto": "buf lint && buf generate"
+    "proto": "buf lint && buf generate",
+    "wasm": "cd crates && cargo build --profile wasm --target wasm32-unknown-unknown -p buffaflow-wasm"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.76.0",

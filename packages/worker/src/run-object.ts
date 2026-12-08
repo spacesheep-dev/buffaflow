@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { connectHost, fetchTransport, type ConnectHost } from "@buffaflow/connect";
 import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, entryLine } from "@buffaflow/core";
-import { core } from "./engine-core.ts";
+import { core, type RunSide } from "./engine-core.ts";
 import type {
   CannedHost,
   EngineApi,
@@ -92,6 +92,8 @@ export class RunObject extends DurableObject<Env> {
   /** Limiter slots to give back, per scope, and whether a send is on its way. */
   private owed = new Map<string, string[]>();
   private owedSoon = false;
+  /** Leases held by this run's steps, per scope and node type, for a release by type (the wasm core's). */
+  private leases = new Map<string, Map<string, string[]>>();
   private testDropOwed = 0;
   /** Per node type: the longest timeout a step of that type has in this run's graph. */
   private holds: Map<string, number> | undefined;
@@ -111,7 +113,7 @@ export class RunObject extends DurableObject<Env> {
     this.limits = parseLimits(env.LIMITS);
     this.testClock = env.ALLOW_TEST_CLOCK === "1" && this.db.getNum("test_now") !== undefined;
     for (const [name, t] of this.db.nodeTypes()) this.types.set(name, t.info as unknown as NodeTypeInfo);
-    this.engine = core().createEngine(this.options());
+    this.engine = core().createEngine(this.options(), this.side());
   }
 
   // ---------- the engine's calls, for the Engine entrypoint ----------
@@ -235,8 +237,9 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
+  status(): { engine: "ts" | "wasm"; run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
     return {
+      engine: core().name,
       bytes: this.ctx.storage.sql.databaseSize,
       tables: this.db.tables(),
       ...(this.run ? { run: this.run } : {}),
@@ -400,7 +403,7 @@ export class RunObject extends DurableObject<Env> {
   /** The index row again, from the journal alone. */
   private rebuildIndex(): void {
     try {
-      const row = core().indexRow((afterSeq) => this.db.read(afterSeq, 2000));
+      const row = this.run ? core().indexRow(this.run, (afterSeq) => this.db.read(afterSeq, 2000), this.side()) : undefined;
       if (row) {
         this.db.putIndex(row);
         this.db.set("index_rebuilds", (this.db.getNum("index_rebuilds") ?? 0) + 1);
@@ -704,6 +707,84 @@ export class RunObject extends DurableObject<Env> {
         },
         nodeType: (name) => (this.run && testHosts.get(this.run) ? testHosts.get(this.run)!.nodeType(name) : this.types.get(name)),
       },
+    };
+  }
+
+  /**
+   * The run object as the wasm core sees it: the same store, its SQLite synchronous as it is, and the limiter asked
+   * for slots of a type by count (the TS core ignores this). An append does what the RunStore's does around it.
+   */
+  private side(): RunSide {
+    const db = this.db;
+    const self = this;
+    let cut = false;
+    return {
+      append(run, lines, expectSeq) {
+        if (cut) throw new Error("test cut after append");
+        self.bind(run);
+        if (db.get("run") === undefined) db.set("run", run);
+        const written = db.appendLines(lines, expectSeq, self.now() + INDEX_RETRY_MS);
+        if (!Array.isArray(written)) return -(written.conflict + 1);
+        void self.schedule();
+        self.lastProgress = Date.now();
+        if (self.testCut && written.some((e) => e.type === self.testCut)) {
+          // Kept, and nothing after it: the call fails at its next write, and this object dies once the append is durable.
+          self.testCut = undefined;
+          cut = true;
+          void self.ctx.storage.sync().then(() => self.ctx.abort("test cut after append"));
+        } else self.notify(written);
+        return written[written.length - 1]?.seq ?? expectSeq;
+      },
+      readLines: (run, afterSeq, limit) => (run === self.run ? db.lines(afterSeq, limit) : ""),
+      lastSeq: (run) => (run === self.run ? db.lastSeq() : 0),
+      putIndex(row) {
+        if (cut) throw new Error("test cut after append");
+        db.putIndex(JSON.parse(row) as RunIndexRow);
+        self.pushIndexSoon();
+      },
+      getIndex(run) {
+        const row = run === self.run ? db.getIndex(run) : undefined;
+        return row ? JSON.stringify(row) : undefined;
+      },
+      putBlob(ref, bytes) {
+        if (cut) throw new Error("test cut after append");
+        db.putBlobAt(ref, bytes);
+      },
+      getBlob(ref) {
+        try {
+          return db.getBlob({ blob: ref, bytes: 0 });
+        } catch {
+          return undefined;
+        }
+      },
+      async acquire(scope, type, count) {
+        const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
+        const owed = self.owed.get(scope);
+        if (owed) self.owed.delete(scope);
+        const t0 = Date.now();
+        let got: Awaited<ReturnType<typeof stub.acquireMany>>;
+        try {
+          got = await stub.acquireMany(type, self.now(), owed, self.holdMs(type), count);
+        } catch (err) {
+          if (owed) self.owe(scope, owed); // not told: tell it again
+          throw err;
+        }
+        self.spent.limiter += Date.now() - t0;
+        self.spent.limiterCalls++;
+        let byType = self.leases.get(scope);
+        if (!byType) self.leases.set(scope, (byType = new Map()));
+        const held = byType.get(type);
+        if (held) held.push(...got.leases);
+        else byType.set(type, [...got.leases]);
+        return got.retryAt !== undefined ? { granted: got.granted, retryAt: got.retryAt } : { granted: got.granted };
+      },
+      release(scope, type) {
+        // The oldest lease of that type: the ones left run out no sooner than the steps still holding them need.
+        const lease = self.leases.get(scope)?.get(type)?.shift();
+        if (lease) self.owe(scope, [lease]);
+      },
+      limited: this.env.ALLOW_TEST_CLOCK === "1" || this.limits.byType["*"] ? ["*"] : Object.keys(this.limits.byType),
+      trace: this.env.TRACE_CONTEXT !== "0",
     };
   }
 

@@ -5,6 +5,11 @@ import type { JournalEntry, RunView } from "@buffaflow/core";
 import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
 
 describe("a run in its Durable Object", () => {
+  it("runs on the core this build was made with", async () => {
+    const { run } = await start(chain, { x: 1 });
+    expect((await runObject(run).status()).engine).toBe(env.TEST_ENGINE ?? "ts");
+  });
+
   it("runs a graph to the end, calls each step once, and writes its index row", async () => {
     const { run, existing } = await start(chain, { x: 40 });
     expect(existing).toBe(false);

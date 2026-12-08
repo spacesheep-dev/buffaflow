@@ -39,6 +39,8 @@ export interface Env {
   TRACE_CONTEXT?: string;
   /** "1" lets a test put a run on a clock it moves itself (test/wrangler.toml only). */
   ALLOW_TEST_CLOCK?: string;
+  /** Test configs only: the core this build was made with, for the suite to check it runs the one it means to. */
+  TEST_ENGINE?: string;
 }
 
 /** A Durable Object's methods as its stub gives them: every call async. Keeps RPC's deep types out of the checker. */
