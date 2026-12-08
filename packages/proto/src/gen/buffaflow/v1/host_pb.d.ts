@@ -252,6 +252,21 @@ export declare type ListNodeTypesRequest = Message<"buffaflow.v1.ListNodeTypesRe
    * @generated from field: repeated string names = 1;
    */
   names: string[];
+
+  /**
+   * The run's, from its run_started, when the engine asks for a run's graph: so a host can answer per maker. A host
+   * that doesn't need them ignores them; both are unset when nothing asks for a run.
+   *
+   * @generated from field: string scope = 2;
+   */
+  scope: string;
+
+  /**
+   * Opaque: who the run acts as, as the caller gave it at start.
+   *
+   * @generated from field: google.protobuf.Value actor = 3;
+   */
+  actor?: Value | undefined;
 };
 
 /**

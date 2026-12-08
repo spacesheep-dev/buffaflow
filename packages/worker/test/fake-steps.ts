@@ -75,7 +75,7 @@ export class Ledger extends DurableObject {
   typesAsked(names: string[]): void {
     this.sql.exec("INSERT INTO type_asks (names) VALUES (?)", JSON.stringify(names));
   }
-  /** One nodeTypes call over the binding, with the actor and scope the engine sent. */
+  /** One nodeTypes ask (over the binding, or ListNodeTypes over Connect), with the actor and scope the engine sent. */
   typesCalled(names: string[], actor: Json | undefined, scope: string | undefined): void {
     this.sql.exec("INSERT INTO type_calls (names, actor, scope) VALUES (?, ?, ?)", JSON.stringify(names), actor === undefined ? null : JSON.stringify(actor), scope ?? null);
   }
@@ -121,14 +121,14 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
 
   /** The same host as HostService over Connect (host.proto), for an engine set to HOST_PROTOCOL = "connect". */
   override async fetch(req: Request): Promise<Response> {
-    const res = fetchHandler(hostRoutes({ runStep: (r) => this.run(r), cancelJob: (r) => this.cancelJob(r), nodeTypes: (names) => this.listed(names) }))(req);
+    const res = fetchHandler(hostRoutes({ runStep: (r) => this.run(r), cancelJob: (r) => this.cancelJob(r), nodeTypes: (names, actor, scope) => this.listed(names, actor, scope) }))(req);
     return res ?? new Response("not found", { status: 404 });
   }
 
-  /** ListNodeTypes: the names asked for go in the ledger; no names lists every type. */
-  private async listed(names: string[]): Promise<NodeTypeInfo[]> {
+  /** ListNodeTypes: the names asked for go in the ledger; no names lists every type. The rest as nodeTypes. */
+  private async listed(names: string[], actor?: Json, scope?: string): Promise<NodeTypeInfo[]> {
     await this.ledger().typesAsked(names);
-    return names.length === 0 ? Object.values(FAKE_TYPES) : this.oldNodeTypes(names);
+    return names.length === 0 ? Object.values(FAKE_TYPES) : this.nodeTypes(names, actor, scope);
   }
 
   /**
