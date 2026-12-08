@@ -24,7 +24,7 @@ import type {
 } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import { limitFor, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
+import { firstStepType, limitFor, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
 import { traceContextTelemetry } from "@buffaflow/otel/propagate";
 
@@ -527,10 +527,9 @@ export class RunObject extends DurableObject<Env> {
   }
 
   private async release(): Promise<void> {
-    // The run settled and its first step didn't take the Engine's slot (a run that already was, or failed at start).
-    const unused = this.grant;
+    // The run settled and its first step didn't take the Engine's slot (it failed at start).
+    if (this.grant) this.owe(this.grant.scope, [this.grant.slot.lease]);
     this.grant = undefined;
-    if (unused) this.owe(unused.scope, [unused.slot.lease]);
     this.working--;
     if (this.working > 0) return;
     // Parked or ended: the engine's Timer holds any deadline. Otherwise (a retry or the limiter is due, or the
@@ -919,70 +918,36 @@ export class RunObject extends DurableObject<Env> {
   }
 
   /**
-   * The Engine asked the limiter for the first step's slot while this object was being made (Engine.start): on
-   * Cloudflare a caller's first call to an object costs ~250 ms, so the run's own first ask paid it before step 1.
-   * The slot serves the first ask of its type, as a kept slot does. It's kept only for a new run whose first step is
-   * of that type (the Engine guesses without the node types); else it goes back at once.
-   *
-   * Its lease was taken without a hold time (the Engine doesn't load node types), so it lasts the limiter's grace
-   * (30 s). `extend` gives it the step's hold time, sent now rather than at the step, so this object's own first
-   * call to the limiter runs beside the start and step 1, and a type counted per minute (whose every step asks)
-   * finds it warm at step 2. Lost (the call fails, or never lands): the lease keeps only its grace, and if step 1
-   * runs longer than that the slot frees under it, so one more step of the type may run beside the limit, once.
+   * The Engine's slot for the first step (Engine.start), kept for a new run whose first step is of its type, else
+   * given back at once. Its lease lasts only the limiter's grace (30 s): `extend` gives it the step's hold time, sent
+   * now so this object's own first call to the limiter runs beside step 1. Lost (fails, or never lands): if step 1
+   * runs past the grace, the slot frees under it, so one more step of the type may run beside the limit, once.
    */
   private takeGrant(req: StartRequest, grant: Grant): void {
-    const slot: Slot = { lease: grant.lease, ...(grant.keepUntil !== undefined ? { keepUntil: grant.keepUntil } : {}), contended: !!grant.contended, since: this.now(), uses: 0 };
     this.spent.limiterCalls++; // the Engine's ask, made for this run
     // Already started (a start key's run): its first step is past. Or not this type.
-    if (this.db.lastSeq() > 0 || !this.firstStepIs(req.graph, grant.type)) {
-      this.owe(req.scope, [grant.lease]);
-      return;
-    }
+    if (this.db.lastSeq() > 0 || firstStepType(req.graph, this.limits) !== grant.type) return this.owe(req.scope, [grant.lease]);
+    const slot: Slot = { lease: grant.lease, ...(grant.keepUntil !== undefined ? { keepUntil: grant.keepUntil } : {}), contended: !!grant.contended, since: this.now(), uses: 1 };
     this.grant = { scope: req.scope, type: grant.type, slot };
     let holdMs: number | undefined;
     try {
       holdMs = core().holds(req.graph, (name) => this.types.get(name)).get(grant.type);
-    } catch {
-      holdMs = undefined; // a graph that doesn't compile fails at start, and gives the slot back
-    }
-    if (this.dropExtends > 0) {
-      this.dropExtends--;
-      return;
-    }
+    } catch {} // a graph that doesn't compile fails at start, and gives the slot back
+    if (this.dropExtends > 0) return void this.dropExtends--;
     const stub = this.env.LIMITER.getByName(req.scope) as unknown as Remote<LimiterObject>;
-    this.ctx.waitUntil(
-      stub.extend(grant.lease, this.now(), holdMs).then(
-        (ok) => {
-          this.spent.limiterCalls++; // not in spent.limiter: no step waits for it
-          if (!ok) delete slot.keepUntil; // it ran out: not kept for a later step
-        },
-        (err) => {
-          delete slot.keepUntil;
-          console.error(`limiter slot of ${this.run}'s first step not extended; it lasts the limiter's grace`, err);
-        },
-      ),
-    );
-  }
-
-  /** The graph's event starts exactly one node, and it's of this type (not a flow node). */
-  private firstStepIs(graph: Graph, type: string): boolean {
-    if (type.startsWith("flow.")) return false;
-    const event = graph.nodes.find((n) => this.types.get(n.type)?.kind === "event");
-    if (!event) return false;
-    const exec = new Set(this.types.get(event.type)!.outputs.filter((p) => p.execution).map((p) => p.name));
-    const next = new Set(graph.wires.filter((w) => w.from.node === event.id && exec.has(w.from.port)).map((w) => w.to.node));
-    if (next.size !== 1) return false;
-    const [id] = next;
-    return graph.nodes.find((n) => n.id === id)?.type === type;
+    const extended = stub.extend(grant.lease, this.now(), holdMs).catch(() => false);
+    this.ctx.waitUntil(extended.then((ok) => {
+      this.spent.limiterCalls++; // not in spent.limiter: no step waits for it
+      if (!ok) delete slot.keepUntil; // ran out or failed: not kept for a later step
+    }));
   }
 
   /** The Engine's slot, for this run's first ask of its type. */
   private useGrant(scope: string, type: string): Slot | undefined {
     const g = this.grant;
-    if (!g || g.scope !== scope || g.type !== type) return undefined;
+    if (g?.scope !== scope || g.type !== type) return undefined;
     this.grant = undefined;
     g.slot.since = this.now();
-    g.slot.uses = 1;
     this.spent.limiterGranted++;
     return g.slot;
   }

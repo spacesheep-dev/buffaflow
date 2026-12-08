@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { setOwn } from "@buffaflow/core";
+import { setOwn, type Graph } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { RunObject } from "./run-object.ts";
 
@@ -42,6 +42,17 @@ export function parseLimits(json: string | undefined): Limits {
 /** A node type's limit, else the "*" one. Own keys only: a type called constructor is a type, not Object's. */
 export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
   (Object.hasOwn(limits.byType, nodeType) ? limits.byType[nodeType] : undefined) ?? limits.byType["*"];
+
+/**
+ * A run's first step's node type, when it has a limit and the graph says it without the host's node types: every node
+ * nothing wires into (the event, and value nodes) wires only into one node, which isn't a flow node.
+ */
+export function firstStepType(graph: Graph, limits: Limits): string | undefined {
+  const into = new Set(graph.wires.map((w) => w.to.node));
+  const next = new Set(graph.wires.filter((w) => !into.has(w.from.node)).map((w) => w.to.node));
+  const type = next.size === 1 ? graph.nodes.find((n) => next.has(n.id))?.type : undefined;
+  return type && !type.startsWith("flow.") && limitFor(limits, type) ? type : undefined;
+}
 
 /**
  * `keepUntil`: until then the run may hand the slot from a finished step to its next step of the type itself, without

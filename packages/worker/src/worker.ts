@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest, StepId } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import { limitFor, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
+import { firstStepType, parseLimits, type LimiterObject } from "./limiter-object.ts";
 import type { RunObject } from "./run-object.ts";
 import { checkListQuery, signalRequest, startRequest, type Graph, type GraphProblem, type NodeTypeInfo } from "@buffaflow/core";
 import { core } from "./engine-core.ts";
@@ -98,18 +98,9 @@ export class Engine extends WorkerEntrypoint<Env> {
     // makes no tables for an id that was never started). holdMs 0: the hold time needs the host's node types, which
     // only the run object loads, so the lease lasts the limiter's grace until the run object extends it.
     const limiter = this.env.LIMITER.getByName(req.scope) as unknown as Remote<LimiterObject>;
-    const [got] = await Promise.all([
-      limiter.acquire(type, Date.now(), undefined, 0, run).catch(() => undefined), // refused or failed: the run asks itself
-      obj.getRun(run).catch(() => undefined),
-    ]);
-    const grant: Grant | undefined = got?.ok && got.lease ? { type, lease: got.lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), ...(got.contended ? { contended: true as const } : {}) } : undefined;
-    try {
-      return await obj.start(run, req, grant);
-    } catch (err) {
-      // Most likely never handed over; if it was, it's given back twice, which is harmless. Not told: it runs out in 30 s.
-      if (grant) this.ctx.waitUntil(limiter.release(grant.lease).catch(() => {}));
-      throw err;
-    }
+    // Refused or failed: the run asks itself. If start throws, the slot runs out after the grace.
+    const [got] = await Promise.all([limiter.acquire(type, Date.now(), undefined, 0, run).catch(() => undefined), obj.getRun(run).catch(() => undefined)]);
+    return obj.start(run, req, got?.ok && got.lease ? { ...got, type } : undefined);
   }
 
   async signal(run: RunId, signal: Signal): Promise<void> {
@@ -186,22 +177,6 @@ export class Engine extends WorkerEntrypoint<Env> {
     if (typeof run !== "string" || !RUN_ID.test(run)) throw new HttpError(404, "not_found", `no run ${String(run)}`);
     return this.env.RUN.getByName(run) as unknown as Remote<RunObject>;
   }
-}
-
-/**
- * The node type of a run's first step, when the Engine can tell without the host's node types and it has a limit:
- * every node nothing wires into (the event, and value nodes) wires only into one node, which isn't a flow node. The
- * run object checks it against the node types and gives back a slot that doesn't fit.
- */
-export function firstStepType(graph: StartRequest["graph"], limits: ReturnType<typeof parseLimits>): string | undefined {
-  const into = new Set(graph.wires.map((w) => w.to.node));
-  const entries = new Set(graph.nodes.filter((n) => !into.has(n.id)).map((n) => n.id));
-  const next = new Set(graph.wires.filter((w) => entries.has(w.from.node)).map((w) => w.to.node));
-  if (entries.size === 0 || next.size !== 1) return undefined;
-  const [id] = next;
-  const type = graph.nodes.find((n) => n.id === id)?.type;
-  if (type === undefined || type.startsWith("flow.")) return undefined;
-  return limitFor(limits, type) ? type : undefined;
 }
 
 /** No public route: the Worker is reached only through its service binding. */
