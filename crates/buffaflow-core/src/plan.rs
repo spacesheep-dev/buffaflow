@@ -167,7 +167,11 @@ fn is_prefix(a: &[String], b: &[String]) -> bool {
     a.len() <= b.len() && a.iter().zip(b).all(|(x, y)| x == y)
 }
 pub(crate) fn place(chain: &[String]) -> String {
-    if chain.is_empty() { "outside".into() } else { format!("in {}", chain.join(" > ")) }
+    if chain.is_empty() {
+        "outside".into()
+    } else {
+        format!("in {}", chain.join(" > "))
+    }
 }
 
 struct In {
@@ -207,7 +211,16 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
         let type_name = js_string(node.get("type"));
         let flow = flow_type(&type_name);
         let ty = match flow {
-            Some((_, outs)) => NodeTypeInfo { name: type_name.clone(), kind: NodeKind::Flow, inputs: vec![], outputs: outs.iter().map(|n| PortSpec { name: n.to_string(), execution: true, ..Default::default() }).collect(), timeout: None, version: Some("1".into()), title: None, may_wait: None },
+            Some((_, outs)) => NodeTypeInfo {
+                name: type_name.clone(),
+                kind: NodeKind::Flow,
+                inputs: vec![],
+                outputs: outs.iter().map(|n| PortSpec { name: n.to_string(), execution: true, ..Default::default() }).collect(),
+                timeout: None,
+                version: Some("1".into()),
+                title: None,
+                may_wait: None,
+            },
             None if type_name.starts_with("flow.") => fail!("unknown node type: {type_name}"),
             None => match node_type(&type_name).filter(|t| t.kind != NodeKind::Flow) {
                 Some(t) => {
@@ -294,7 +307,12 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
     }
     for w in wires {
         let (Some(from), Some(to)) = (text(w, "from", "node"), text(w, "to", "node")) else { continue };
-        plan.raw.entry(from.to_string()).or_default().push(RawWire { port: text(w, "from", "port").unwrap_or("").into(), to: to.into(), to_port: text(w, "to", "port").unwrap_or("").into(), side: w.get("side") == Some(&Value::Bool(true)) });
+        plan.raw.entry(from.to_string()).or_default().push(RawWire {
+            port: text(w, "from", "port").unwrap_or("").into(),
+            to: to.into(),
+            to_port: text(w, "to", "port").unwrap_or("").into(),
+            side: w.get("side") == Some(&Value::Bool(true)),
+        });
     }
     if plan.error.is_some() {
         return plan;

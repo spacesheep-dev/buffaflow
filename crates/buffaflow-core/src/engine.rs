@@ -159,7 +159,11 @@ impl Engine {
         Ok(json!({ "blob": r.blob, "bytes": r.bytes }))
     }
     fn stored(&mut self, v: &Value) -> Result<Value> {
-        if needs_blob(v) { self.put_json(v) } else { Ok(v.clone()) }
+        if needs_blob(v) {
+            self.put_json(v)
+        } else {
+            Ok(v.clone())
+        }
     }
     fn get_json(&mut self, r: &BlobRef) -> Result<Rc<Value>> {
         if let Some(v) = self.blobs.map.get(&r.blob) {
@@ -333,7 +337,22 @@ impl Engine {
 
     fn new_ctx(&self, run: &str, rt: Runtime, mut st: RunState) -> Ctx {
         (st.ready.compact(), st.open_steps.compact(), st.waiting.compact(), st.timed.compact(), st.joins.compact(), st.signals.compact());
-        Ctx { run: run.to_string(), rt, st, now: self.d.clock.now(), out: vec![], calls: vec![], closers: vec![], shared: vec![], cancels: vec![], acquired: vec![], refused: HashSet::new(), finished: HashSet::new(), progress: false, due_now: false }
+        Ctx {
+            run: run.to_string(),
+            rt,
+            st,
+            now: self.d.clock.now(),
+            out: vec![],
+            calls: vec![],
+            closers: vec![],
+            shared: vec![],
+            cancels: vec![],
+            acquired: vec![],
+            refused: HashSet::new(),
+            finished: HashSet::new(),
+            progress: false,
+            due_now: false,
+        }
     }
 
     /// The end of a transaction: the walk, one append, and the host calls it decided on queued for after.
@@ -341,7 +360,8 @@ impl Engine {
         if walk {
             if std::mem::take(&mut ctx.rt.cold) && ended(ctx) {
                 // Just replayed: an ended run's job cancels are asked again (the first ask may have died with the process).
-                let again = ctx.st.job_cancels.iter().map(|(step, job)| Cancel { step: step.clone(), job: job.clone(), key: ctx.st.find(step).map_or(format!("{}/{step}", ctx.run), |s| s.key(&ctx.run)) });
+                let again =
+                    ctx.st.job_cancels.iter().map(|(step, job)| Cancel { step: step.clone(), job: job.clone(), key: ctx.st.find(step).map_or(format!("{}/{step}", ctx.run), |s| s.key(&ctx.run)) });
                 ctx.cancels.extend(again.collect::<Vec<_>>());
             }
             self.advance(ctx)?;
@@ -634,7 +654,18 @@ impl Engine {
     fn push_call(&mut self, ctx: &mut Ctx, step: usize, input: &Value, slot: Option<String>) {
         let s = ctx.st.step(step);
         let p = &ctx.st.plan.nodes[s.plan];
-        let req = StepRequest { run: ctx.run.clone(), step: s.id.clone(), node: p.node.clone(), input: input.as_object().cloned().unwrap_or_default(), key: s.key(&ctx.run), attempt: s.attempt, deadline: s.started_at + p.timeout_ms, scope: ctx.st.scope.clone(), actor: ctx.st.actor.clone(), resume: s.resume.clone() };
+        let req = StepRequest {
+            run: ctx.run.clone(),
+            step: s.id.clone(),
+            node: p.node.clone(),
+            input: input.as_object().cloned().unwrap_or_default(),
+            key: s.key(&ctx.run),
+            attempt: s.attempt,
+            deadline: s.started_at + p.timeout_ms,
+            scope: ctx.st.scope.clone(),
+            actor: ctx.st.actor.clone(),
+            resume: s.resume.clone(),
+        };
         self.calls_made += 1;
         ctx.rt.inflight.insert(s.id.clone(), (s.run_seq, self.calls_made));
         ctx.calls.push(Call { id: self.calls_made, step: s.id.clone(), run_seq: s.run_seq, req, slot });
@@ -800,16 +831,22 @@ impl Engine {
     }
 
     fn end_run(&mut self, ctx: &mut Ctx, status: &str, reason: Option<String>, code: Option<&str>) -> Result<()> {
-        let jobs: Vec<_> = ctx.st.waiting.keys().filter_map(|i| {
-            let step = ctx.st.step(*i);
-            step.wait.as_ref()?.job.clone().map(|job| Cancel { step: step.id.clone(), job, key: step.key(&ctx.run) })
-        }).collect();
+        let jobs: Vec<_> = ctx
+            .st
+            .waiting
+            .keys()
+            .filter_map(|i| {
+                let step = ctx.st.step(*i);
+                step.wait.as_ref()?.job.clone().map(|job| Cancel { step: step.id.clone(), job, key: step.key(&ctx.run) })
+            })
+            .collect();
         for c in jobs {
             self.emit(ctx, Body::JobCancelRequested { step: c.step.clone(), job: c.job.clone() })?;
             ctx.cancels.push(c);
         }
         let fields = &ctx.st.plan.fields;
-        let outputs = (status == "done" && !fields.is_empty()).then(|| fields.iter().map(|(name, default, _)| (name.clone(), ctx.st.fields.get(name).filter(|v| !v.is_null()).unwrap_or(default).clone())).collect());
+        let outputs = (status == "done" && !fields.is_empty())
+            .then(|| fields.iter().map(|(name, default, _)| (name.clone(), ctx.st.fields.get(name).filter(|v| !v.is_null()).unwrap_or(default).clone())).collect());
         self.emit(ctx, Body::RunEnded { status: status.into(), reason, outputs, code: code.map(String::from) })?;
         ctx.progress = true;
         // Answers still on their way are dropped when they come; nothing waits for them.
@@ -929,7 +966,10 @@ impl Engine {
                 }
                 // The list is held while the For each runs, so its size is capped: big items go as references.
                 if json_over(&input["items"], self.o.max_items_bytes) {
-                    let message = format!("items_too_big: items is over {}; a For each holds its whole list while it runs. Pass references (ids, keys or URLs) as the items and load each one in the step that uses it.", size_text(self.o.max_items_bytes));
+                    let message = format!(
+                        "items_too_big: items is over {}; a For each holds its whole list while it runs. Pass references (ids, keys or URLs) as the items and load each one in the step that uses it.",
+                        size_text(self.o.max_items_bytes)
+                    );
                     return self.fail_final(ctx, step, &message, None, "items_too_big");
                 }
                 ctx.st.step_mut(step).items = Some(Rc::new(items.clone()));
@@ -1112,7 +1152,22 @@ impl Engine {
             js_normalise(&mut input);
             let now = self.d.clock.now();
             let stored = self.stored(&input)?;
-            let mut first = Entry { seq: 1, at: now, body: Body::RunStarted { format: JOURNAL_FORMAT, run: run.clone(), scope: req.scope.clone(), workflow: req.workflow.clone().filter(|w| !w.is_empty()), trace: None, graph: req.graph, input: stored, start_key: req.start_key, actor: req.actor, node_types: Obj::new() } };
+            let mut first = Entry {
+                seq: 1,
+                at: now,
+                body: Body::RunStarted {
+                    format: JOURNAL_FORMAT,
+                    run: run.clone(),
+                    scope: req.scope.clone(),
+                    workflow: req.workflow.clone().filter(|w| !w.is_empty()),
+                    trace: None,
+                    graph: req.graph,
+                    input: stored,
+                    start_key: req.start_key,
+                    actor: req.actor,
+                    node_types: Obj::new(),
+                },
+            };
             let mut st = None;
             let host = &self.d.host;
             apply(&mut st, &first, &|name| host.node_type(name))?;
@@ -1177,7 +1232,11 @@ impl Engine {
     pub fn cancel(&mut self, run: &str, reason: &str) -> Result<()> {
         self.call(run, &mut |eng, ctx| {
             let ctx = ctx.ok_or_else(|| Error::NotFound(format!("no run {run}")))?;
-            if ended(ctx) { Ok(()) } else { eng.end_run(ctx, "cancelled", Some(reason.into()), None) }
+            if ended(ctx) {
+                Ok(())
+            } else {
+                eng.end_run(ctx, "cancelled", Some(reason.into()), None)
+            }
         })
     }
 
@@ -1259,7 +1318,20 @@ impl Engine {
                 Phase::Waiting | Phase::Asking => "waiting",
                 _ => "running",
             };
-            let mut v = StepView { step: step.id.clone(), node: st.plan.nodes[step.plan].id.clone(), status: status.into(), attempts: step.attempt, started_at: step.first_at, ended_at: step.ended_at, first_seq: step.first_seq, last_seq: step.last_seq, waiting_on: step.wait.clone(), deadline: step.wait.as_ref().map(|_| step.deadline), error: step.error.clone().filter(|_| step.phase != Phase::Done), items: None };
+            let mut v = StepView {
+                step: step.id.clone(),
+                node: st.plan.nodes[step.plan].id.clone(),
+                status: status.into(),
+                attempts: step.attempt,
+                started_at: step.first_at,
+                ended_at: step.ended_at,
+                first_seq: step.first_seq,
+                last_seq: step.last_seq,
+                waiting_on: step.wait.clone(),
+                deadline: step.wait.as_ref().map(|_| step.deadline),
+                error: step.error.clone().filter(|_| step.phase != Phase::Done),
+                items: None,
+            };
             // The For each itself, not its iterations: how many items, the ones not started too.
             if step.flow == Some(Flow::ForEach) && !step.iter && step.input.is_some() {
                 if step.item_count.is_none() {
@@ -1275,9 +1347,29 @@ impl Engine {
             steps.push(v);
         }
         let not_run = st.plan.nodes.iter().enumerate().filter(|(i, _)| !seen.contains(i));
-        steps.extend(not_run.map(|(_, p)| StepView { step: p.id.clone(), node: p.id.clone(), status: "not_run".into(), attempts: 0, started_at: None, ended_at: None, first_seq: None, last_seq: None, waiting_on: None, deadline: None, error: None, items: None }));
+        steps.extend(not_run.map(|(_, p)| StepView {
+            step: p.id.clone(),
+            node: p.id.clone(),
+            status: "not_run".into(),
+            attempts: 0,
+            started_at: None,
+            ended_at: None,
+            first_seq: None,
+            last_seq: None,
+            waiting_on: None,
+            deadline: None,
+            error: None,
+            items: None,
+        }));
         let input = if is_blob_ref(&st.input) { (*self.get_json(&blob_ref(&st.input))?).clone() } else { st.input.clone() };
-        Ok(RunView { index: self.d.store.get_index(run)?.unwrap_or_else(|| st.index_row()), graph: st.graph.clone(), input, steps, outputs: st.ended.as_ref().and_then(|e| e.outputs.clone()), last_seq: st.seq })
+        Ok(RunView {
+            index: self.d.store.get_index(run)?.unwrap_or_else(|| st.index_row()),
+            graph: st.graph.clone(),
+            input,
+            steps,
+            outputs: st.ended.as_ref().and_then(|e| e.outputs.clone()),
+            last_seq: st.seq,
+        })
     }
 
     /// One page, in seq order: at most `limit` entries (default and most: EVENTS_PAGE_MAX).

@@ -1,0 +1,430 @@
+//! Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
+//! rules (plan.rs), one for one and with the same words; the warnings are what `compile` lets through but a person
+//! should see. A port of packages/core/src/check.ts. Pure, like `compile`.
+use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortSpec};
+use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
+use crate::util::{js_string, parse_duration, to_json};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+const FLOW_PORTS: [(&str, &str, &str); 6] = [
+    ("flow.router", "!run value", "!else value route:string"),
+    ("flow.parallel", "!run", ""),
+    ("flow.for_each", "!run items:list", "!each !done item index:number count:number"),
+    ("flow.collect", "!run value", "!then list:list count:number"),
+    ("flow.join", "", "!then arrived:list"),
+    ("flow.wait", "!run duration:string until:number event:string where:object timeout:string", "!then !timeout payload signal:object"),
+];
+
+/// "!run items:list": an execution port, then a data port with its type.
+fn ports(spec: &str) -> Vec<PortSpec> {
+    let port = |p: &str| {
+        let (name, ty) = p.trim_start_matches('!').split_once(':').map_or((p.trim_start_matches('!'), None), |(n, t)| (n, Some(t.to_string())));
+        PortSpec { name: name.into(), execution: p.starts_with('!'), ty, ..Default::default() }
+    };
+    spec.split_whitespace().map(port).collect()
+}
+
+/// The flow node types as a registry would list them, with their data ports (docs/semantics.md, 4).
+pub fn flow_node_types() -> Vec<NodeTypeInfo> {
+    let ty = |(name, inputs, outputs): &(&str, &str, &str)| NodeTypeInfo {
+        name: name.to_string(),
+        kind: NodeKind::Flow,
+        inputs: ports(inputs),
+        outputs: ports(outputs),
+        timeout: None,
+        version: Some("1".into()),
+        title: None,
+        may_wait: None,
+    };
+    FLOW_PORTS.iter().map(ty).collect()
+}
+
+/// A router's route ports, as far as its `values.routes` can be read.
+fn route_ports(node: &Value) -> Vec<&str> {
+    let routes = node.get("values").and_then(|v| v.get("routes")).and_then(Value::as_array);
+    routes.into_iter().flatten().filter_map(|r| r.as_object()?.get("port")?.as_str()).collect()
+}
+
+/// Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
+/// the outer type of the other ("list" and "list<number>").
+pub fn types_fit(from: Option<&str>, to: Option<&str>) -> bool {
+    let open = |t: Option<&str>| matches!(t, None | Some("" | "any" | "json"));
+    let outer = |t: &str| t.split('<').next().unwrap_or("").to_string();
+    match (from, to) {
+        (Some(f), Some(t)) if !open(from) && !open(to) && f != t => (f == outer(f) || t == outer(t)) && outer(f) == outer(t),
+        _ => true,
+    }
+}
+
+struct N<'a> {
+    id: &'a str,
+    node: &'a Value,
+    ty: NodeTypeInfo,
+    known: bool,
+    flow: Option<Flow>,
+    chain: Vec<String>,
+    reachable: bool,
+    exec: Vec<(String, Vec<usize>)>,
+    all_exec: Vec<usize>,
+    /// Data wires in, by port: the source node (None: state) and its port.
+    data_in: Vec<(String, Vec<(Option<usize>, String)>)>,
+    read: bool,
+    state_sets: Vec<String>,
+}
+impl N<'_> {
+    /// `compile`'s rule: the port is an execution output of the node's type (an unknown type is taken as an action).
+    fn is_exec_out(&self, port: &str) -> bool {
+        let outputs = |ty: &NodeTypeInfo| ty.outputs.iter().any(|o| o.execution && o.name == port);
+        match self.flow {
+            _ if self.ty.kind == NodeKind::Value => false,
+            _ if port == "failed" => true,
+            None => port == "then" || (self.known && outputs(&self.ty)),
+            Some(Flow::Parallel) => true,
+            Some(Flow::Router) => port == "else" || route_ports(self.node).contains(&port),
+            _ => outputs(&self.ty),
+        }
+    }
+    fn data_out(&self, port: &str) -> Option<&PortSpec> {
+        self.ty.outputs.iter().find(|o| !o.execution && o.name == port)
+    }
+}
+fn is_prefix(a: &[String], b: &[String]) -> bool {
+    a.len() <= b.len() && a.iter().zip(b).all(|(x, y)| x == y)
+}
+fn declares(ports: &[PortSpec], execution: bool) -> bool {
+    ports.iter().any(|p| p.execution == execution)
+}
+
+#[derive(Default)]
+struct Problems {
+    list: Vec<GraphProblem>,
+    seen: HashSet<String>,
+}
+impl Problems {
+    fn add(&mut self, severity: &str, message: String, node: Option<&str>, port: Option<&str>, wire: Option<&str>) {
+        let p = GraphProblem { node: node.map(String::from), port: port.map(String::from), wire: wire.map(String::from), message, severity: severity.into() };
+        if self.seen.insert(to_json(&p)) {
+            self.list.push(p);
+        }
+    }
+    fn err(&mut self, message: String, node: Option<&str>, port: Option<&str>, wire: Option<&str>) {
+        self.add("error", message, node, port, wire)
+    }
+    fn warn(&mut self, message: String, node: Option<&str>, port: Option<&str>, wire: Option<&str>) {
+        self.add("warning", message, node, port, wire)
+    }
+}
+
+pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
+    let mut out = Problems::default();
+    let (Some(graph_nodes), Some(wires)) = (graph.get("nodes").and_then(Value::as_array), graph.get("wires").and_then(Value::as_array)) else {
+        out.err("graph needs nodes and wires".into(), None, None, None);
+        return out.list;
+    };
+    if let Some(i) = graph_nodes.iter().chain(wires).position(|x| !x.is_object()) {
+        let at = if i < graph_nodes.len() { format!("graph.nodes[{i}]") } else { format!("graph.wires[{}]", i - graph_nodes.len()) };
+        out.err(format!("{at}: must be an object"), None, None, None);
+        return out.list;
+    }
+    let mut fields: HashMap<&str, Option<&str>> = HashMap::new();
+    for f in graph.get("state").and_then(Value::as_array).into_iter().flatten() {
+        fields.insert(f.get("name").and_then(Value::as_str).unwrap_or(""), f.get("type").and_then(Value::as_str));
+    }
+
+    // ---- nodes ----
+    let mut nodes: Vec<N> = Vec::new();
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for node in graph_nodes {
+        let Some(id) = node.get("id").and_then(Value::as_str).filter(|id| valid_id(id)) else {
+            out.err(format!("bad node id: {}", js_string(node.get("id"))), node.get("id").and_then(Value::as_str), None, None);
+            continue;
+        };
+        let at = Some(id);
+        if id == STATE_NODE {
+            out.err(format!("node id \"{STATE_NODE}\" is reserved for state fields"), at, None, None);
+            continue;
+        }
+        if by_id.contains_key(id) {
+            out.err(format!("two nodes are called {id}"), at, None, None);
+            continue;
+        }
+        let type_name = js_string(node.get("type"));
+        let flow = flow_type(&type_name).map(|f| f.0);
+        let found = match flow {
+            Some(_) => flow_node_types().into_iter().find(|t| t.name == type_name),
+            None => Some(&type_name).filter(|t| !t.starts_with("flow.")).and_then(|t| node_type(t)).filter(|t| t.kind != NodeKind::Flow),
+        };
+        let known = found.is_some();
+        if !known {
+            out.err(format!("unknown node type: {type_name}"), at, None, None);
+        }
+        let ty = found.unwrap_or(NodeTypeInfo { name: type_name, kind: NodeKind::Action, inputs: vec![], outputs: vec![], timeout: None, version: None, title: None, may_wait: None });
+        let timeout = node.get("timeout").filter(|t| !t.is_null()).cloned().or(ty.timeout.clone().map(Value::String)).unwrap_or(DEFAULT_TIMEOUT.into());
+        if parse_duration(Some(&timeout)).is_none() {
+            out.err(format!("{id}: bad timeout {}", to_json(&timeout)), at, None, None);
+        }
+        if let Some(r) = node.get("retry").filter(|r| r.get("maxAttempts").and_then(Value::as_f64).is_some_and(|m| m > 1.0)) {
+            if ["initialInterval", "maxInterval"].iter().any(|k| r.get(k).is_some_and(|v| parse_duration(Some(v)).is_none())) {
+                out.err(format!("{id}: bad retry interval"), at, None, None);
+            }
+        }
+        let value = |key: &str| node.get("values").and_then(|v| v.get(key));
+        match flow {
+            Some(Flow::Router) => match value("routes").filter(|r| !r.is_null()).map(Value::as_array) {
+                Some(None) => out.err(format!("{id}: routes must be a list"), at, None, None),
+                routes => {
+                    for r in routes.flatten().into_iter().flatten() {
+                        match r.as_object().and_then(|r| r.get("port")).and_then(Value::as_str) {
+                            None => out.err(format!("{id}: each route needs a port"), at, None, None),
+                            Some(port) if r.get("when").is_some_and(|w| !w.is_object()) => out.err(format!("{id}: a route's when must be an object"), at, Some(port), None),
+                            _ => {}
+                        }
+                    }
+                }
+            },
+            Some(Flow::Join) => {
+                if value("mode").is_some_and(|m| !matches!(m.as_str(), Some("all" | "any"))) {
+                    out.err(format!("{id}: mode must be all or any"), at, None, None);
+                }
+            }
+            Some(Flow::ForEach) => {
+                if value("concurrency").is_some_and(|c| c.as_f64().is_none_or(|c| c.fract() != 0.0 || c < 1.0)) {
+                    out.err(format!("{id}: concurrency must be a whole number from 1"), at, None, None);
+                }
+                if let Some(n) = value("items").and_then(Value::as_array).map(Vec::len).filter(|n| *n > MAX_ITEMS) {
+                    out.warn(format!("{id}: items has {n}, and a For each takes at most {MAX_ITEMS}"), at, Some("items"), None);
+                }
+            }
+            _ => {}
+        }
+        by_id.insert(id, nodes.len());
+        nodes.push(N { id, node, ty, known, flow, chain: vec![], reachable: false, exec: vec![], all_exec: vec![], data_in: vec![], read: false, state_sets: vec![] });
+    }
+    let events: Vec<usize> = (0..nodes.len()).filter(|i| nodes[*i].ty.kind == NodeKind::Event).collect();
+    if events.len() != 1 {
+        out.err(format!("graph needs exactly one event node, found {}", events.len()), None, None, None);
+    }
+
+    // ---- wires ----
+    for w in wires {
+        let end = |a: &str, b: &str| w.get(a).and_then(|e| e.get(b)).and_then(Value::as_str);
+        let (Some(from_node), Some(from_port), Some(to_node), Some(to_port)) = (end("from", "node"), end("from", "port"), end("to", "node"), end("to", "port")) else {
+            out.err("a wire needs from and to".into(), None, None, None);
+            continue;
+        };
+        let wire = format!("{from_node}.{from_port}->{to_node}.{to_port}");
+        let wire = Some(wire.as_str());
+        let to = by_id.get(to_node).copied().filter(|_| to_node != STATE_NODE);
+        let to_missing = to_node != STATE_NODE && to.is_none();
+        if to_missing {
+            out.err(format!("a wire ends at {to_node}, which isn't in the graph"), None, None, wire);
+        }
+        // A data wire's end at a node: does the type have that input, and does the value fit it?
+        let data_end = |out: &mut Problems, nodes: &mut Vec<N>, to: usize, from: Option<usize>, from_type: Option<&str>, said: String| {
+            let n = &mut nodes[to];
+            match n.data_in.iter_mut().find(|(p, _)| p == to_port) {
+                Some((_, list)) => list.push((from, from_port.to_string())),
+                None => n.data_in.push((to_port.to_string(), vec![(from, from_port.to_string())])),
+            }
+            let spec = n.ty.inputs.iter().find(|i| i.name == to_port);
+            let message = match spec {
+                _ if !n.known => return,
+                Some(s) if s.execution => format!("{said} is a value, but {}.{to_port} starts the node: use an execution output", n.id),
+                None if n.flow == Some(Flow::Join) => format!("{said} is a value, and a Join takes only execution wires"),
+                None if declares(&n.ty.inputs, false) => format!("{} has no input called {to_port}", n.id),
+                Some(s) if !types_fit(from_type, s.ty.as_deref()) => format!("{said} gives {}, but {}.{to_port} takes {}", from_type.unwrap_or(""), n.id, s.ty.as_deref().unwrap_or("")),
+                _ => return,
+            };
+            out.warn(message, Some(n.id), Some(to_port), wire);
+        };
+        if from_node == STATE_NODE {
+            match (to, fields.get(from_port)) {
+                _ if to_missing => {}
+                (None, _) => out.err("a wire can't go from state to state".into(), None, None, wire),
+                (Some(to), None) => out.err(format!("no state field called {from_port}"), Some(nodes[to].id), Some(to_port), wire),
+                (Some(to), Some(ty)) => data_end(&mut out, &mut nodes, to, None, *ty, format!("state.{from_port}")),
+            }
+            continue;
+        }
+        let Some(&from) = by_id.get(from_node) else {
+            out.err(format!("a wire starts at {from_node}, which isn't in the graph"), None, None, wire);
+            continue;
+        };
+        if to_missing {
+            continue;
+        }
+        let exec = nodes[from].is_exec_out(from_port);
+        let Some(to) = to else {
+            let field = to_port.strip_prefix("set ").unwrap_or("");
+            let at = (Some(nodes[from].id), Some(from_port));
+            match fields.get(field) {
+                None => out.err(format!("no state field to set at port {}", to_json(to_port)), at.0, at.1, wire),
+                Some(_) if nodes.iter().any(|n| n.state_sets.iter().any(|f| f == field)) => out.err(format!("two wires set state field {field}"), at.0, at.1, wire),
+                Some(field_type) => {
+                    nodes[from].state_sets.push(field.to_string());
+                    nodes[from].read = true;
+                    let gives = nodes[from].data_out(from_port).and_then(|o| o.ty.as_deref());
+                    if !exec && !types_fit(gives, *field_type) {
+                        out.warn(format!("{from_node}.{from_port} gives {}, but state field {field} is {}", gives.unwrap_or(""), field_type.unwrap_or("")), at.0, at.1, wire);
+                    }
+                }
+            }
+            continue;
+        };
+        if !exec {
+            nodes[from].read = true;
+            let spec = nodes[from].data_out(from_port).cloned();
+            if nodes[from].known && spec.is_none() && declares(&nodes[from].ty.outputs, false) {
+                out.warn(format!("{from_node} has no output called {from_port}"), Some(nodes[from].id), Some(from_port), wire);
+            }
+            data_end(&mut out, &mut nodes, to, Some(from), spec.as_ref().and_then(|s| s.ty.as_deref()), format!("{from_node}.{from_port}"));
+            continue;
+        }
+        let t = &nodes[to];
+        let side = w.get("side") == Some(&Value::Bool(true));
+        if matches!(t.ty.kind, NodeKind::Value | NodeKind::Event) {
+            out.err(format!("{to_node} can't be started by an execution wire"), Some(t.id), Some(to_port), wire);
+            continue;
+        }
+        if side && t.flow == Some(Flow::Join) {
+            out.err(format!("a side wire can't go into Join {to_node}"), Some(t.id), Some(to_port), wire);
+            continue;
+        }
+        if t.known && t.flow != Some(Flow::Join) {
+            match t.ty.inputs.iter().find(|i| i.name == to_port) {
+                Some(spec) if !spec.execution => out.warn(format!("{from_node}.{from_port} starts a node, but {to_node}.{to_port} takes a value"), Some(t.id), Some(to_port), wire),
+                None if declares(&t.ty.inputs, true) => out.warn(format!("{to_node} has no input called {to_port}"), Some(t.id), Some(to_port), wire),
+                _ => {}
+            }
+        }
+        let f = &mut nodes[from];
+        match f.exec.iter_mut().find(|(p, _)| p == from_port) {
+            Some((_, list)) => list.push(to),
+            None => f.exec.push((from_port.to_string(), vec![to])),
+        }
+        f.all_exec.push(to);
+    }
+
+    // ---- no execution cycles ----
+    let mut colour = vec![0u8; nodes.len()];
+    for root in 0..nodes.len() {
+        if colour[root] != 0 {
+            continue;
+        }
+        let mut stack = vec![(root, 0usize)];
+        colour[root] = 1;
+        while let Some(top) = stack.last_mut() {
+            let t = nodes[top.0].all_exec.get(top.1).copied();
+            top.1 += 1;
+            match t {
+                None => {
+                    colour[top.0] = 2;
+                    stack.pop();
+                }
+                Some(t) if colour[t] == 1 => out.err(format!("execution wires loop through {}", nodes[t].id), Some(nodes[t].id), None, None),
+                Some(t) if colour[t] == 0 => {
+                    colour[t] = 1;
+                    stack.push((t, 0));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // ---- For each bodies: every node's chain ----
+    let mut queue = events.clone();
+    events.iter().for_each(|e| nodes[*e].reachable = true);
+    let mut qi = 0;
+    while qi < queue.len() {
+        let p = queue[qi];
+        qi += 1;
+        let (flow, chain, id) = (nodes[p].flow, nodes[p].chain.clone(), nodes[p].id);
+        if flow == Some(Flow::Collect) && chain.is_empty() {
+            out.err(format!("Collect {id} must be inside a For each"), Some(id), None, None);
+        }
+        for (port, list) in nodes[p].exec.clone() {
+            let mut chain = chain.clone();
+            if flow == Some(Flow::ForEach) && port == "each" {
+                chain.push(id.to_string());
+            } else if flow == Some(Flow::Collect) && port == "then" {
+                chain.pop();
+            }
+            for t in list {
+                let n = &mut nodes[t];
+                if !n.reachable {
+                    n.reachable = true;
+                    n.chain = chain.clone();
+                    queue.push(t);
+                } else if n.chain != chain {
+                    out.err(format!("{} is both inside and outside a For each body ({} and {})", n.id, place(&n.chain), place(&chain)), Some(n.id), None, None);
+                }
+            }
+        }
+    }
+
+    // ---- value nodes live in the deepest body they read from ----
+    fn value_chain(nodes: &mut [N], seen: &mut [u8], out: &mut Problems, v: usize) -> Vec<String> {
+        if seen[v] != 0 {
+            if seen[v] == 1 {
+                out.err(format!("value nodes read each other in a loop through {}", nodes[v].id), Some(nodes[v].id), None, None);
+            }
+            return nodes[v].chain.clone();
+        }
+        seen[v] = 1;
+        let mut chain: Vec<String> = vec![];
+        for (src, port) in nodes[v].data_in.iter().flat_map(|(_, list)| list.clone()).collect::<Vec<_>>() {
+            let c = match src {
+                None => vec![],
+                Some(s) if nodes[s].ty.kind == NodeKind::Value => value_chain(nodes, seen, out, s),
+                Some(s) if !nodes[s].reachable => continue,
+                Some(s) => {
+                    let mut c = nodes[s].chain.clone();
+                    if nodes[s].flow == Some(Flow::ForEach) && (port == "item" || port == "index") {
+                        c.push(nodes[s].id.to_string());
+                    } else if nodes[s].flow == Some(Flow::Collect) {
+                        c.pop();
+                    }
+                    c
+                }
+            };
+            if is_prefix(&chain, &c) {
+                chain = c;
+            } else if !is_prefix(&c, &chain) {
+                out.err(format!("{} reads from two different For each bodies", nodes[v].id), Some(nodes[v].id), None, None);
+            }
+        }
+        nodes[v].chain = chain.clone();
+        seen[v] = 2;
+        chain
+    }
+    let mut seen = vec![0u8; nodes.len()];
+    for v in 0..nodes.len() {
+        if nodes[v].ty.kind == NodeKind::Value {
+            value_chain(&mut nodes, &mut seen, &mut out, v);
+        }
+    }
+
+    for p in &nodes {
+        // ---- state sets only from outside every For each ----
+        if !p.state_sets.is_empty() && p.chain.len() as i32 - (p.flow == Some(Flow::Collect)) as i32 > 0 {
+            out.err(format!("state field {} is set inside a For each ({}): set it from a Collect", p.state_sets[0], p.id), Some(p.id), None, None);
+        }
+    }
+    // ---- what compile lets through ----
+    for p in &nodes {
+        if p.ty.kind == NodeKind::Value {
+            if !p.read {
+                out.warn(format!("nothing reads {}", p.id), Some(p.id), None, None);
+            }
+        } else if !p.reachable && p.ty.kind != NodeKind::Event && !events.is_empty() {
+            out.warn(format!("{} is never reached: no execution wire leads to it", p.id), Some(p.id), None, None);
+        }
+        for i in p.ty.inputs.iter().filter(|i| p.known && i.required && !i.execution && !p.data_in.iter().any(|d| d.0 == i.name)) {
+            if p.node.get("values").and_then(|v| v.get(&i.name)).is_none_or(Value::is_null) {
+                out.warn(format!("{} needs a value or a wire for {}", p.id, i.name), Some(p.id), Some(&i.name), None);
+            }
+        }
+    }
+    out.list
+}

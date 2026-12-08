@@ -15,12 +15,22 @@ fn exec(names: &[&str]) -> Vec<PortSpec> {
 
 /// The built-in test types, and the host file's own.
 pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo> {
-    let ty = |kind, inputs: &[&str], outputs: &[&str]| NodeTypeInfo { name: name.into(), kind, inputs: exec(inputs), outputs: exec(outputs), timeout: None, version: None, title: None, may_wait: None };
+    let ty =
+        |kind, inputs: &[&str], outputs: &[&str]| NodeTypeInfo { name: name.into(), kind, inputs: exec(inputs), outputs: exec(outputs), timeout: None, version: None, title: None, may_wait: None };
     if let Some(t) = extra.and_then(|e| e.get(name)) {
         let ports = |key: &str, unset: &[&str]| t.get(key).and_then(|p| serde_json::from_value(p.clone()).ok()).unwrap_or(exec(unset));
         let text = |key: &str| t.get(key).and_then(Value::as_str).map(String::from);
         let kind = t.get("kind").and_then(|k| serde_json::from_value(k.clone()).ok()).unwrap_or(NodeKind::Action);
-        return Some(NodeTypeInfo { name: name.into(), kind, inputs: ports("inputs", &["run"]), outputs: ports("outputs", &["then", "failed", "timeout"]), timeout: text("timeout"), version: text("version"), title: None, may_wait: None });
+        return Some(NodeTypeInfo {
+            name: name.into(),
+            kind,
+            inputs: ports("inputs", &["run"]),
+            outputs: ports("outputs", &["then", "failed", "timeout"]),
+            timeout: text("timeout"),
+            version: text("version"),
+            title: None,
+            may_wait: None,
+        });
     }
     match name {
         "test.event" => Some(ty(NodeKind::Event, &[], &["then"])),
@@ -55,18 +65,27 @@ impl Host for CannedHost {
         let names = [req.step.as_str(), req.node["id"].as_str().unwrap_or(""), req.node["type"].as_str().unwrap_or("")];
         let key = names.into_iter().find(|k| steps.is_some_and(|s| s.get(k).is_some()));
         let call = format!("{}#{}#{}", req.key, req.attempt, req.resume.as_ref().map(to_json).unwrap_or_default());
-        let answer = self.given.borrow_mut().entry(call).or_insert_with(|| {
-            let key = key?;
-            match &steps?[key] {
-                Value::Array(list) => {
-                    let mut used = self.used.borrow_mut();
-                    let n = *used.entry(key.to_string()).and_modify(|n| *n += 1).or_insert(1) - 1;
-                    // The last answer repeats, except that a resumed call past the end gets the default below.
-                    if n >= list.len() && req.resume.is_some() { None } else { list.get(n.min(list.len().wrapping_sub(1))).cloned() }
+        let answer = self
+            .given
+            .borrow_mut()
+            .entry(call)
+            .or_insert_with(|| {
+                let key = key?;
+                match &steps?[key] {
+                    Value::Array(list) => {
+                        let mut used = self.used.borrow_mut();
+                        let n = *used.entry(key.to_string()).and_modify(|n| *n += 1).or_insert(1) - 1;
+                        // The last answer repeats, except that a resumed call past the end gets the default below.
+                        if n >= list.len() && req.resume.is_some() {
+                            None
+                        } else {
+                            list.get(n.min(list.len().wrapping_sub(1))).cloned()
+                        }
+                    }
+                    one => Some(one.clone()).filter(|a| req.resume.is_none() || a.get("wait").is_none()),
                 }
-                one => Some(one.clone()).filter(|a| req.resume.is_none() || a.get("wait").is_none()),
-            }
-        }).clone();
+            })
+            .clone();
         let Some(answer) = answer else {
             return Some(match &req.resume {
                 Some(Resume::Signal { signal }) => {
@@ -116,7 +135,16 @@ pub fn run_fixture(name: &str, graph: &Value, file: &Value) -> Result<FixtureRun
         Ok(())
     };
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(String::from);
-    let run = engine.start(StartRequest { scope: text(file, "scope").unwrap_or("space_test".into()), workflow: Some(text(file, "workflow").unwrap_or(name.into())), graph: graph.clone(), input: Some(file.get("input").cloned().unwrap_or(json!({}))), start_key: text(file, "startKey"), actor: file.get("actor").cloned() })?.run;
+    let run = engine
+        .start(StartRequest {
+            scope: text(file, "scope").unwrap_or("space_test".into()),
+            workflow: Some(text(file, "workflow").unwrap_or(name.into())),
+            graph: graph.clone(),
+            input: Some(file.get("input").cloned().unwrap_or(json!({}))),
+            start_key: text(file, "startKey"),
+            actor: file.get("actor").cloned(),
+        })?
+        .run;
     for item in file.get("script").and_then(Value::as_array).into_iter().flatten() {
         if let Some(signal) = item.get("signal") {
             engine.signal(&run, serde_json::from_value(signal.clone()).map_err(|e| Error::Invalid(e.to_string()))?)?;

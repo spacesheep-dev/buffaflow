@@ -79,7 +79,9 @@ pub struct Signal {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Resume {
-    Signal { signal: Signal },
+    Signal {
+        signal: Signal,
+    },
     TimedOut {
         #[serde(rename = "timedOut")]
         timed_out: bool,
@@ -125,8 +127,13 @@ pub enum Then {
         #[serde(rename = "retryAt")]
         retry_at: f64,
     },
-    Port { port: String, next: Vec<String> },
-    Ask { ask: bool },
+    Port {
+        port: String,
+        next: Vec<String>,
+    },
+    Ask {
+        ask: bool,
+    },
     RunFails {
         #[serde(rename = "runFails")]
         run_fails: bool,
@@ -162,25 +169,57 @@ pub enum Body {
         #[serde(rename = "nodeTypes")]
         node_types: Obj,
     },
-    StepStarted { step: String, node: String, input: Value, key: String, attempt: u32 },
-    StepDone { step: String, outputs: Value, port: String, next: Vec<String> },
-    StepWaiting { step: String, wait: WaitSpec, deadline: Option<f64> },
-    StepFailed { step: String, attempt: u32, message: String, then: Then },
-    SignalReceived { signal: Signal },
+    StepStarted {
+        step: String,
+        node: String,
+        input: Value,
+        key: String,
+        attempt: u32,
+    },
+    StepDone {
+        step: String,
+        outputs: Value,
+        port: String,
+        next: Vec<String>,
+    },
+    StepWaiting {
+        step: String,
+        wait: WaitSpec,
+        deadline: Option<f64>,
+    },
+    StepFailed {
+        step: String,
+        attempt: u32,
+        message: String,
+        then: Then,
+    },
+    SignalReceived {
+        signal: Signal,
+    },
     SignalTaken {
         #[serde(rename = "signalId")]
         signal_id: String,
         step: String,
     },
-    StepTimedOut { step: String, port: Option<String>, next: Vec<String> },
-    JobCancelRequested { step: String, job: String },
+    StepTimedOut {
+        step: String,
+        port: Option<String>,
+        next: Vec<String>,
+    },
+    JobCancelRequested {
+        step: String,
+        job: String,
+    },
     StepReset {
         step: String,
         by: String,
         #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
         actor: Option<Value>,
     },
-    StateSet { field: String, value: Value },
+    StateSet {
+        field: String,
+        value: Value,
+    },
     RunEnded {
         status: String,
         #[serde(default, skip_serializing_if = "no")]

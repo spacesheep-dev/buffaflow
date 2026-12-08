@@ -166,7 +166,11 @@ pub struct Step {
 impl Step {
     /// Where a closing step's execution targets live: an iteration's are in the iteration, the rest beside the step.
     pub fn target_scope(&self) -> &str {
-        if self.iter { &self.id } else { &self.scope }
+        if self.iter {
+            &self.id
+        } else {
+            &self.scope
+        }
     }
     pub fn key(&self, run: &str) -> String {
         step_key(run, &self.id, self.resets)
@@ -181,7 +185,11 @@ impl Step {
     }
 }
 pub fn step_key(run: &str, id: &str, resets: u32) -> String {
-    if resets > 0 { format!("{run}/{id}#{resets}") } else { format!("{run}/{id}") }
+    if resets > 0 {
+        format!("{run}/{id}#{resets}")
+    } else {
+        format!("{run}/{id}")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -239,7 +247,16 @@ pub struct RunState {
 }
 
 pub fn permissive(name: &str) -> Option<NodeTypeInfo> {
-    Some(NodeTypeInfo { name: name.into(), kind: NodeKind::Action, inputs: vec![], outputs: vec![PortSpec { name: "timeout".into(), execution: true, ..Default::default() }], timeout: None, version: None, title: None, may_wait: None })
+    Some(NodeTypeInfo {
+        name: name.into(),
+        kind: NodeKind::Action,
+        inputs: vec![],
+        outputs: vec![PortSpec { name: "timeout".into(), execution: true, ..Default::default() }],
+        timeout: None,
+        version: None,
+        title: None,
+        may_wait: None,
+    })
 }
 
 /// Rebuild a run's state from its journal alone. `node_types` only matters to an engine that will carry the run on.
@@ -265,7 +282,11 @@ pub fn scope_at(scope: &str, depth: i32) -> &str {
     scope.match_indices('.').nth(depth as usize - 1).map_or(scope, |(at, _)| &scope[..at])
 }
 pub fn depth_of(scope: &str) -> usize {
-    if scope.is_empty() { 0 } else { 1 + scope.matches('.').count() }
+    if scope.is_empty() {
+        0
+    } else {
+        1 + scope.matches('.').count()
+    }
 }
 /// "send[3]" -> "send".
 fn before_bracket(id: &str) -> &str {
@@ -502,7 +523,18 @@ impl RunState {
     /// A run's row in the runs index, from its state alone: what a store rebuilds from the journal.
     pub fn index_row(&self) -> RunIndexRow {
         let status = self.status();
-        let mut row = RunIndexRow { run: self.run.clone(), scope: self.scope.clone(), workflow: self.workflow.clone(), graph_version: self.graph.get("version").and_then(Value::as_str).unwrap_or("").into(), status, started_at: self.started_at, updated_at: self.updated_at, ended_at: None, summary: None, steps: self.steps_done };
+        let mut row = RunIndexRow {
+            run: self.run.clone(),
+            scope: self.scope.clone(),
+            workflow: self.workflow.clone(),
+            graph_version: self.graph.get("version").and_then(Value::as_str).unwrap_or("").into(),
+            status,
+            started_at: self.started_at,
+            updated_at: self.updated_at,
+            ended_at: None,
+            summary: None,
+            steps: self.steps_done,
+        };
         if let Some(e) = &self.ended {
             row.ended_at = Some(e.at);
             row.summary = e.reason.clone();

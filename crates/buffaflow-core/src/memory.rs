@@ -74,7 +74,12 @@ impl Store for MemoryStore {
     /// Newest first (failed ones first when asked); the cursor is how many rows were given.
     fn list_runs(&self, q: &ListRunsQuery) -> Result<RunsPage> {
         let index = self.index.borrow();
-        let keep = |r: &&RunIndexRow| q.scope.as_ref().is_none_or(|s| *s == r.scope) && q.workflow.as_ref().is_none_or(|w| *w == r.workflow) && q.status.as_ref().is_none_or(|s| s.is_empty() || s.contains(&r.status)) && q.before.is_none_or(|b| r.started_at < b);
+        let keep = |r: &&RunIndexRow| {
+            q.scope.as_ref().is_none_or(|s| *s == r.scope)
+                && q.workflow.as_ref().is_none_or(|w| *w == r.workflow)
+                && q.status.as_ref().is_none_or(|s| s.is_empty() || s.contains(&r.status))
+                && q.before.is_none_or(|b| r.started_at < b)
+        };
         let mut rows: Vec<&RunIndexRow> = index.values().filter(keep).collect();
         let rank = |r: &RunIndexRow| !(q.failed_first && r.status == "failed");
         rows.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.started_at.total_cmp(&a.started_at)).then(b.run.cmp(&a.run)));
@@ -253,6 +258,13 @@ impl MemoryBackend {
     }
     /// What an engine over this backend is handed, with `host`.
     pub fn deps(&self, host: impl Host + 'static) -> crate::engine::Deps {
-        crate::engine::Deps { store: Box::new(self.store.clone()), timer: Box::new(self.timer.clone()), clock: Box::new(self.clock.clone()), host: Box::new(host), ids: Box::new(self.ids.clone()), limiter: self.limiter.clone().map(|l| Box::new(l) as Box<dyn Limiter>) }
+        crate::engine::Deps {
+            store: Box::new(self.store.clone()),
+            timer: Box::new(self.timer.clone()),
+            clock: Box::new(self.clock.clone()),
+            host: Box::new(host),
+            ids: Box::new(self.ids.clone()),
+            limiter: self.limiter.clone().map(|l| Box::new(l) as Box<dyn Limiter>),
+        }
     }
 }

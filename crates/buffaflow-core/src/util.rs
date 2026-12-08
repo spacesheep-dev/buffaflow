@@ -13,7 +13,11 @@ pub enum Error {
     Invalid(String),
     Conflict(String),
     /// A store's append found the journal at `actual`, not `expected`: another writer got there first.
-    JournalConflict { run: String, expected: u64, actual: u64 },
+    JournalConflict {
+        run: String,
+        expected: u64,
+        actual: u64,
+    },
     Store(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
@@ -62,10 +66,18 @@ impl serde_json::ser::Formatter for JsFmt {
         w.write_all(js_num(v).as_bytes())
     }
     fn write_u64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: u64) -> io::Result<()> {
-        if v > 1 << 53 { w.write_all(js_num(v as f64).as_bytes()) } else { w.write_all(v.to_string().as_bytes()) }
+        if v > 1 << 53 {
+            w.write_all(js_num(v as f64).as_bytes())
+        } else {
+            w.write_all(v.to_string().as_bytes())
+        }
     }
     fn write_i64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: i64) -> io::Result<()> {
-        if v.unsigned_abs() > 1 << 53 { w.write_all(js_num(v as f64).as_bytes()) } else { w.write_all(v.to_string().as_bytes()) }
+        if v.unsigned_abs() > 1 << 53 {
+            w.write_all(js_num(v as f64).as_bytes())
+        } else {
+            w.write_all(v.to_string().as_bytes())
+        }
     }
 }
 
@@ -166,7 +178,11 @@ pub fn date_parse(s: &str) -> Option<f64> {
     let b = s.as_bytes();
     let n = |from: usize, to: usize| -> Option<f64> {
         let part = s.get(from..to)?;
-        if part.bytes().all(|c| c.is_ascii_digit()) { part.parse::<f64>().ok() } else { None }
+        if part.bytes().all(|c| c.is_ascii_digit()) {
+            part.parse::<f64>().ok()
+        } else {
+            None
+        }
     };
     if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
         return None;
@@ -235,7 +251,11 @@ pub fn is_blob_ref(v: &Value) -> bool {
 }
 
 fn js_len(s: &str) -> usize {
-    if s.is_ascii() { s.len() } else { s.encode_utf16().count() }
+    if s.is_ascii() {
+        s.len()
+    } else {
+        s.encode_utf16().count()
+    }
 }
 
 /// The TypeScript core's `roughChars`, to the letter (texts in UTF-16 units, a number as 1): what is a blob follows it.
