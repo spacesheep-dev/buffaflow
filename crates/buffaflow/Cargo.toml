@@ -1,0 +1,15 @@
+[package]
+name = "buffaflow"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Buffaflow as one binary: the Rust core on a SQLite file, the CLI, the HTTP and Connect API, host steps over HTTP."
+
+[[bin]]
+name = "buffaflow"
+path = "src/main.rs"
+
+[dependencies]
+buffaflow-core = { path = "../buffaflow-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = { version = "0.10", default-features = false }
