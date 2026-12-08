@@ -16,7 +16,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { Duration, Value } from "@bufbuild/protobuf/wkt";
+import type { Duration, Timestamp, Value } from "@bufbuild/protobuf/wkt";
 
 /**
  * Describes the file buffaflow/v1/graph.proto.
@@ -409,6 +409,13 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
    * @generated from field: string description = 5;
    */
   description: string;
+
+  /**
+   * Values the editor offers in a picker for this input; the field still takes typed text, a {{ ref }} or a wire.
+   *
+   * @generated from field: repeated buffaflow.v1.PortChoice choices = 6;
+   */
+  choices: PortChoice[];
 };
 
 /**
@@ -416,6 +423,45 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
  * Use `create(GraphPortSchema)` to create a new message.
  */
 export declare const GraphPortSchema: GenMessage<GraphPort>;
+
+/**
+ * One value a port's picker offers: a session, a machine.
+ *
+ * @generated from message buffaflow.v1.PortChoice
+ */
+export declare type PortChoice = Message<"buffaflow.v1.PortChoice"> & {
+  /**
+   * What goes in the field when it's picked.
+   *
+   * @generated from field: string value = 1;
+   */
+  value: string;
+
+  /**
+   * @generated from field: string label = 2;
+   */
+  label: string;
+
+  /**
+   * A second line: "on mac-m4".
+   *
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+
+  /**
+   * When it was last active, shown as "5 min ago". Unset: not shown.
+   *
+   * @generated from field: google.protobuf.Timestamp at = 4;
+   */
+  at?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message buffaflow.v1.PortChoice.
+ * Use `create(PortChoiceSchema)` to create a new message.
+ */
+export declare const PortChoiceSchema: GenMessage<PortChoice>;
 
 /**
  * What a node's run may wait on. A run answers done(outputs) or wait(on, timeout); a wait parks the run.

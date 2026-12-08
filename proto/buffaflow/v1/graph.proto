@@ -15,6 +15,7 @@ package buffaflow.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 // A graph: what a task does, from the event that starts it.
 message Graph {
@@ -151,6 +152,19 @@ message GraphPort {
   // A data input the save refuses to leave empty (no wire, no typed value, no default).
   bool required = 4;
   string description = 5;
+  // Values the editor offers in a picker for this input; the field still takes typed text, a {{ ref }} or a wire.
+  repeated PortChoice choices = 6;
+}
+
+// One value a port's picker offers: a session, a machine.
+message PortChoice {
+  // What goes in the field when it's picked.
+  string value = 1;
+  string label = 2;
+  // A second line: "on mac-m4".
+  string detail = 3;
+  // When it was last active, shown as "5 min ago". Unset: not shown.
+  google.protobuf.Timestamp at = 4;
 }
 
 // What a node's run may wait on. A run answers done(outputs) or wait(on, timeout); a wait parks the run.

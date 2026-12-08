@@ -86,6 +86,16 @@ export interface PortSpec {
   type?: string;
   required?: boolean;
   description?: string;
+  /** Values the editor offers in a picker for this input (a host's sessions, say); the field still takes typed text, a {{ ref }} or a wire. */
+  choices?: PortChoice[];
+}
+
+/** One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago". */
+export interface PortChoice {
+  value: string;
+  label: string;
+  detail?: string;
+  at?: number;
 }
 
 /** What the engine must know about a node type to walk a graph. Flow types are built into the core. */

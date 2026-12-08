@@ -10,7 +10,7 @@ import { create, fromJson, toJson } from "@bufbuild/protobuf";
 import { type Duration, type Timestamp, type Value, ValueSchema, durationFromMs, durationMs, timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import * as pb from "@buffaflow/proto";
 import type {
-  BlobRef, Graph, GraphNode, GraphStateField, GraphWire, JournalEntry, Json, ListRunsQuery, NodeKind, NodeTypeInfo, PortSpec, RetryPolicy, RunIndexRow,
+  BlobRef, Graph, GraphNode, GraphStateField, GraphWire, JournalEntry, Json, ListRunsQuery, NodeKind, NodeTypeInfo, PortChoice, PortSpec, RetryPolicy, RunIndexRow,
   RunStatus, RunView, Signal, StartRequest, StepRequest, StepResult, StepView, TraceContext, WaitSpec,
 } from "./contract.ts";
 import { EngineError, isBlobRef, parseDuration } from "./util.ts";
@@ -95,7 +95,14 @@ export const stepStatusFromProto = (s: pb.StepStatus): StepView["status"] => STE
 // ---------- graph ----------
 
 function portToProto(p: PortSpec): pb.GraphPort {
-  return create(pb.GraphPortSchema, { name: p.name, execution: p.execution ?? false, type: p.type ?? "", required: p.required ?? false, description: p.description ?? "" });
+  return create(pb.GraphPortSchema, {
+    name: p.name,
+    execution: p.execution ?? false,
+    type: p.type ?? "",
+    required: p.required ?? false,
+    description: p.description ?? "",
+    choices: (p.choices ?? []).map((c) => create(pb.PortChoiceSchema, { value: c.value, label: c.label, detail: c.detail ?? "", ...(c.at !== undefined ? { at: timeToProto(c.at) } : {}) })),
+  });
 }
 function portFromProto(p: pb.GraphPort): PortSpec {
   const out: PortSpec = { name: p.name };
@@ -103,6 +110,13 @@ function portFromProto(p: pb.GraphPort): PortSpec {
   if (p.type) out.type = p.type;
   if (p.required) out.required = true;
   if (p.description) out.description = p.description;
+  if (p.choices.length)
+    out.choices = p.choices.map((c) => {
+      const o: PortChoice = { value: c.value, label: c.label };
+      if (c.detail) o.detail = c.detail;
+      if (c.at) o.at = timeFromProto(c.at);
+      return o;
+    });
   return out;
 }
 
