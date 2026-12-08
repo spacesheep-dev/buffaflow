@@ -1,6 +1,8 @@
 // The library's logic: routes, the start form's fields, Waiting on you's order and answers, and paging a run's events.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { JournalEntry, NodeTypeInfo, RunView, StepView } from "@graph-engine/core";
+import { create, toJson } from "@bufbuild/protobuf";
+import { journalEntryToProto, runViewToProto, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@graph-engine/core";
+import { GetRunResponseSchema, ListRunEventsResponseSchema } from "@graph-engine/proto";
 import { Client, MAX_EVENTS } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
@@ -101,17 +103,19 @@ describe("the graph", () => {
 
 describe("a run's events", () => {
   afterEach(() => vi.unstubAllGlobals());
-  const entries = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ seq: from + i, at: 0, type: "step_started" }) as unknown as JournalEntry);
+  const entries = (from: number, n: number): JournalEntry[] =>
+    Array.from({ length: n }, (_, i) => ({ seq: from + i, at: 0, type: "step_started", step: "s", node: "s", input: {}, key: "k", attempt: 1 }));
+  /** EngineService over a stubbed fetch, in proto JSON: ListRunEvents from `pages`, GetRun an empty view. */
   const serve = (pages: (after: number) => JournalEntry[]) => {
     const asked: number[] = [];
-    vi.stubGlobal("fetch", async (url: string) => {
-      const u = new URL(url);
-      if (u.pathname.endsWith("/events")) {
-        const after = Number(u.searchParams.get("after"));
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (new URL(url).pathname.endsWith("/ListRunEvents")) {
+        const after = (JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as { afterSeq?: number }).afterSeq ?? 0;
         asked.push(after);
-        return new Response(JSON.stringify({ events: pages(after) }));
+        return json(toJson(ListRunEventsResponseSchema, create(ListRunEventsResponseSchema, { events: pages(after).map(journalEntryToProto) })));
       }
-      return new Response(JSON.stringify(view("r", [])));
+      return json(toJson(GetRunResponseSchema, create(GetRunResponseSchema, { run: runViewToProto(view("r", [])) })));
     });
     return asked;
   };

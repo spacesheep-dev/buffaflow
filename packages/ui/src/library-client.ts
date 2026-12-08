@@ -1,10 +1,10 @@
 // The library's calls (workflows, node types, settings) over Connect: LibraryService in proto/graphengine/v1/library.proto.
 // The protos are the wire; the screens get the contract's types, converted here once with core's mappers.
-import { Code, ConnectError, createClient } from "@connectrpc/connect";
-import { createConnectTransport } from "@connectrpc/connect-web";
+import { createClient } from "@connectrpc/connect";
 import { graphFromProto, nodeTypeFromProto, runStatusFromProto, timeFromProto, type NodeTypeInfo, type SettingsView, type WorkflowSummary } from "@graph-engine/core";
 import { LibraryService } from "@graph-engine/proto";
-import { ApiError, OfflineError, type WorkflowDetail } from "./api.ts";
+import { ApiError, type WorkflowDetail } from "./api.ts";
+import { callAs, transportTo } from "./connect-base.ts";
 
 export interface LibraryCalls {
   listWorkflows(): Promise<WorkflowSummary[]>;
@@ -15,38 +15,9 @@ export interface LibraryCalls {
   settings(): Promise<SettingsView | undefined>;
 }
 
-/** Connect's codes as the HTTP statuses the screens already tell apart (404 above all). */
-const STATUS: Partial<Record<Code, number>> = {
-  [Code.InvalidArgument]: 400,
-  [Code.FailedPrecondition]: 400,
-  [Code.PermissionDenied]: 403,
-  [Code.NotFound]: 404,
-  [Code.Unimplemented]: 404,
-  [Code.Aborted]: 409,
-  [Code.ResourceExhausted]: 429,
-  [Code.Unavailable]: 503,
-};
-
 export function libraryOverConnect(base: string): LibraryCalls {
-  // A fetch that fails (offline, nothing listening) is told apart from an answer that is an error.
-  const fetchOrOffline: typeof fetch = async (input, init) => {
-    try {
-      return await fetch(input, init);
-    } catch (e) {
-      throw new OfflineError(String(input).replace(base, ""), e);
-    }
-  };
-  const lib = createClient(LibraryService, createConnectTransport({ baseUrl: base, fetch: fetchOrOffline }));
-
-  async function call<T>(name: string, fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn();
-    } catch (e) {
-      const err = ConnectError.from(e);
-      if (err.cause instanceof OfflineError) throw err.cause;
-      throw new ApiError(STATUS[err.code] ?? 500, Code[err.code] ?? "unknown", err.rawMessage, `${LibraryService.typeName}/${name}`);
-    }
-  }
+  const lib = createClient(LibraryService, transportTo(base));
+  const call = <T>(name: string, fn: () => Promise<T>): Promise<T> => callAs(`${LibraryService.typeName}/${name}`, fn);
   const absent = async <T>(name: string, fn: () => Promise<T>): Promise<T | undefined> => {
     try {
       return await call(name, fn);

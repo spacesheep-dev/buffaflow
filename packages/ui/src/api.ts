@@ -1,7 +1,7 @@
 // Every call the UI makes, with a cache of the last answers so every screen can show what it had at once and refresh
-// underneath, and keep showing it when offline. The library's calls go over Connect (library-client.ts); the
-// engine's still go over its HTTP API (contract.ts, "HTTP for the runs UI") until EngineService is served.
-import { engineOverHttp, type EngineCalls, type StartRun } from "./engine-http.ts";
+// underneath, and keep showing it when offline. All of it over Connect: the engine's calls are EngineService
+// (engine-connect.ts), the library's LibraryService (library-client.ts).
+import { engineOverConnect, type EngineCalls, type StartRun } from "./engine-connect.ts";
 import { libraryOverConnect, type LibraryCalls } from "./library-client.ts";
 import type { Graph, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@graph-engine/core";
 
@@ -88,14 +88,14 @@ export interface WorkflowDetail {
 export class Client {
   readonly base: string;
   readonly cache: Cache;
-  /** The engine's calls: its HTTP API until EngineService is served (engine-http.ts). */
+  /** The engine's calls, over Connect (EngineService, engine-connect.ts). */
   private readonly engine: EngineCalls;
   /** The library's calls, over Connect (LibraryService, library-client.ts). */
   private readonly library: LibraryCalls;
   constructor(baseUrl: string) {
     this.base = baseUrl.replace(/\/+$/, "");
     this.cache = new Cache(this.base + "|");
-    this.engine = engineOverHttp(this.base);
+    this.engine = engineOverConnect(this.base);
     this.library = libraryOverConnect(this.base);
   }
 
