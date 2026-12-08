@@ -102,6 +102,40 @@ describe("LimiterObject", () => {
     expect((await l.acquire("test.limited")).ok).toBe(true);
   });
 
+  it("a per-minute slot carries starts for the run's next steps, counted at once; the give-back says which were used", async () => {
+    const stub = env.LIMITER.getByName("lim_minute_kept");
+    const l = stub as unknown as Remote<LimiterObject>;
+    await l.testSetLimits(JSON.stringify({ t: { perMinute: 9 }, graceMs: 300 }));
+    /** The window's starts, oldest first, reserved ones as "r@<at>". */
+    const window = () => runInDurableObject(stub, (_o, state) =>
+      state.storage.sql.exec<{ at: number; lease: string | null }>("SELECT at, lease FROM starts WHERE type = 't' ORDER BY at, lease").toArray().map((r) => (r.lease ? `r@${r.at}` : r.at)),
+    );
+    const t0 = 1_000_000;
+    // 9 a minute: a's own start, and half the 8 left reserved for its next steps, each from keepUntil
+    const a = await l.acquire("t", t0);
+    expect(a).toMatchObject({ ok: true, keepUntil: t0 + 300, starts: 4 });
+    if (!a.ok) throw new Error("refused");
+    expect(await window()).toEqual([t0, ...Array(4).fill(`r@${t0 + 300}`)]);
+    // the run used 2: they count from when they began, the other 2 are free again
+    await l.release({ lease: a.lease, startedAt: [t0 + 10, t0 + 20] });
+    expect(await window()).toEqual([t0, t0 + 10, t0 + 20]);
+    // a bare lease (a run object from before) leaves its reserved starts counted, from keepUntil
+    const c = await l.acquire("t", t0 + 30);
+    expect(c).toMatchObject({ ok: true, starts: 2 });
+    if (!c.ok) throw new Error("refused");
+    await l.release(c.lease);
+    expect(await window()).toEqual([t0, t0 + 10, t0 + 20, t0 + 30, `r@${t0 + 330}`, `r@${t0 + 330}`]);
+    // never more than 9 in the window: 1 reserved, then none, then refused, retrying in a second while starts are reserved
+    expect(await l.acquire("t", t0 + 40)).toMatchObject({ ok: true, starts: 1 });
+    expect(await l.acquire("t", t0 + 50)).toMatchObject({ ok: true, starts: 0 });
+    expect(await l.acquire("t", t0 + 60)).toEqual({ ok: false, retryAt: t0 + 1060 });
+    expect(await window()).toHaveLength(9);
+    // acquireMany gives each slot its own
+    await l.testSetLimits(JSON.stringify({ t: { perMinute: 9 }, graceMs: 300 }));
+    expect(await l.acquireMany("t", t0, undefined, undefined, 3)).toMatchObject({ granted: 3, starts: [4, 1, 0] });
+    await l.testSetLimits(null);
+  });
+
   it("extend gives a slot taken without a hold time (the Engine's grant) its hold time; one that ran out stays gone", async () => {
     const l = limiter("lim_extend");
     await l.testSetLimits(JSON.stringify({ t: { concurrent: 1 }, graceMs: 300 }));
@@ -156,11 +190,15 @@ describe("LimiterObject", () => {
     // Given back first, once: both slots free again, so all 2 asked are given.
     const again = await many.acquireMany("t.slots", now, got.leases, 5000, 2);
     expect([again.granted, again.retryAt]).toEqual([2, undefined]);
-    // The per-minute window: 3 a minute, the 4th's retryAt is the first start plus a minute, as one at a time.
+    // The per-minute window: 3 a minute, the first slot's reserved start (for its next step) the 2nd's place, so the
+    // 3rd is refused, retrying in a second while a start is reserved, as one at a time.
     const m = await many.acquireMany("t.minute", now, undefined, undefined, 4);
-    expect(m.granted).toBe(3);
-    for (let i = 0; i < 4; i++) await one.acquire("t.minute", now);
-    expect(m.retryAt).toBe(now + 60_000);
+    expect(m.granted).toBe(2);
+    const ones: Awaited<ReturnType<typeof one.acquire>>[] = [];
+    for (let i = 0; i < 4; i++) ones.push(await one.acquire("t.minute", now));
+    expect(ones.map((a) => a.ok)).toEqual([true, true, false, false]);
+    expect(m.retryAt).toBe(now + 1000);
+    expect((ones[2] as { retryAt: number }).retryAt).toBe(now + 1000);
     for (const l of [one, many]) await l.testSetLimits(null);
   });
 
@@ -172,7 +210,7 @@ describe("LimiterObject", () => {
     expect((await l.acquireMany("t.slots", now, undefined, 5000, 5)).granted).toBe(5);
     expect((await l.acquireMany("t.minute", now, undefined, 5000, 3)).granted).toBe(3);
     const starts = await runInDurableObject(stub, (_o, state) =>
-      state.storage.sql.exec<{ type: string; n: number }>("SELECT type, count(*) AS n FROM starts GROUP BY type").toArray(),
+      state.storage.sql.exec<{ type: string; n: number }>("SELECT type, count(*) AS n FROM starts WHERE lease IS NULL GROUP BY type").toArray(),
     );
     expect(starts).toEqual([{ type: "t.minute", n: 3 }]);
     await l.testSetLimits(null);

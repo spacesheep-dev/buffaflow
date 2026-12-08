@@ -24,6 +24,8 @@ const DEFAULT_LEASE_MS = 15 * MINUTE;
 const DEFAULT_GRACE_MS = 30_000;
 /** A run holding slots of a type is asked to give them back (poked) at most this often, however many wait. */
 export const POKE_EVERY_MS = 2000;
+/** Starts of a per-minute type a slot carries for the run's next steps of the type (Acquired's `starts`). */
+const KEEP_STARTS = 10;
 
 export function parseLimits(json: string | undefined): Limits {
   const byType: Record<string, Limit> = {};
@@ -57,14 +59,17 @@ export function firstStepType(graph: Graph, limits: Limits): string | undefined 
 /**
  * `keepUntil`: until then the run may hand the slot from a finished step to its next step of the type itself, without
  * asking again (its lease still covers that step's hold time). Absent for a type with a per-minute limit, whose every
- * start must be counted here. `contended`: another run waits for the type, so the run keeps the slot only a little (it
+ * start must be counted here: with one, `starts` says how many of the run's next steps may start on the slot, each
+ * already counted in the window (from keepUntil, until the give-back says when it began; GiveBack). `contended`: another run waits for the type, so the run keeps the slot only a little (it
  * learns the same later from a poke, RunObject.yieldSlots).
  */
-export type Acquired = { ok: true; lease: string; keepUntil?: number; contended?: true; free?: true } | { ok: false; retryAt: number };
+export type Acquired = { ok: true; lease: string; keepUntil?: number; starts?: number; contended?: true; free?: true } | { ok: false; retryAt: number };
+/** A slot given back: its lease, or, for a slot with `starts`, also when each of those the run used began. */
+export type GiveBack = string | { lease: string; startedAt: number[] };
 /** `count` slots asked at once: the first `granted` were given, in order (their leases), then one was refused. */
 /** The Engine's slot for a run's first step, taken while the run object is made, and handed to it (RunObject.start). */
-export type Grant = { type: string; lease: string; keepUntil?: number; contended?: true };
-export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; contended?: true; free?: true };
+export type Grant = { type: string; lease: string; keepUntil?: number; starts?: number; contended?: true };
+export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; starts?: number[]; contended?: true; free?: true };
 
 /**
  * The limiter for one scope: at most `concurrent` steps of a node type at once, and `perMinute` starts a minute.
@@ -91,11 +96,14 @@ export class LimiterObject extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS starts_type ON starts (type, at);
       CREATE TABLE IF NOT EXISTS waiters (type TEXT NOT NULL, who TEXT NOT NULL, since INTEGER NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (type, who));
     `);
-    // who holds each slot (its run), so one that keeps slots can be asked for them back; a table from before has no column
-    try {
-      this.sql.exec("ALTER TABLE leases ADD COLUMN who TEXT");
-    } catch {
-      // already there
+    // who holds each slot (its run), so one that keeps slots can be asked for them back; and the slot a start is
+    // reserved for (acquire's `starts`). A table from before has no column.
+    for (const column of ["leases ADD COLUMN who TEXT", "starts ADD COLUMN lease TEXT"]) {
+      try {
+        this.sql.exec(`ALTER TABLE ${column}`);
+      } catch {
+        // already there
+      }
     }
   }
 
@@ -104,7 +112,7 @@ export class LimiterObject extends DurableObject<Env> {
    * the per-minute window first, then the concurrent slots. `releaseFirst`: slots the caller gives back in the
    * same call, before it asks (a run that finished one step and starts the next makes one call, not two).
    */
-  acquire(nodeType: string, now = Date.now(), releaseFirst?: string[], holdMs?: number, who?: string): Acquired {
+  acquire(nodeType: string, now = Date.now(), releaseFirst?: GiveBack[], holdMs?: number, who?: string): Acquired {
     if (releaseFirst) for (const lease of releaseFirst) this.release(lease);
     const limits = this.testLimits() ?? this.limits;
     const limit = limitFor(limits, nodeType);
@@ -112,14 +120,16 @@ export class LimiterObject extends DurableObject<Env> {
     if (!limit) return { ok: true, lease: "", free: true };
     this.sql.exec("DELETE FROM leases WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM starts WHERE at <= ?", now - MINUTE);
+    const n = limit.perMinute === undefined ? 0 : this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM starts WHERE type = ?", nodeType).one().n;
     if (limit.perMinute !== undefined) {
-      const n = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM starts WHERE type = ?", nodeType).one().n;
       if (n >= limit.perMinute) {
-        // The start that has to leave the window before another fits.
+        // The start that has to leave the window before another fits; while starts are reserved for kept slots, a second,
+        // as those a run doesn't use come back at its give-back.
         const at = this.sql
           .exec<{ at: number }>("SELECT at FROM starts WHERE type = ? ORDER BY at LIMIT 1 OFFSET ?", nodeType, n - limit.perMinute)
           .toArray()[0]?.at;
-        return { ok: false, retryAt: (at ?? now) + MINUTE };
+        const reserved = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM starts WHERE type = ? AND lease IS NOT NULL", nodeType).one().n > 0;
+        return { ok: false, retryAt: reserved ? now + RETRY_MS : (at ?? now) + MINUTE };
       }
     }
     if (limit.concurrent !== undefined) {
@@ -139,14 +149,20 @@ export class LimiterObject extends DurableObject<Env> {
     }
     const id = crypto.randomUUID();
     this.sql.exec("INSERT INTO leases (id, type, expires, who) VALUES (?, ?, ?, ?)", id, nodeType, now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs), who ?? null);
-    // Only a per-minute limit reads the starts: without one, a row per slot would only grow the table every ask scans.
-    if (limit.perMinute !== undefined) {
-      this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
-      return { ok: true, lease: id };
-    }
     // A step started within graceMs of the grant still has its whole hold time left on the lease.
+    const keepUntil = now + limits.graceMs;
     const contended = limit.concurrent !== undefined && this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM waiters WHERE type = ? AND who IS NOT ?", nodeType, who ?? null).one().n > 0;
-    return { ok: true, lease: id, keepUntil: now + limits.graceMs, ...(contended ? { contended: true as const } : {}) };
+    const more = contended ? { contended: true as const } : {};
+    // Only a per-minute limit reads the starts: without one, a row per slot would only grow the table every ask scans.
+    if (limit.perMinute === undefined) return { ok: true, lease: id, keepUntil, ...more };
+    this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
+    // The run's next steps of the type may start on the slot without asking: those starts are counted now, each from
+    // keepUntil (the last moment it may begin) until the give-back says when it did, so the window never holds more
+    // than perMinute. Those not used are free again at the give-back. At most half the room left, so other slots
+    // (this run's other steps of the type, other runs) still get in.
+    const starts = Math.max(0, Math.min(KEEP_STARTS, Math.floor((limit.perMinute - n - 1) / 2)));
+    for (let i = 0; i < starts; i++) this.sql.exec("INSERT INTO starts (type, at, lease) VALUES (?, ?, ?)", nodeType, keepUntil, id);
+    return { ok: true, lease: id, keepUntil, starts, ...more };
   }
 
   /** When each holder (run, type) was last poked. Memory only: a new instance pokes once more, which is harmless. */
@@ -184,16 +200,18 @@ export class LimiterObject extends DurableObject<Env> {
    * once: the same as `count` acquires in a row that stop at the first refusal (same leases taken, same `retryAt`).
    * `releaseFirst` is given back once, before the first.
    */
-  acquireMany(nodeType: string, now: number, releaseFirst: string[] | undefined, holdMs: number | undefined, count: number, who?: string): AcquiredMany {
+  acquireMany(nodeType: string, now: number, releaseFirst: GiveBack[] | undefined, holdMs: number | undefined, count: number, who?: string): AcquiredMany {
     const leases: string[] = [];
+    const starts: number[] = [];
     let keepUntil: number | undefined;
     let contended = false;
-    const more = () => ({ ...(keepUntil !== undefined ? { keepUntil } : {}), ...(contended ? { contended: true as const } : {}) });
+    const more = () => ({ ...(keepUntil !== undefined ? { keepUntil } : {}), ...(starts.length ? { starts } : {}), ...(contended ? { contended: true as const } : {}) });
     for (let i = 0; i < count; i++) {
       const got = this.acquire(nodeType, now, i === 0 ? releaseFirst : undefined, holdMs, who);
       if (!got.ok) return { granted: i, leases, retryAt: got.retryAt, ...more() };
       if (got.free) return { granted: count, leases: [], free: true };
       leases.push(got.lease);
+      if (got.starts !== undefined) starts.push(got.starts);
       keepUntil = got.keepUntil;
       contended ||= !!got.contended;
     }
@@ -229,11 +247,18 @@ export class LimiterObject extends DurableObject<Env> {
     return row ? parseLimits(row.json) : undefined;
   }
 
-  release(lease: string): void {
-    if (lease) this.sql.exec("DELETE FROM leases WHERE id = ?", lease);
+  release(back: GiveBack): void {
+    const lease = typeof back === "string" ? back : back.lease;
+    if (!lease) return;
+    this.sql.exec("DELETE FROM leases WHERE id = ?", lease);
+    // The slot's reserved starts: those the run used count from when they began, the rest are free. A bare lease
+    // (a run object from before) leaves them all counted, from keepUntil, as does a give-back that's lost.
+    if (typeof back === "string") return;
+    for (const at of back.startedAt) this.sql.exec("UPDATE starts SET at = ?, lease = NULL WHERE rowid = (SELECT rowid FROM starts WHERE lease = ? LIMIT 1)", at, lease);
+    this.sql.exec("DELETE FROM starts WHERE lease = ?", lease);
   }
 
-  releaseAll(leases: string[]): void {
+  releaseAll(leases: GiveBack[]): void {
     for (const lease of leases) this.release(lease);
   }
 

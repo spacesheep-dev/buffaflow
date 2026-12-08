@@ -20,7 +20,7 @@ import type {
 } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import { firstStepType, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
+import { firstStepType, parseLimits, type GiveBack, type Grant, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
 
 /** A node type fetched from the host is fetched again after this long, so a long-lived run sees new versions. */
@@ -34,7 +34,8 @@ const shapeOf = (row: RunIndexRow | undefined): string =>
 const INDEX_RETRY_MAX_MS = 60_000;
 /**
  * A limiter slot a finished step gives back goes to this run's next step of its type, without asking the limiter, for
- * as long as its lease allows (the limiter's keepUntil) while nobody else waits for the type. A slot granted while
+ * as long as its lease allows (the limiter's keepUntil), and for a type counted per minute while starts the limiter
+ * counted for it are left (its `starts`), while nobody else waits for the type. A slot granted while
  * another run waited (the grant says contended), or taken within CONTENDED_MS of the limiter saying one does
  * (yieldSlots), is kept for at most KEEP_STEPS steps or KEEP_MS from its grant, whichever comes first; one held from
  * before that saying goes back at its step's end. So the waiting run gets in (the limiter serves the longest waiting first).
@@ -58,7 +59,15 @@ interface Slot {
   contended?: boolean;
   since: number;
   uses: number;
+  /** A per-minute type's: how many more steps may start on it (the limiter counted them), and when those so far did. */
+  starts?: number;
+  startedAt?: number[];
 }
+
+const slotOf = (lease: string, got: { keepUntil?: number; contended?: true; starts?: number }, since: number, uses: number): Slot =>
+  ({ lease, keepUntil: got.keepUntil, contended: !!got.contended, since, uses, starts: got.starts });
+/** What the limiter is told for a slot given back. */
+const backOf = (slot: Slot): GiveBack => (slot.starts === undefined ? slot.lease : { lease: slot.lease, startedAt: slot.startedAt ?? [] });
 
 const enc = new TextEncoder();
 
@@ -116,7 +125,7 @@ export class RunObject extends DurableObject<Env> {
   private testCut: string | undefined;
   private testDropPushes = 0;
   /** Limiter slots to give back, per scope, and whether a send is on its way. */
-  private owed = new Map<string, string[]>();
+  private owed = new Map<string, GiveBack[]>();
   private owedSoon = false;
   /** Slots held by this run's steps, per scope and node type, for a release by type (the wasm core's). */
   private leases = new Map<string, Map<string, Slot[]>>();
@@ -493,7 +502,7 @@ export class RunObject extends DurableObject<Env> {
 
   private async release(): Promise<void> {
     // The run settled and its first step didn't take the Engine's slot (it failed at start).
-    if (this.grant) this.owe(this.grant.scope, [this.grant.slot.lease]);
+    if (this.grant) this.owe(this.grant.scope, [backOf(this.grant.slot)]);
     this.grant = undefined;
     this.working--;
     if (this.working > 0) return;
@@ -734,7 +743,7 @@ export class RunObject extends DurableObject<Env> {
           for (const slot of mine) {
             const at = holding.indexOf(slot);
             if (at >= 0) holding.splice(at, 1);
-            self.owe(scope, [slot.lease]);
+            self.owe(scope, [backOf(slot)]);
           }
           throw err;
         }
@@ -742,7 +751,7 @@ export class RunObject extends DurableObject<Env> {
         self.spent.limiterCalls++;
         if (got.free) self.free.set(`${scope}\0${type}`, self.now());
         const since = self.now();
-        for (const lease of got.leases) holding.push({ lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), contended: !!got.contended, since, uses: 1 });
+        got.leases.forEach((lease, i) => holding.push(slotOf(lease, { ...got, starts: got.starts?.[i] }, since, 1)));
         const granted = local + got.granted;
         return got.retryAt !== undefined ? { granted, retryAt: got.retryAt } : { granted };
       },
@@ -804,8 +813,8 @@ export class RunObject extends DurableObject<Env> {
   private takeGrant(req: StartRequest, grant: Grant): void {
     this.spent.limiterCalls++; // the Engine's ask, made for this run
     // Already started (a start key's run): its first step is past. Or not this type.
-    if (this.db.lastSeq() > 0 || firstStepType(req.graph, this.limits) !== grant.type) return this.owe(req.scope, [grant.lease]);
-    const slot: Slot = { lease: grant.lease, ...(grant.keepUntil !== undefined ? { keepUntil: grant.keepUntil } : {}), contended: !!grant.contended, since: this.now(), uses: 1 };
+    const slot = slotOf(grant.lease, grant, this.now(), 1);
+    if (this.db.lastSeq() > 0 || firstStepType(req.graph, this.limits) !== grant.type) return this.owe(req.scope, [backOf(slot)]);
     this.grant = { scope: req.scope, type: grant.type, slot };
     let holdMs: number | undefined;
     try {
@@ -840,16 +849,23 @@ export class RunObject extends DurableObject<Env> {
       if (this.keepable(slot, type, now)) {
         slot.uses++;
         this.spent.limiterKept++;
+        if (slot.starts !== undefined) {
+          slot.starts--; // one of the starts the limiter counted for it
+          (slot.startedAt ??= []).push(now);
+        }
         return slot;
       }
-      this.owe(scope, [slot.lease]);
+      this.owe(scope, [backOf(slot)]);
     }
     return undefined;
   }
 
-  /** Within the limiter's keepUntil (so its lease covers the step's hold time), and, while another run waits, the caps. */
+  /**
+   * Within the limiter's keepUntil (so its lease covers the step's hold time), with a start left for a per-minute type,
+   * and, while another run waits, the caps.
+   */
   private keepable(slot: Slot, type: string, now: number): boolean {
-    if (slot.keepUntil === undefined || now >= slot.keepUntil) return false;
+    if (slot.keepUntil === undefined || now >= slot.keepUntil || slot.starts === 0) return false;
     const poked = this.poked.get(type);
     const lately = poked !== undefined && now - poked < CONTENDED_MS;
     if (!slot.contended && !lately) return true;
@@ -870,7 +886,7 @@ export class RunObject extends DurableObject<Env> {
   private giveBack(scope: string, type: string, slot: Slot): void {
     if (!slot.lease) return; // a type with no limit: nothing was held
     if (!this.keepable(slot, type, this.now())) {
-      this.owe(scope, [slot.lease]);
+      this.owe(scope, [backOf(slot)]);
       return;
     }
     let byType = this.kept.get(scope);
@@ -883,14 +899,14 @@ export class RunObject extends DurableObject<Env> {
     this.ctx.waitUntil(
       new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
         this.keptSoon = false;
-        for (const [sc, byType] of this.kept) for (const list of byType.values()) this.owe(sc, list.splice(0).map((s) => s.lease));
+        for (const [sc, byType] of this.kept) for (const list of byType.values()) this.owe(sc, list.splice(0).map(backOf));
         this.kept.clear();
       }),
     );
   }
 
   /** Slots to give back: with the next acquire, or by themselves once this tick is over. */
-  private owe(scope: string, leases: string[]): void {
+  private owe(scope: string, leases: GiveBack[]): void {
     if (leases.length === 0) return;
     if (this.testDropOwed > 0) {
       this.testDropOwed--;

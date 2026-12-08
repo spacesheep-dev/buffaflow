@@ -320,7 +320,8 @@ describe("limiter slots", () => {
     const scope = "space_lease";
     const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string): Promise<void>; held(type: string): Promise<number> };
     // One at a time; a slot runs out 300 ms after its step's timeout (1 s here), not after the default 15 minutes.
-    // perMinute so l0's slot is given back, not kept for l1 (a run never keeps a slot of a type counted per minute).
+    // A gated step between l0 and l1, so l0's slot is given back, not kept for l1 (a kept slot goes back when the tick
+    // ends with no step of its type).
     await limiter.testSetLimits(JSON.stringify({ "test.limited": { concurrent: 1, perMinute: 1000 }, graceMs: 300 }));
     const wire = (from: string, to: string) => ({ from: { node: from, port: "then" }, to: { node: to, port: "run" } });
     const graph = {
@@ -329,14 +330,16 @@ describe("limiter slots", () => {
         { id: "ev", type: "test.start" },
         { id: "gate", type: "test.slow", values: { value: 0 }, timeout: "30s" },
         { id: "l0", type: "test.limited", values: { value: 1 }, timeout: "1s" },
+        { id: "mid", type: "test.slow", values: { value: 0 }, timeout: "30s" },
         { id: "l1", type: "test.limited", values: { value: 2 }, timeout: "1s" },
       ],
-      wires: [wire("ev", "gate"), wire("gate", "l0"), wire("l0", "l1")],
+      wires: [wire("ev", "gate"), wire("gate", "l0"), wire("l0", "mid"), wire("mid", "l1")],
     } as never;
     const { run } = await start(graph, {}, scope);
     const gate = await until(async () => (await ledger().calls(run)).find((c) => c.step === "gate"), 5000, "the gate step");
     await runObject(run).testDropGiveBacks(1); // l0's slot is never given back
     await ledger().open(gate.key);
+    await ledger().open((await until(async () => (await ledger().calls(run)).find((c) => c.step === "mid"), 5000, "the mid step")).key);
 
     const view = await untilStatus(run, ["done", "failed"], 20_000);
     expect(view.index.status).toBe("done");
@@ -555,21 +558,25 @@ describe("the Engine's slot for a run's first step", () => {
     await limiter.testSetLimits(null);
   });
 
-  it("serves step 1 where every step is counted per minute (the default limits): step 2 asks, as before", async () => {
+  it("where every step is counted per minute, step 2 starts on step 1's slot too, and the window counts both exactly", async () => {
     const scope = "space_grant_minute";
     const limiter = limiterOf(scope);
-    await limiter.testSetLimits(null); // the test Worker's LIMITS: "*" has perMinute
+    await limiter.testSetLimits(JSON.stringify({ "*": { concurrent: 20, perMinute: 3 } }));
     const { run } = await start(twoEchoes, {}, scope);
     expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
     const spent = await until(async () => {
       const s = (await runObject(run).status()).spent;
-      return s.limiterCalls >= 4 ? s : undefined;
-    }, 5000, "the slots given back");
+      return s.limiterCalls >= 3 ? s : undefined;
+    }, 5000, "the slot given back");
     expect(spent.limiterGranted).toBe(1);
-    expect(spent.limiterKept).toBe(0);
-    // the Engine's ask, the extend, b's acquire (giving a's back with it), and b's give-back
-    expect(spent.limiterCalls).toBe(4);
+    expect(spent.limiterKept).toBe(1); // b on a's slot, on one of the 2 starts the grant carried (3 a minute, less a's)
+    // the Engine's ask, the extend, and the give-back: no acquire of the run's own
+    expect(spent.limiterCalls).toBe(3);
     await until(async () => (await limiter.held("test.echo")) === 0, 5000, "no slot held");
+    // a's and b's starts are in the window, the unused one isn't: one more fits this minute, then none
+    expect((await limiter.acquire("test.echo", Date.now())).ok).toBe(true);
+    expect((await limiter.acquire("test.echo", Date.now())).ok).toBe(false);
+    await limiter.testSetLimits(null);
   });
 
   it("holds the slot for step 1's hold time once extended; with the extend lost it runs out after the grace, under the running step", async () => {
