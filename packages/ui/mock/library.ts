@@ -17,10 +17,11 @@ const action = (name: string, inputs: PortSpec[], outputs: PortSpec[], timeout?:
 });
 
 export const nodeTypes: NodeTypeInfo[] = [
-  { name: "trigger", kind: "event", inputs: [], outputs: [ex("then"), d("pr", "object"), d("repo", "string"), d("dry_run", "boolean"), d("limit", "number")], version: "2" },
-  action("record.get", [d("id", "string", true)], [d("record", "object")], "10s", "3"),
-  action("record.set", [d("id", "string"), d("fields", "object", true)], [d("record", "object")], "10s", "3"),
-  action("record.list", [d("query", "string")], [d("records", "array")], "30s", "2"),
+  { name: "trigger", kind: "event", inputs: [], outputs: [ex("then"), d("pr", "object"), d("repo", "string"), d("dry_run", "boolean"), d("limit", "number")], version: "2", contained: true },
+  // one integration's types, each saying whether it reads or changes things (NodeTypeInfo.group and .effect)
+  { ...action("record.get", [d("id", "string", true)], [d("record", "object")], "10s", "3"), group: "Records", effect: "reads" },
+  { ...action("record.set", [d("id", "string"), d("fields", "object", true)], [d("record", "object")], "10s", "3"), group: "Records", effect: "changes" },
+  { ...action("record.list", [d("query", "string")], [d("records", "array")], "30s", "2"), group: "Records", effect: "reads" },
   action("github", [d("repo", "string", true), d("action", "string", true)], [d("result", "object"), d("commits", "array")], "30s", "4"),
   action("model", [d("prompt", "string", true), d("text", "string")], [d("text", "string"), d("tokens", "number")], "60s", "7"),
   {
@@ -125,13 +126,16 @@ export interface MockWorkflow {
   id: string;
   graph: Graph;
   updatedAt: number;
+  /** Who its runs run as (WorkflowSummary.runsAs): set on Release notes only. */
+  runsAs?: string;
 }
 
 export function workflows(now: number): MockWorkflow[] {
   return Object.entries({ ...graphs, ...extra } as Record<string, Graph>).map(([key, g], i) => {
     const wires: GraphWire[] = [...g.wires, ...(dataWires[key] ?? []).map(([a, ap, b, bp]) => ({ from: { node: a, port: ap }, to: { node: b, port: bp } }))];
     const nodes = g.nodes.map((n) => (n.type === "ask" ? { ...n, values: { question: "Post these notes?", ...n.values } } : n));
-    return { id: NAMES[key] ?? key, graph: { ...g, nodes, wires }, updatedAt: now - (i * 7 + 3) * 3600e3 };
+    const id = NAMES[key] ?? key;
+    return { id, graph: { ...g, nodes, wires }, updatedAt: now - (i * 7 + 3) * 3600e3, ...(id === "Release notes" ? { runsAs: "Release bot" } : {}) };
   });
 }
 

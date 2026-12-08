@@ -113,6 +113,20 @@ message NodeType {
   google.protobuf.Duration timeout = 7;
   // The type's version: a run resumed after its code changed sees another version in its journal.
   string version = 8;
+  // Whether a run of it only reads or changes something outside the run. Unspecified: not said (the engine's own types).
+  NodeEffect effect = 9;
+  // Display group: the integration it belongs to ("GitHub", "Linear"). Empty: grouped by kind.
+  string group = 10;
+  // An event type: a run it starts runs contained.
+  bool contained = 11;
+}
+
+enum NodeEffect {
+  NODE_EFFECT_UNSPECIFIED = 0;
+  // Only reads: running it changes nothing outside the run.
+  NODE_EFFECT_READS = 1;
+  // Changes something outside the run: writes a record, sends a message, merges a pull request.
+  NODE_EFFECT_CHANGES = 2;
 }
 
 enum NodeKind {

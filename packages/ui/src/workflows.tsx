@@ -3,6 +3,7 @@ import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphNode, type Json, typ
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
 import { GraphCanvas, NODE_TYPE_DRAG } from "./graph-view.ts";
+import { EffectMark } from "./graph/effect.tsx";
 import { typeTitle } from "./graph/model.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
 import { fmtWhen } from "./model.ts";
@@ -148,6 +149,7 @@ function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Gr
       <p class="k-meta">
         {w.nodes} {w.nodes === 1 ? "step" : "steps"}
         {graph && <> · {verName(graph.version)}</>} · updated {fmtWhen(w.updatedAt, now)}
+        {w.runsAs && <> · runs as {w.runsAs}</>}
       </p>
       <p class="k-meta ap-last">
         {w.lastRun ? (
@@ -164,12 +166,18 @@ function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Gr
 
 // ---------- one workflow: the editor ----------
 
-/** The palette's groups, as the design names them. */
-const GROUPS: Array<[string, (t: NodeTypeInfo) => boolean]> = [
-  ["Triggers", (t) => t.kind === "event"],
-  ["Actions", (t) => t.kind !== "event" && t.kind !== "flow"],
-  ["Flow", (t) => t.kind === "flow"],
-];
+/** The palette's sections: triggers, then each integration (NodeTypeInfo.group, A to Z), then the other kinds, as the design names them. */
+function paletteGroups(all: NodeTypeInfo[]): Array<[string, NodeTypeInfo[]]> {
+  const loose = all.filter((t) => !t.group);
+  const named = [...new Set(all.flatMap((t) => (t.group ? [t.group] : [])))].sort((a, b) => a.localeCompare(b));
+  const out: Array<[string, NodeTypeInfo[]]> = [
+    ["Triggers", loose.filter((t) => t.kind === "event")],
+    ...named.map((g): [string, NodeTypeInfo[]] => [g, all.filter((t) => t.group === g)]),
+    ["Actions", loose.filter((t) => t.kind !== "event" && t.kind !== "flow")],
+    ["Flow", loose.filter((t) => t.kind === "flow")],
+  ];
+  return out.filter(([, list]) => list.length > 0);
+}
 
 export function WorkflowPage(p: PageProps & { id: string; start: boolean; types: Loaded<NodeTypeInfo[]> }) {
   const { client, id } = p;
@@ -257,6 +265,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
             <p class="k-meta">
               Version {verName(now_.version, true)}
               {dirty ? " · unsaved changes" : ` · saved ${fmtWhen(saved?.at ?? wf.data?.updatedAt ?? 0, now)}`} · {steps} {steps === 1 ? "step" : "steps"}, {wires} {wires === 1 ? "wire" : "wires"}
+              {wf.data?.runsAs && <> · Runs as {wf.data.runsAs}</>}
             </p>
             <div class="btn-row">
               <a class="k-btn line" href={`#/runs?workflow=${encodeURIComponent(id)}`}>
@@ -305,9 +314,8 @@ function Palette({ types }: { types: NodeTypeInfo[] }) {
   return (
     <div class="ed-pal-wrap">
       <ol class="ed-pal" aria-label="Node types: drag one onto the graph">
-        {GROUPS.map(([group, has]) => {
-          const list = all.filter(has);
-          return list.length === 0 ? null : (
+        {paletteGroups(all).map(([group, list]) => {
+          return (
             <li key={group}>
               <span class="k-label">{group}</span>
               <ul class="ed-types">
@@ -326,6 +334,7 @@ function Palette({ types }: { types: NodeTypeInfo[] }) {
                       onClick={() => setSaid(`Drag ${t.name} onto the graph to add it, or use + Node on the graph (N)`)}
                     >
                       {t.name}
+                      <EffectMark t={t} />
                     </button>
                   </li>
                 ))}

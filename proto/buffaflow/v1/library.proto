@@ -54,6 +54,8 @@ message WorkflowSummary {
   google.protobuf.Timestamp updated_at = 4;
   // Its newest run, when the host knows it.
   LastRun last_run = 5;
+  // Who its runs run as: a display name, never an email address. Empty: not said.
+  string runs_as = 6;
 }
 
 message LastRun {
@@ -71,6 +73,8 @@ message GetWorkflowResponse {
   string id = 1;
   Graph graph = 2;
   google.protobuf.Timestamp updated_at = 3;
+  // Who its runs run as: a display name, never an email address. Empty: not said.
+  string runs_as = 4;
 }
 
 message SaveWorkflowRequest {

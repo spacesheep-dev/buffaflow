@@ -344,6 +344,27 @@ export declare type NodeType = Message<"buffaflow.v1.NodeType"> & {
    * @generated from field: string version = 8;
    */
   version: string;
+
+  /**
+   * Whether a run of it only reads or changes something outside the run. Unspecified: not said (the engine's own types).
+   *
+   * @generated from field: buffaflow.v1.NodeEffect effect = 9;
+   */
+  effect: NodeEffect;
+
+  /**
+   * Display group: the integration it belongs to ("GitHub", "Linear"). Empty: grouped by kind.
+   *
+   * @generated from field: string group = 10;
+   */
+  group: string;
+
+  /**
+   * An event type: a run it starts runs contained.
+   *
+   * @generated from field: bool contained = 11;
+   */
+  contained: boolean;
 };
 
 /**
@@ -444,6 +465,35 @@ export enum GraphStateScope {
  * Describes the enum buffaflow.v1.GraphStateScope.
  */
 export declare const GraphStateScopeSchema: GenEnum<GraphStateScope>;
+
+/**
+ * @generated from enum buffaflow.v1.NodeEffect
+ */
+export enum NodeEffect {
+  /**
+   * @generated from enum value: NODE_EFFECT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Only reads: running it changes nothing outside the run.
+   *
+   * @generated from enum value: NODE_EFFECT_READS = 1;
+   */
+  READS = 1,
+
+  /**
+   * Changes something outside the run: writes a record, sends a message, merges a pull request.
+   *
+   * @generated from enum value: NODE_EFFECT_CHANGES = 2;
+   */
+  CHANGES = 2,
+}
+
+/**
+ * Describes the enum buffaflow.v1.NodeEffect.
+ */
+export declare const NodeEffectSchema: GenEnum<NodeEffect>;
 
 /**
  * @generated from enum buffaflow.v1.NodeKind

@@ -9,9 +9,9 @@ export const demoTypes: NodeTypeInfo[] = [
   { name: "ai.summarise", kind: "action", inputs: [...ex("run"), { name: "text", type: "string", required: true }, { name: "words", type: "number" }], outputs: [...ex("then", "failed"), { name: "summary", type: "string" }], timeout: "120s" },
   { name: "ai.review_file", kind: "action", inputs: [...ex("run"), { name: "file", type: "object", required: true }], outputs: [...ex("then", "failed"), { name: "risk", type: "number" }, { name: "note", type: "string" }] },
   { name: "people.ask", kind: "action", inputs: [...ex("run"), { name: "question", type: "string", required: true }, { name: "who", type: "object" }], outputs: [...ex("yes", "no", "timeout", "failed"), { name: "answer", type: "string" }] },
-  { name: "slack.post", kind: "action", inputs: [...ex("run"), { name: "channel", type: "string", required: true }, { name: "text", type: "string", required: true }], outputs: [...ex("then", "failed"), { name: "sent", type: "boolean" }] },
+  { name: "slack.post", kind: "action", group: "Slack", effect: "changes", inputs: [...ex("run"), { name: "channel", type: "string", required: true }, { name: "text", type: "string", required: true }], outputs: [...ex("then", "failed"), { name: "sent", type: "boolean" }] },
   { name: "text.format", kind: "value", inputs: [{ name: "template", type: "string" }, { name: "notes", type: "list" }, { name: "summary", type: "string" }], outputs: [{ name: "text", type: "string" }] },
-  { name: "records.find", kind: "value", inputs: [{ name: "query", type: "string" }], outputs: [{ name: "record", type: "object" }] },
+  { name: "records.find", kind: "value", effect: "reads", inputs: [{ name: "query", type: "string" }], outputs: [{ name: "record", type: "object" }] },
 ];
 
 const n = (id: string, type: string, more: Partial<GraphNode> = {}): GraphNode => ({ id, type, ...more });

@@ -106,6 +106,13 @@ export declare type WorkflowSummary = Message<"buffaflow.v1.WorkflowSummary"> & 
    * @generated from field: buffaflow.v1.LastRun last_run = 5;
    */
   lastRun?: LastRun | undefined;
+
+  /**
+   * Who its runs run as: a display name, never an email address. Empty: not said.
+   *
+   * @generated from field: string runs_as = 6;
+   */
+  runsAs: string;
 };
 
 /**
@@ -176,6 +183,13 @@ export declare type GetWorkflowResponse = Message<"buffaflow.v1.GetWorkflowRespo
    * @generated from field: google.protobuf.Timestamp updated_at = 3;
    */
   updatedAt?: Timestamp | undefined;
+
+  /**
+   * Who its runs run as: a display name, never an email address. Empty: not said.
+   *
+   * @generated from field: string runs_as = 4;
+   */
+  runsAs: string;
 };
 
 /**

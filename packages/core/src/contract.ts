@@ -102,6 +102,12 @@ export interface NodeTypeInfo {
   title?: string;
   /** What its run may wait on, each with its default timeout. Empty: its run never waits. */
   mayWait?: { on: WaitSpec["on"]; timeout?: string }[];
+  /** "changes": running it changes something outside the run (writes, sends, merges); "reads": it only reads. Unset: not said. */
+  effect?: "reads" | "changes";
+  /** Display group, the integration it belongs to ("GitHub", "Linear"). Unset: grouped by kind. */
+  group?: string;
+  /** An event type: a run it starts runs contained. */
+  contained?: boolean;
 }
 
 // ---------- the host: Spacesheep (or a test, or the CLI's stand-ins) ----------
@@ -485,6 +491,8 @@ export interface WorkflowSummary {
   updatedAt: number;
   /** Its newest run's status, when the host knows it. */
   lastRun?: { run: RunId; status: RunStatus; startedAt: number };
+  /** Who its runs run as: a display name, never an email address. Unset: not said (the engine and the dev library). */
+  runsAs?: string;
 }
 
 /** Limits by node type ("*" for every type), per scope. The same shape the stores and the Worker's LIMITS use. */

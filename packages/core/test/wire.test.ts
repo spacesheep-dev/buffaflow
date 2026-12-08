@@ -98,5 +98,10 @@ describe("wire: views and calls", () => {
     expect(listRunsFromProto(listRunsToProto({}))).toEqual({});
     const t = { name: "x.y", kind: "action" as const, inputs: [{ name: "run", execution: true }, { name: "n", type: "number", required: true, description: "how many" }], outputs: [{ name: "then", execution: true }], timeout: "30s", version: "2", title: "When x", mayWait: [{ on: "answer" as const, timeout: "1d" }, { on: "job" as const }] };
     expect(nodeTypeFromProto(nodeTypeToProto(t))).toEqual(t);
+    for (const effect of ["reads", "changes"] as const) {
+      const e = { ...t, effect, group: "GitHub", contained: true };
+      expect(nodeTypeFromProto(nodeTypeToProto(e))).toEqual(e);
+    }
+    expect(nodeTypeToProto(t).effect).toBe(0); // unset: NODE_EFFECT_UNSPECIFIED, and back to absent
   });
 });
