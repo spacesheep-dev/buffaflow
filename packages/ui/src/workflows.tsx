@@ -35,6 +35,13 @@ const PILL: Record<RunStatus, [string, string]> = {
 
 /** "v3" and 3 both read v3; after "Version", just 3. */
 const verName = (v: unknown, bare = false) => { const t = String(v ?? "").replace(/^v/i, ""); return bare ? t : `v${t}`; };
+/** A workflow saved without a version has none to show: leave the version part out rather than print "v" or "Version ". */
+const hasVer = (v: unknown) => verName(v, true).trim() !== "";
+/** Parts of a meta line, the empty ones left out, joined by " · ", the first word capitalised. */
+const metaLine = (parts: Array<string | false | null | undefined>) => {
+  const t = parts.filter(Boolean).join(" · ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
 
 const stepName = (n: GraphNode) => n.label || typeTitle(n.type);
 
@@ -250,7 +257,7 @@ function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Gr
       )}
       <p class="k-meta">
         {w.nodes} {w.nodes === 1 ? "step" : "steps"}
-        {graph && <> · {verName(graph.version)}</>} · updated {fmtWhen(w.updatedAt, now)}
+        {graph && hasVer(graph.version) && <> · {verName(graph.version)}</>} · updated {fmtWhen(w.updatedAt, now)}
         {w.runsAs && <> · runs as {w.runsAs}</>}
       </p>
       <p class="k-meta ap-last">
@@ -382,7 +389,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
           <div class="ap-head ed-head">
             <ScreenTitle>{name}</ScreenTitle>
             <p class="k-meta">
-              {unsaved ? "New · not saved yet" : <>Version {verName(now_.version, true)}{dirty ? " · unsaved changes" : ` · saved ${fmtWhen(saved?.at ?? wf.data?.updatedAt ?? 0, now)}`}</>} · {steps} {steps === 1 ? "step" : "steps"}, {wires} {wires === 1 ? "wire" : "wires"}
+              {unsaved ? "New · not saved yet" : metaLine([hasVer(now_.version) && `Version ${verName(now_.version, true)}`, dirty ? "unsaved changes" : `saved ${fmtWhen(saved?.at ?? wf.data?.updatedAt ?? 0, now)}`])} · {steps} {steps === 1 ? "step" : "steps"}, {wires} {wires === 1 ? "wire" : "wires"}
               {wf.data?.runsAs && <> · Runs as {wf.data.runsAs}</>}
             </p>
             <div class="btn-row">
@@ -604,9 +611,12 @@ function StartScreen({ client, wf, name, types, runs, now, onClose, onStarted }:
       <div class="ap-head">
         <ScreenTitle>Start {name}</ScreenTitle>
         <p class="k-meta">
-          Version {verName(wf.graph.version, true)}
-          {event && <> · starts at {event.label || typeTitle(event.type)}</>} · {steps} {steps === 1 ? "step" : "steps"}
-          {last && <> · last started {fmtWhen(last.startedAt, now)}</>}
+          {metaLine([
+            hasVer(wf.graph.version) && `Version ${verName(wf.graph.version, true)}`,
+            event && `starts at ${event.label || typeTitle(event.type)}`,
+            `${steps} ${steps === 1 ? "step" : "steps"}`,
+            last && `last started ${fmtWhen(last.startedAt, now)}`,
+          ])}
         </p>
       </div>
       <form class="ink st-form" onSubmit={submit} onKeyDown={onKey} aria-labelledby="start-inputs">
@@ -657,7 +667,7 @@ function StartScreen({ client, wf, name, types, runs, now, onClose, onStarted }:
             </button>
           </span>
         </label>
-        <p class="st-pin">The run keeps version {verName(wf.graph.version, true)} of the graph and its node types, even if you edit the workflow while it runs.</p>
+        <p class="st-pin">The run keeps {hasVer(wf.graph.version) ? `version ${verName(wf.graph.version, true)}` : "this version"} of the graph and its node types, even if you edit the workflow while it runs.</p>
         {bad && (
           <p class="st-bad" role="alert">
             {bad}

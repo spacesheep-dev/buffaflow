@@ -589,6 +589,16 @@ await libCheck("embedded: screen titles are h2 under the host's h1; New workflow
   await until(`the saved workflow titled “${typed}”`, async () => (await title())?.trim() === typed);
   const saved = await eng.workflow(id);
   if (!saved) throw new Error(`${id} isn't in the library after the save`);
+  // saved with no version: the meta lines leave the version out rather than print "Version ·" or "· v ·"
+  if (!saved.graph.version) {
+    const meta = (await q(".ed-head .k-meta").first().textContent()) ?? "";
+    if (/Version\s*(·|$)/.test(meta)) throw new Error(`the editor shows an empty version: ${meta}`);
+    await page.evaluate(() => document.querySelector("buffaflow-app")!.setAttribute("route", "/workflows"));
+    await until("Workflows again", async () => (await count(".ap-wf")) > 0);
+    const cards = await page.evaluate(() => [...document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(".ap-wf")].map((e) => e.textContent ?? ""));
+    const bad = cards.find((t) => /· v ·/.test(t));
+    if (bad) throw new Error(`a card shows an empty version: ${bad.slice(0, 80)}`);
+  }
   if (saved.graph.nodes.length !== 1) throw new Error(`saved with ${saved.graph.nodes.length} nodes`);
   if (saved.name !== typed) throw new Error(`saved with the name “${saved.name}”, not “${typed}”`);
 });
