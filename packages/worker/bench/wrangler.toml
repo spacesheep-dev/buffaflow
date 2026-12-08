@@ -3,6 +3,8 @@
 name = "buffaflow-bench"
 main = "bench-worker.ts"
 compatibility_date = "2026-12-01"
+# As deployed (wrangler.toml).
+minify = true
 
 [[services]]
 binding = "HOST"

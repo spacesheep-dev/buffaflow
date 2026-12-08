@@ -124,6 +124,15 @@ for (const format of ["binary", "json"] as const) {
   });
 }
 
+describe("Connect is the only protocol served", () => {
+  it("a gRPC or gRPC-web call is refused (415), so the Worker carries neither", async () => {
+    for (const type of ["application/grpc", "application/grpc-web+proto"]) {
+      const res = await engine.fetch(new Request("https://engine/buffaflow.v1.EngineService/GetRun", { method: "POST", headers: { "content-type": type }, body: new Uint8Array(5) }));
+      expect(res.status).toBe(415);
+    }
+  });
+});
+
 describe("the /v1 JSON routes still answer beside Connect", () => {
   it("GET /v1/runs/:run", async () => {
     const res = await engine.fetch(new Request("https://engine/v1/runs/run_00000000000000000000000000"));

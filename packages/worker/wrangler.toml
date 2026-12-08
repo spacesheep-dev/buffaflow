@@ -5,6 +5,7 @@ name = "buffaflow"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
+minify = true
 
 # The host: Spacesheep's `GraphSteps` entrypoint, which does every non-flow step's real work.
 [[services]]
