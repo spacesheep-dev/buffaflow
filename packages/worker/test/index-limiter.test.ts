@@ -88,4 +88,29 @@ describe("LimiterObject", () => {
     for (const ok of [true, true, false]) expect((await l.acquire("__proto__")).ok).toBe(ok);
     await l.testSetLimits(null);
   });
+
+  it("acquireMany is acquires in a row that stop at the first refusal: 2 of 5 given, the same retryAt", async () => {
+    const limits = '{"*": {"concurrent": 2, "perMinute": 100}, "t.minute": {"perMinute": 3}}';
+    const now = 1_765_190_000_000;
+    const one = limiter("many-one");
+    const many = limiter("many-batch");
+    for (const l of [one, many]) await l.testSetLimits(limits);
+    const seq: Awaited<ReturnType<typeof one.acquire>>[] = [];
+    for (let i = 0; i < 5; i++) seq.push(await one.acquire("t.slots", now, undefined, 5000));
+    const firstNo = seq.findIndex((a) => !a.ok);
+    const got = await many.acquireMany("t.slots", now, undefined, 5000, 5);
+    expect(firstNo).toBe(2);
+    expect(got.granted).toBe(2);
+    expect(got.leases).toHaveLength(2);
+    expect(got.retryAt).toBe((seq[firstNo] as { retryAt: number }).retryAt);
+    // Given back first, once: both slots free again, so all 2 asked are given.
+    const again = await many.acquireMany("t.slots", now, got.leases, 5000, 2);
+    expect([again.granted, again.retryAt]).toEqual([2, undefined]);
+    // The per-minute window: 3 a minute, the 4th's retryAt is the first start plus a minute, as one at a time.
+    const m = await many.acquireMany("t.minute", now, undefined, undefined, 4);
+    expect(m.granted).toBe(3);
+    for (let i = 0; i < 4; i++) await one.acquire("t.minute", now);
+    expect(m.retryAt).toBe(now + 60_000);
+    for (const l of [one, many]) await l.testSetLimits(null);
+  });
 });
