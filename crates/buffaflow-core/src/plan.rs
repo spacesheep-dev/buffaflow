@@ -1,9 +1,11 @@
 //! A graph, compiled once per run into what the walker needs: each node's wires by port, the For each bodies,
 //! what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
 use crate::contract::{NodeKind, NodeTypeInfo, PortSpec};
-use crate::util::{js_string, parse_duration, to_json, Obj};
+use crate::util::{field, js_string, parse_duration, to_json, FastMap, Obj};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::cell::OnceCell;
+use std::collections::HashSet;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow {
@@ -78,7 +80,8 @@ pub struct StateSet {
 #[derive(Clone, Debug)]
 pub struct NodePlan {
     pub id: String,
-    pub node: Value,
+    /// The graph's node, for the host: copied out of the graph when first asked for (`Plan::node_value`).
+    node: OnceCell<Rc<Value>>,
     pub type_name: String,
     pub kind: NodeKind,
     pub flow: Option<Flow>,
@@ -89,7 +92,7 @@ pub struct NodePlan {
     pub all_exec: Vec<ExecTarget>,
     pub data_in: Vec<(String, Vec<DataWire>)>,
     pub state_sets: Vec<StateSet>,
-    pub required: Vec<String>,
+    pub required: Rc<Vec<String>>,
     pub timeout_ms: f64,
     pub timeout_text: String,
     pub retry: Option<Retry>,
@@ -100,7 +103,7 @@ pub struct NodePlan {
     pub collects: Vec<usize>,
     pub concurrency: usize,
     pub routes: Vec<(String, Option<Obj>)>,
-    pub exec_out: HashSet<String>,
+    pub exec_out: Rc<HashSet<String>>,
 }
 
 impl NodePlan {
@@ -129,6 +132,8 @@ impl NodePlan {
 pub struct RawWire {
     pub port: String,
     pub to: String,
+    /// The node it goes to, when the graph has it.
+    pub to_node: Option<usize>,
     pub to_port: String,
     pub side: bool,
 }
@@ -136,9 +141,9 @@ pub struct RawWire {
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub nodes: Vec<NodePlan>,
-    pub by_id: HashMap<String, usize>,
+    pub by_id: FastMap<String, usize>,
     /// Every wire leaving a node, in graph order.
-    pub raw: HashMap<String, Vec<RawWire>>,
+    pub raw: FastMap<String, Vec<RawWire>>,
     pub event: Option<usize>,
     /// State fields: name, default, kept across runs.
     pub fields: Vec<(String, Value, bool)>,
@@ -150,6 +155,10 @@ impl Plan {
     pub fn node(&self, id: &str) -> Option<&NodePlan> {
         self.by_id.get(id).map(|i| &self.nodes[*i])
     }
+    /// Node `i` as `graph` has it (the graph this plan was compiled from: its nodes are the plan's, in order).
+    pub fn node_value(&self, i: usize, graph: &Value) -> Rc<Value> {
+        self.nodes[i].node.get_or_init(|| Rc::new(graph["nodes"][i].clone())).clone()
+    }
     pub fn field(&self, name: &str) -> Option<&(String, Value, bool)> {
         self.fields.iter().find(|f| f.0 == name)
     }
@@ -160,9 +169,6 @@ pub fn valid_id(id: &str) -> bool {
     !b.is_empty() && b.len() <= 32 && b[0].is_ascii_lowercase() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
 }
 
-fn text<'a>(v: &'a Value, a: &str, b: &str) -> Option<&'a str> {
-    v.get(a)?.get(b)?.as_str()
-}
 fn is_prefix(a: &[String], b: &[String]) -> bool {
     a.len() <= b.len() && a.iter().zip(b).all(|(x, y)| x == y)
 }
@@ -200,43 +206,68 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
     // ---- nodes ----
     let (Some(nodes), Some(wires)) = (graph.get("nodes").and_then(Value::as_array), graph.get("wires").and_then(Value::as_array)) else { fail!("graph needs nodes and wires") };
     let mut events = Vec::new();
+    // What a node takes from its type, worked out once per type: a graph has many nodes of few types.
+    struct Ty {
+        kind: NodeKind,
+        required: Rc<Vec<String>>,
+        exec_out: Rc<HashSet<String>>,
+        timeout: Value,
+        timeout_ms: Option<f64>,
+    }
+    let mut types: FastMap<String, Rc<Ty>> = FastMap::default();
     for node in nodes {
-        let Some(id) = node.get("id").and_then(Value::as_str).filter(|id| valid_id(id)) else { fail!("bad node id: {}", js_string(node.get("id"))) };
+        let Some(id) = field(node, "id").and_then(Value::as_str).filter(|id| valid_id(id)) else { fail!("bad node id: {}", js_string(node.get("id"))) };
         if id == STATE_NODE {
             fail!("node id \"{STATE_NODE}\" is reserved for state fields");
         }
         if plan.by_id.contains_key(id) {
             fail!("two nodes are called {id}");
         }
-        let type_name = js_string(node.get("type"));
+        let type_name = js_string(field(node, "type"));
         let flow = flow_type(&type_name);
-        let ty = match flow {
-            Some((_, outs)) => NodeTypeInfo {
-                name: type_name.clone(),
-                kind: NodeKind::Flow,
-                inputs: vec![],
-                outputs: outs.iter().map(|n| PortSpec { name: n.to_string(), execution: true, ..Default::default() }).collect(),
-                timeout: None,
-                version: Some("1".into()),
-                ..Default::default()
-            },
-            None if type_name.starts_with("flow.") => fail!("unknown node type: {type_name}"),
-            None => match node_type(&type_name).filter(|t| t.kind != NodeKind::Flow) {
-                Some(t) => {
-                    plan.node_types.insert(type_name.clone(), t.version.clone().unwrap_or_default().into());
-                    t
-                }
-                None => {
-                    // Keep going with a stand-in, so a journal whose type has since gone can still be replayed.
-                    plan.error.get_or_insert(format!("unknown node type: {type_name}"));
-                    NodeTypeInfo { name: type_name.clone(), kind: NodeKind::Action, inputs: vec![], outputs: vec![], ..Default::default() }
-                }
-            },
+        let ty = match types.get(&type_name) {
+            Some(ty) => ty.clone(),
+            None => {
+                let info = match flow {
+                    Some((_, outs)) => NodeTypeInfo {
+                        name: type_name.clone(),
+                        kind: NodeKind::Flow,
+                        inputs: vec![],
+                        outputs: outs.iter().map(|n| PortSpec { name: n.to_string(), execution: true, ..Default::default() }).collect(),
+                        timeout: None,
+                        version: Some("1".into()),
+                        ..Default::default()
+                    },
+                    None if type_name.starts_with("flow.") => fail!("unknown node type: {type_name}"),
+                    None => match node_type(&type_name).filter(|t| t.kind != NodeKind::Flow) {
+                        Some(t) => {
+                            plan.node_types.insert(type_name.clone(), t.version.clone().unwrap_or_default().into());
+                            t
+                        }
+                        None => {
+                            // Keep going with a stand-in, so a journal whose type has since gone can still be replayed.
+                            plan.error.get_or_insert(format!("unknown node type: {type_name}"));
+                            NodeTypeInfo { name: type_name.clone(), kind: NodeKind::Action, inputs: vec![], outputs: vec![], ..Default::default() }
+                        }
+                    },
+                };
+                let timeout = info.timeout.map_or(DEFAULT_TIMEOUT.into(), Value::String);
+                let ty = Rc::new(Ty {
+                    kind: info.kind,
+                    required: Rc::new(info.inputs.iter().filter(|i| i.required && !i.execution).map(|i| i.name.clone()).collect()),
+                    exec_out: Rc::new(info.outputs.iter().filter(|o| o.execution).map(|o| o.name.clone()).collect()),
+                    timeout_ms: parse_duration(Some(&timeout)),
+                    timeout,
+                });
+                types.insert(type_name.clone(), ty.clone());
+                ty
+            }
         };
-        let timeout = node.get("timeout").filter(|t| !t.is_null()).cloned().or(ty.timeout.clone().map(Value::String)).unwrap_or(DEFAULT_TIMEOUT.into());
-        let Some(timeout_ms) = parse_duration(Some(&timeout)) else { fail!("{id}: bad timeout {}", to_json(&timeout)) };
+        let own_timeout = field(node, "timeout").filter(|t| !t.is_null());
+        let timeout = own_timeout.unwrap_or(&ty.timeout);
+        let Some(timeout_ms) = own_timeout.map_or(ty.timeout_ms, |t| parse_duration(Some(t))) else { fail!("{id}: bad timeout {}", to_json(timeout)) };
         let mut retry = None;
-        if let Some(r) = node.get("retry").filter(|r| r.get("maxAttempts").and_then(Value::as_f64).is_some_and(|m| m > 1.0)) {
+        if let Some(r) = field(node, "retry").filter(|r| r.get("maxAttempts").and_then(Value::as_f64).is_some_and(|m| m > 1.0)) {
             let interval = |key: &str, unset: f64| match r.get(key) {
                 None => Some(unset),
                 some => parse_duration(some),
@@ -247,7 +278,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
         }
         let mut p = NodePlan {
             id: id.to_string(),
-            node: node.clone(),
+            node: OnceCell::new(),
             type_name,
             kind: ty.kind,
             flow: flow.map(|f| f.0),
@@ -257,7 +288,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             all_exec: vec![],
             data_in: vec![],
             state_sets: vec![],
-            required: ty.inputs.iter().filter(|i| i.required && !i.execution).map(|i| i.name.clone()).collect(),
+            required: ty.required.clone(),
             timeout_ms,
             timeout_text: timeout.as_str().unwrap_or("").to_string(),
             retry,
@@ -266,9 +297,9 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             collects: vec![],
             concurrency: 1,
             routes: vec![],
-            exec_out: ty.outputs.iter().filter(|o| o.execution).map(|o| o.name.clone()).collect(),
+            exec_out: ty.exec_out.clone(),
         };
-        let value = |key: &str| node.get("values").and_then(|v| v.get(key));
+        let value = |key: &str| field(node, "values").and_then(|v| v.get(key));
         match p.flow {
             Some(Flow::Router) => {
                 let none = Value::Array(vec![]);
@@ -304,14 +335,23 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
         plan.by_id.insert(p.id.clone(), plan.nodes.len());
         plan.nodes.push(p);
     }
-    for w in wires {
-        let (Some(from), Some(to)) = (text(w, "from", "node"), text(w, "to", "node")) else { continue };
-        plan.raw.entry(from.to_string()).or_default().push(RawWire {
-            port: text(w, "from", "port").unwrap_or("").into(),
-            to: to.into(),
-            to_port: text(w, "to", "port").unwrap_or("").into(),
-            side: w.get("side") == Some(&Value::Bool(true)),
-        });
+    // Each wire's ends, read once: (from node, from port, to node, to port, side).
+    let ends: Vec<Option<(&str, &str, &str, &str, bool)>> = wires
+        .iter()
+        .map(|w| {
+            let (from, to) = (field(w, "from")?, field(w, "to")?);
+            fn port(end: &Value) -> &str {
+                field(end, "port").and_then(Value::as_str).unwrap_or("")
+            }
+            Some((field(from, "node")?.as_str()?, port(from), field(to, "node")?.as_str()?, port(to), field(w, "side") == Some(&Value::Bool(true))))
+        })
+        .collect();
+    for &(from, port, to, to_port, side) in ends.iter().flatten() {
+        let wire = RawWire { port: port.into(), to: to.into(), to_node: plan.by_id.get(to).copied(), to_port: to_port.into(), side };
+        match plan.raw.get_mut(from) {
+            Some(list) => list.push(wire),
+            None => _ = plan.raw.insert(from.to_string(), vec![wire]),
+        }
     }
     if plan.error.is_some() {
         return plan;
@@ -328,9 +368,8 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
         None => data_in[to].push((port.to_string(), vec![w])),
     };
     let mut state_wired = HashSet::new();
-    for w in wires {
-        let (Some(from_node), Some(to_node)) = (text(w, "from", "node"), text(w, "to", "node")) else { fail!("a wire needs from and to") };
-        let (from_port, to_port) = (text(w, "from", "port").unwrap_or(""), text(w, "to", "port").unwrap_or(""));
+    for (w, ends) in wires.iter().zip(&ends) {
+        let Some((from_node, from_port, to_node, to_port, side)) = *ends else { fail!("a wire needs from and to") };
         let to = if to_node == STATE_NODE { None } else { plan.by_id.get(to_node).copied() };
         if to_node != STATE_NODE && to.is_none() {
             fail!("a wire ends at {to_node}, which isn't in the graph");
@@ -340,7 +379,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             if plan.field(from_port).is_none() {
                 fail!("no state field called {from_port}");
             }
-            add_data(to, to_port, In { from: None, port: from_port.into(), default: w.get("default").cloned() });
+            add_data(to, to_port, In { from: None, port: from_port.into(), default: field(w, "default").cloned() });
             continue;
         }
         let Some(&from) = plan.by_id.get(from_node) else { fail!("a wire starts at {from_node}, which isn't in the graph") };
@@ -358,7 +397,6 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             if matches!(target.kind, NodeKind::Value | NodeKind::Event) {
                 fail!("{} can't be started by an execution wire", target.id);
             }
-            let side = w.get("side") == Some(&Value::Bool(true));
             if side && target.flow == Some(Flow::Join) {
                 fail!("a side wire can't go into Join {}", target.id);
             }
@@ -370,7 +408,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             }
             p.all_exec.push(t);
         } else {
-            add_data(to, to_port, In { from: Some(from), port: from_port.into(), default: w.get("default").cloned() });
+            add_data(to, to_port, In { from: Some(from), port: from_port.into(), default: field(w, "default").cloned() });
         }
     }
 

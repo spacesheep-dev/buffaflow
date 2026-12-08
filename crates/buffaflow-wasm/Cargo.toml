@@ -10,3 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 buffaflow-core = { path = "../buffaflow-core" }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[features]
+# The bench jobs (crates/wasm.mjs --bench). Off for the module whose size is measured.
+bench = []

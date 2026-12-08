@@ -1,7 +1,7 @@
 //! Everything an engine needs, in memory: a store, a timer, a limiter, a clock you move by hand and run ids that
 //! count up. For tests, the golden journals, and as the reference other stores are checked against.
 use crate::contract::*;
-use crate::util::{to_json, Error, Obj, Result};
+use crate::util::{Error, Obj, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -51,7 +51,7 @@ impl Store for MemoryStore {
             return Err(Error::JournalConflict { run: run.into(), expected: expect_seq, actual: at });
         }
         if !entries.is_empty() {
-            journals.entry(run.to_string()).or_default().extend(entries.iter().map(to_json));
+            journals.entry(run.to_string()).or_default().extend(entries.iter().map(Entry::line));
         }
         Ok(at + entries.len() as u64)
     }
@@ -61,11 +61,26 @@ impl Store for MemoryStore {
         let page = lines.iter().skip(after_seq as usize).take(limit.unwrap_or(usize::MAX));
         page.map(|line| serde_json::from_str(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))).collect()
     }
+    fn read_lines(&self, run: &str, after_seq: u64, limit: usize, each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
+        let journals = self.journals.borrow();
+        let lines = journals.get(run).map_or(&[][..], Vec::as_slice);
+        lines.iter().skip(after_seq as usize).take(limit).try_for_each(|line| each(line))?;
+        Ok(true)
+    }
     fn last_seq(&self, run: &str) -> Result<u64> {
         Ok(self.journals.borrow().get(run).map_or(0, Vec::len) as u64)
     }
     fn put_index(&self, row: &RunIndexRow) -> Result<()> {
-        self.index.borrow_mut().insert(row.run.clone(), row.clone());
+        let mut index = self.index.borrow_mut();
+        match index.get_mut(&row.run) {
+            // The row is put after every append: write over the one kept, text for text, without a new row.
+            Some(kept) => {
+                let RunIndexRow { run: _, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps } = row;
+                (kept.started_at, kept.updated_at, kept.ended_at, kept.steps) = (*started_at, *updated_at, *ended_at, *steps);
+                (kept.scope.clone_from(scope), kept.workflow.clone_from(workflow), kept.graph_version.clone_from(graph_version), kept.status.clone_from(status), kept.summary.clone_from(summary));
+            }
+            None => _ = index.insert(row.run.clone(), row.clone()),
+        }
         Ok(())
     }
     fn get_index(&self, run: &str) -> Result<Option<RunIndexRow>> {
@@ -177,6 +192,9 @@ impl<T: Store> Store for Rc<T> {
     }
     fn read(&self, run: &str, after_seq: u64, limit: Option<usize>) -> Result<Vec<Entry>> {
         (**self).read(run, after_seq, limit)
+    }
+    fn read_lines(&self, run: &str, after_seq: u64, limit: usize, each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
+        (**self).read_lines(run, after_seq, limit, each)
     }
     fn last_seq(&self, run: &str) -> Result<u64> {
         (**self).last_seq(run)

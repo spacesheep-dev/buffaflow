@@ -1,8 +1,11 @@
 //! The engine's contract, as packages/core/src/contract.ts has it: the same JSON shapes, key for key.
 //! Values a host owns (a graph, an input, a step's answer) stay `serde_json::Value`, so nothing is lost or reordered.
 use crate::util::{Obj, Result};
+use serde::de::{DeserializeSeed, EnumAccess, MapAccess, VariantAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
+use std::rc::Rc;
 
 /// Values over this many bytes of JSON go to put_blob and the journal keeps a BlobRef.
 pub const STORE_INLINE_LIMIT: usize = 16 * 1024;
@@ -103,7 +106,7 @@ pub struct StepRequest {
     pub run: String,
     pub step: String,
     /// The graph's node, as the graph has it.
-    pub node: Value,
+    pub node: Rc<Value>,
     pub input: Obj,
     /// Idempotency key: "<run>/<step>". The same on every attempt and every replay of this step.
     pub key: String,
@@ -158,18 +161,226 @@ pub struct Entry {
     #[serde(flatten)]
     pub body: Body,
 }
+impl Entry {
+    /// Its JSON, as `to_json` writes it, without going through serde's `flatten`: seq and at, then the body's fields.
+    /// The two entries a journal is mostly made of are written field by field.
+    pub fn line(&self) -> String {
+        use crate::util::{write_json, write_text};
+        let mut out = Vec::with_capacity(192);
+        out.extend_from_slice(b"{\"seq\":");
+        write_json(&self.seq, &mut out);
+        out.extend_from_slice(b",\"at\":");
+        write_json(&self.at, &mut out);
+        let field = |out: &mut Vec<u8>, name: &str, text: &str| {
+            out.extend_from_slice(name.as_bytes());
+            write_text(text, out);
+        };
+        match &self.body {
+            Body::StepStarted { step, node, input, key, attempt } => {
+                field(&mut out, ",\"type\":\"step_started\",\"step\":", step);
+                field(&mut out, ",\"node\":", node);
+                out.extend_from_slice(b",\"input\":");
+                write_json(input, &mut out);
+                field(&mut out, ",\"key\":", key);
+                out.extend_from_slice(b",\"attempt\":");
+                write_json(attempt, &mut out);
+                out.push(b'}');
+            }
+            Body::StepDone { step, outputs, port, next } => {
+                field(&mut out, ",\"type\":\"step_done\",\"step\":", step);
+                out.extend_from_slice(b",\"outputs\":");
+                write_json(outputs, &mut out);
+                field(&mut out, ",\"port\":", port);
+                out.extend_from_slice(b",\"next\":[");
+                for (i, id) in next.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    write_text(id, &mut out);
+                }
+                out.extend_from_slice(b"]}");
+            }
+            body => {
+                let at = out.len(); // the body's "{" lands here, and becomes the comma before "type"
+                write_json(body, &mut out);
+                out[at] = b',';
+            }
+        }
+        let line = String::from_utf8(out).expect("utf8");
+        debug_assert_eq!(line, crate::util::to_json(self));
+        line
+    }
+}
 
 /// Read by hand: serde reads an enum tagged inside ("type") by buffering the whole entry, twice under `flatten`, and
-/// a replay is all reads. So the tag is taken out first and the rest is read as the variant, with nothing buffered.
+/// a replay is all reads. An entry as the engine writes it (seq, at, type, then the type's fields) is read straight
+/// into its variant with nothing between; one with its keys in another order is gathered first, then read.
 impl<'de> Deserialize<'de> for Entry {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        use serde::de::Error;
-        let mut all = serde_json::Map::deserialize(d)?;
-        let seq = all.remove("seq").and_then(|v| v.as_u64()).ok_or_else(|| D::Error::missing_field("seq"))?;
-        let at = all.remove("at").and_then(|v| v.as_f64()).ok_or_else(|| D::Error::missing_field("at"))?;
-        let Some(Value::String(tag)) = all.remove("type") else { return Err(D::Error::missing_field("type")) };
-        let body = BodyRead::deserialize(Value::Object([(tag, Value::Object(all))].into_iter().collect())).map_err(D::Error::custom)?;
+        let Line { seq, at, body } = d.deserialize_map(EntryVisitor { lines: false })?;
+        let LineBody::Other(body) = body else { return Err(serde::de::Error::custom("an entry is read whole")) };
         Ok(Entry { seq, at, body })
+    }
+}
+
+/// A text read from a journal line: the line's own bytes, unless it was written with escapes.
+#[derive(Debug, Deserialize)]
+pub struct Text<'a>(#[serde(borrow)] pub Cow<'a, str>);
+impl AsRef<str> for Text<'_> {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// An entry read from its JSON line, for a replay. A long journal is nearly all step_started and step_done: those keep
+/// their texts in the line and leave out what the state never reads (a step_started's node and key). The rest are
+/// read whole.
+pub struct Line<'a> {
+    pub seq: u64,
+    pub at: f64,
+    pub body: LineBody<'a>,
+}
+pub enum LineBody<'a> {
+    StepStarted(StartedLine<'a>),
+    StepDone(DoneLine<'a>),
+    Other(Body),
+}
+#[derive(Deserialize)]
+pub struct StartedLine<'a> {
+    #[serde(borrow)]
+    pub step: Text<'a>,
+    pub input: Rc<Value>,
+    pub attempt: u32,
+}
+#[derive(Deserialize)]
+pub struct DoneLine<'a> {
+    #[serde(borrow)]
+    pub step: Text<'a>,
+    pub outputs: Rc<Value>,
+    #[serde(borrow)]
+    pub port: Text<'a>,
+    #[serde(borrow)]
+    pub next: Vec<Text<'a>>,
+}
+impl<'a> Line<'a> {
+    pub fn parse(line: &'a str) -> serde_json::Result<Line<'a>> {
+        let mut de = serde_json::Deserializer::from_str(line);
+        let entry = (&mut de).deserialize_map(EntryVisitor { lines: true })?;
+        de.end()?;
+        Ok(entry)
+    }
+}
+
+enum EntryKey {
+    Seq,
+    At,
+    Type,
+    Other(String),
+}
+impl<'de> Deserialize<'de> for EntryKey {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Key;
+        impl Visitor<'_> for Key {
+            type Value = EntryKey;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a key")
+            }
+            fn visit_str<E>(self, k: &str) -> std::result::Result<EntryKey, E> {
+                Ok(match k {
+                    "seq" => EntryKey::Seq,
+                    "at" => EntryKey::At,
+                    "type" => EntryKey::Type,
+                    _ => EntryKey::Other(k.into()),
+                })
+            }
+        }
+        d.deserialize_str(Key)
+    }
+}
+
+struct EntryVisitor {
+    /// Read step_started and step_done as a replay wants them (`Line`).
+    lines: bool,
+}
+impl<'de> Visitor<'de> for EntryVisitor {
+    type Value = Line<'de>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a journal entry")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Line<'de>, A::Error> {
+        use serde::de::Error;
+        let (mut seq, mut at, mut tag) = (None::<u64>, None::<f64>, None::<String>);
+        let mut rest = serde_json::Map::new();
+        while let Some(key) = map.next_key::<EntryKey>()? {
+            match key {
+                EntryKey::Seq => seq = Some(map.next_value()?),
+                EntryKey::At => at = Some(map.next_value()?),
+                EntryKey::Type => {
+                    let name: Text = map.next_value()?;
+                    if let (Some(seq), Some(at), true) = (seq, at, rest.is_empty()) {
+                        use serde::de::value::MapAccessDeserializer as Fields;
+                        let body = match name.as_ref() {
+                            "step_started" if self.lines => LineBody::StepStarted(StartedLine::deserialize(Fields::new(&mut map))?),
+                            "step_done" if self.lines => LineBody::StepDone(DoneLine::deserialize(Fields::new(&mut map))?),
+                            tag => LineBody::Other(BodyRead::deserialize(Tagged { tag, map })?),
+                        };
+                        return Ok(Line { seq, at, body });
+                    }
+                    tag = Some(name.0.into_owned());
+                }
+                EntryKey::Other(k) => {
+                    rest.insert(k, map.next_value()?);
+                }
+            }
+        }
+        let seq = seq.ok_or_else(|| A::Error::missing_field("seq"))?;
+        let at = at.ok_or_else(|| A::Error::missing_field("at"))?;
+        let tag = tag.ok_or_else(|| A::Error::missing_field("type"))?;
+        let body = BodyRead::deserialize(Value::Object([(tag, Value::Object(rest))].into_iter().collect())).map_err(A::Error::custom)?;
+        Ok(Line { seq, at, body: LineBody::Other(body) })
+    }
+}
+
+/// An entry's map from after its "type": read as that variant of `BodyRead`, the keys left being its fields.
+struct Tagged<'a, A> {
+    tag: &'a str,
+    map: A,
+}
+impl<'de, A: MapAccess<'de>> Deserializer<'de> for Tagged<'_, A> {
+    type Error = A::Error;
+    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> std::result::Result<V::Value, A::Error> {
+        Err(serde::de::Error::custom("an entry is read as its type"))
+    }
+    fn deserialize_enum<V: Visitor<'de>>(self, _: &'static str, _: &'static [&'static str], visitor: V) -> std::result::Result<V::Value, A::Error> {
+        visitor.visit_enum(self)
+    }
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct
+        newtype_struct seq tuple tuple_struct map struct identifier ignored_any
+    }
+}
+impl<'de, A: MapAccess<'de>> EnumAccess<'de> for Tagged<'_, A> {
+    type Error = A::Error;
+    type Variant = Rest<A>;
+    fn variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> std::result::Result<(S::Value, Rest<A>), A::Error> {
+        let variant = seed.deserialize(serde::de::value::StrDeserializer::<A::Error>::new(self.tag))?;
+        Ok((variant, Rest(self.map)))
+    }
+}
+struct Rest<A>(A);
+impl<'de, A: MapAccess<'de>> VariantAccess<'de> for Rest<A> {
+    type Error = A::Error;
+    fn unit_variant(self) -> std::result::Result<(), A::Error> {
+        Err(serde::de::Error::custom("an entry has fields"))
+    }
+    fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, _: T) -> std::result::Result<T::Value, A::Error> {
+        Err(serde::de::Error::custom("an entry has fields"))
+    }
+    fn tuple_variant<V: Visitor<'de>>(self, _: usize, _: V) -> std::result::Result<V::Value, A::Error> {
+        Err(serde::de::Error::custom("an entry has fields"))
+    }
+    fn struct_variant<V: Visitor<'de>>(self, _: &'static [&'static str], visitor: V) -> std::result::Result<V::Value, A::Error> {
+        visitor.visit_map(self.0)
     }
 }
 
@@ -193,7 +404,7 @@ bodies! {
         workflow: Option<String>,
         #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
         trace: Option<Value>,
-        graph: Value,
+        graph: Rc<Value>,
         input: Value,
         #[serde(default, rename = "startKey", skip_serializing_if = "no")]
         start_key: Option<String>,
@@ -205,13 +416,13 @@ bodies! {
     StepStarted {
         step: String,
         node: String,
-        input: Value,
+        input: Rc<Value>,
         key: String,
         attempt: u32,
     },
     StepDone {
         step: String,
-        outputs: Value,
+        outputs: Rc<Value>,
         port: String,
         next: Vec<String>,
     },
@@ -381,6 +592,12 @@ pub trait Store {
     fn append(&self, run: &str, entries: &[Entry], expect_seq: u64) -> Result<u64>;
     /// Entries with seq > after_seq, in order.
     fn read(&self, run: &str, after_seq: u64, limit: Option<usize>) -> Result<Vec<Entry>>;
+    /// For a store that holds entries as their JSON lines: the lines `read` would give, one call of `each` per line,
+    /// stopping at its first error. A replay then reads them without building each entry. Ok(false): not kept as
+    /// lines here, use `read`.
+    fn read_lines(&self, _run: &str, _after_seq: u64, _limit: usize, _each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
+        Ok(false)
+    }
     /// 0 for no journal.
     fn last_seq(&self, run: &str) -> Result<u64>;
     fn put_index(&self, row: &RunIndexRow) -> Result<()>;
