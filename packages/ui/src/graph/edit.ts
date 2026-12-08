@@ -1,6 +1,6 @@
 // What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
 // graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
-import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type JournalEntry, type Json, type NodeTypeInfo } from "@buffaflow/core";
+import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type JournalEntry, type Json, type NodeTypeInfo, type PortChoice } from "@buffaflow/core";
 import { STATE, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
@@ -359,4 +359,24 @@ export function insertRef(text: string, caret: number, start: number, ref: strin
   const rest = text.slice(caret).replace(/^[^{}\s]*\s*\}\}/, "");
   const put = `{{ ${ref} }}`;
   return { text: text.slice(0, start) + put + rest, caret: start + put.length };
+}
+
+// ---- a port's picker: the values its type offers ----
+
+/** The choices the text in the field narrows to: by label first, then label, value or detail containing it. Text that is a choice's value or label (or none) shows them all. */
+export function matchChoices(choices: PortChoice[], text: string): PortChoice[] {
+  const t = text.trim();
+  const q = t.toLowerCase();
+  if (!q || choices.some((c) => c.value === t || c.label === t)) return choices;
+  const starts = choices.filter((c) => c.label.toLowerCase().startsWith(q));
+  return [...starts, ...choices.filter((c) => !starts.includes(c) && [c.label, c.value, c.detail ?? ""].some((x) => x.toLowerCase().includes(q)))];
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago". */
+export function ago(at: number, now: number): string {
+  const s = Math.max(0, now - at) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
 }

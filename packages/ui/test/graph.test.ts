@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { checkGraph, compile, testNodeTypes, type Graph, type JournalEntry } from "@buffaflow/core";
-import { addNode, canConnect, commit, connect, freePort, insertRef, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
+import { addNode, ago, canConnect, commit, connect, freePort, insertRef, matchChoices, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
 import { boxes, buildView, moveView, NODE_W, NODE_W_MAX, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
@@ -430,6 +430,19 @@ describe("edits and undo", () => {
       const g1 = setValue(demoGraph(), "ok", "question", `{{ ${c.ref} }}`);
       expect(checkGraph(g1, (n) => demoTypes.find((t) => t.name === n)).filter((p) => p.node === "ok" && p.severity === "error")).toEqual([]);
     }
+  });
+  it("a port's picker: its choices on the view, narrowed by label first, and when each was last active", () => {
+    const post = viewOf(demoGraph(), true).byId.get("post")!;
+    const cs = post.ins.find((p) => p.name === "channel")!.choices!;
+    expect(cs.map((c) => c.label)).toEqual(["releases", "reviews", "eng", "random"]);
+    expect(post.ins.find((p) => p.name === "text")!.choices).toBeUndefined();
+    expect(matchChoices(cs, "").length).toBe(4);
+    expect(matchChoices(cs, "#releases").length).toBe(4); // the value it holds: all of them, to pick another
+    expect(matchChoices(cs, "releases").length).toBe(4); // its label, as the field shows it
+    expect(matchChoices(cs, "re").map((c) => c.label)).toEqual(["releases", "reviews"]);
+    expect(matchChoices(cs, "41").map((c) => c.label)).toEqual(["random"]); // by detail: "410 members"
+    const now = 1767225600000;
+    expect([0, 59_000, 5 * 60_000, 3 * 3_600_000, 50 * 3_600_000].map((d) => ago(now - d, now))).toEqual(["just now", "just now", "5 min ago", "3 h ago", "2 d ago"]);
   });
   it("finds the {{ being typed, narrows by it, and puts the pick in with its }}", () => {
     expect(openRef("Hi {{ mer", 9)).toEqual({ start: 3, query: "mer" });

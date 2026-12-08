@@ -1,9 +1,9 @@
 // Edit mode's side panel: the selected node's settings and input values, or the selected wire's ends.
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
-import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json } from "@buffaflow/core";
+import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice } from "@buffaflow/core";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
-import { insertRef, matchRefs, openRef, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
+import { ago, insertRef, matchChoices, matchRefs, openRef, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -37,48 +37,78 @@ export function Inspector({ graph, view, sel, lookup, problems, seen, apply, clo
 }
 
 /**
- * A typed-in value that suggests refs: after {{ it lists what this node may read (refChoices), narrowing as you type.
- * Arrows move, Enter or Tab puts the ref in with its }}, Escape closes the list. A pick writes at once, so the ref
- * input and its wire come with it; otherwise the field writes on Enter and when it loses focus. Not on change:
- * preact/compat (loaded for memo) makes onChange fire on every key, and a write mid-typing can drop the next key.
+ * A typed-in value that suggests: after {{ it lists what this node may read (refChoices), narrowing as you type; on a
+ * port whose type offers choices (a host's sessions, say) it lists those too, narrowed by the text, with when each was
+ * last active. Arrows move, Enter or Tab picks, Escape closes; ArrowDown opens the choices. A ref goes in with its }}
+ * and its ref input and wire; a choice puts its value in. A pick writes at once; otherwise the field writes on Enter
+ * and when it loses focus. Not on change: preact/compat (loaded for memo) makes onChange fire on every key, and a
+ * write mid-typing can drop the next key. It still takes any typed text, and a wire takes its place.
  */
-function RefField({ id, value, placeholder, choices, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; commit: (text: string) => void }) {
+function RefField({ id, value, placeholder, choices, picks, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; commit: (text: string) => void }) {
   const [open, setOpen] = useState<{ start: number; query: string } | undefined>();
+  const [listing, setListing] = useState(false);
+  // a port with choices shows the picked one's label, never its value (a session's id); typing its label picks it too
+  const label = (v: string) => picks?.find((c) => c.value === v)?.label ?? v;
+  const valueOf = (t: string) => picks?.find((c) => c.value === t || c.label.toLowerCase() === t.trim().toLowerCase())?.value ?? t;
+  const [text, setText] = useState(label(value));
   const [active, setActive] = useState(0);
   const el = useRef<HTMLInputElement>(null);
   // The text is the field's own while it's typed in (a controlled value would be put back between two quick keys):
   // the graph's value is written into it only when that changes.
   useEffect(() => {
-    if (el.current && el.current.value !== value) el.current.value = value;
-  }, [value]);
-  const list = open ? matchRefs(choices(), open.query) : [];
-  const shown = list.length > 0;
-  const on = Math.min(active, list.length - 1);
+    if (el.current && el.current.value !== label(value)) el.current.value = label(value);
+    setText(label(value));
+  }, [value, picks]);
+  const refs = open ? matchRefs(choices(), open.query) : [];
+  const offers = !open && listing && picks?.length ? matchChoices(picks, text) : [];
+  const count = refs.length || offers.length;
+  const shown = count > 0;
+  const on = Math.min(active, count - 1);
   // the row the arrows reach stays in sight as the list scrolls
   useEffect(() => {
     if (shown) el.current?.parentElement?.querySelector(`[id="${id}-${on}"]`)?.scrollIntoView({ block: "nearest" });
   }, [shown, on]);
   const look = (i: HTMLInputElement) => setOpen(openRef(i.value, i.selectionStart ?? i.value.length));
-  const write = (t: string) => t !== value && commit(t);
-  const pick = (c: RefChoice) => {
+  const write = (t: string) => valueOf(t) !== value && commit(valueOf(t));
+  const close = () => (setOpen(undefined), setListing(false));
+  const put = (t: string, caret: number) => {
     const i = el.current!;
-    const r = insertRef(i.value, i.selectionStart ?? i.value.length, open!.start, c.ref);
-    i.value = r.text;
-    i.setSelectionRange(r.caret, r.caret);
-    setOpen(undefined);
-    write(r.text);
+    i.value = t;
+    i.setSelectionRange(caret, caret);
+    setText(t);
+    close();
+    write(t);
     requestAnimationFrame(() => {
       i.focus();
-      i.setSelectionRange(r.caret, r.caret);
+      i.setSelectionRange(caret, caret);
     });
   };
+  const pickRef = (c: RefChoice) => {
+    const i = el.current!;
+    const r = insertRef(i.value, i.selectionStart ?? i.value.length, open!.start, c.ref);
+    put(r.text, r.caret);
+  };
+  const pickChoice = (c: PortChoice) => put(c.label, c.label.length);
+  const pickAt = (n: number) => (refs.length ? pickRef(refs[n]!) : pickChoice(offers[n]!));
+  const known = picks?.find((c) => c.value === value);
+  const now = Date.now();
+  const row = (n: number) => ({
+    id: `${id}-${n}`,
+    role: "option" as const,
+    "aria-selected": n === on,
+    onPointerDown: (e: PointerEvent) => {
+      e.preventDefault();
+      pickAt(n);
+    },
+    onPointerEnter: () => setActive(n),
+  });
   return (
-    <div class="gc-ref">
+    <div class={`gc-ref${picks?.length ? " picks" : ""}`}>
       <input
         ref={el}
         type="text"
-        class="mono"
-        defaultValue={value}
+        class={picks?.length ? undefined : "mono"}
+        defaultValue={label(value)}
         placeholder={placeholder}
         role="combobox"
         aria-autocomplete="list"
@@ -86,48 +116,57 @@ function RefField({ id, value, placeholder, choices, commit }: { id: string; val
         aria-controls={`${id}-list`}
         aria-activedescendant={shown ? `${id}-${on}` : undefined}
         onInput={(e) => {
+          const i = e.currentTarget as HTMLInputElement;
           setActive(0);
+          setText(i.value);
+          if (picks?.length) setListing(true);
+          look(i);
+        }}
+        onClick={(e) => {
+          if (picks?.length) setListing(true);
           look(e.currentTarget as HTMLInputElement);
         }}
-        onClick={(e) => look(e.currentTarget as HTMLInputElement)}
         onKeyUp={(e) => ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) && look(e.currentTarget as HTMLInputElement)}
         onKeyDown={(e) => {
           if (!shown) {
             if (e.key === "Enter") write((e.currentTarget as HTMLInputElement).value);
+            else if (e.key === "ArrowDown" && picks?.length) {
+              setActive(0);
+              setListing(true);
+              e.preventDefault();
+            }
             return;
           }
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") setActive((on + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length);
-          else if (e.key === "Enter" || e.key === "Tab") pick(list[on]!);
-          else if (e.key === "Escape") setOpen(undefined);
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") setActive((on + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
+          else if (e.key === "Enter" || e.key === "Tab") pickAt(on);
+          else if (e.key === "Escape") close();
           else return;
           e.preventDefault();
           e.stopPropagation();
         }}
         onBlur={(e) => {
-          setOpen(undefined);
+          close();
           write((e.currentTarget as HTMLInputElement).value);
         }}
       />
+      {known?.detail && !shown && <span class="gc-pick-is">{known.detail}</span>}
       {shown && (
-        <ul class="gc-refs" role="listbox" id={`${id}-list`} aria-label="Outputs this node can read">
-          {list.map((c, i) => (
-            <li
-              key={c.ref}
-              id={`${id}-${i}`}
-              role="option"
-              aria-selected={i === on}
-              class={`${typeClass(c.type)}${i === on ? " on" : ""}`}
-              title={c.seen ? `${c.from}: seen in the last run's output` : c.from}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                pick(c);
-              }}
-              onPointerEnter={() => setActive(i)}
-            >
+        <ul class="gc-refs" role="listbox" id={`${id}-list`} aria-label={refs.length ? "Outputs this node can read" : "Choices"}>
+          {refs.map((c, n) => (
+            <li key={c.ref} {...row(n)} class={`${typeClass(c.type)}${n === on ? " on" : ""}`} title={c.seen ? `${c.from}: seen in the last run's output` : c.from}>
               <i />
               <span class="ref">{c.ref}</span>
               {c.type && <em>{c.type}</em>}
               {c.seen && <em class="seen">last run</em>}
+            </li>
+          ))}
+          {offers.map((c, n) => (
+            <li key={c.value} {...row(n)} class={`pick${n === on ? " on" : ""}${c.value === value ? " is" : ""}`} title={c.value}>
+              <span class="lbl">
+                <b>{c.label}</b>
+                {c.detail && <small>{c.detail}</small>}
+              </span>
+              {c.at !== undefined && <em>{ago(c.at, now)}</em>}
             </li>
           ))}
         </ul>
@@ -295,6 +334,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 value={showValue(values[p.name], p.type)}
                 placeholder={p.required ? "needs a value or a wire" : "no value"}
                 choices={() => refChoices(view, node.id, seen)}
+                picks={p.choices}
                 commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
               />
             )}

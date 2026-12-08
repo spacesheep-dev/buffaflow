@@ -1,7 +1,7 @@
 // What the canvas draws: each node as a box with its ports at known places, each wire between two of them. Sizes are
 // fixed numbers, so wires and hit tests come from this model alone and nothing is measured in the DOM.
 import { routeWires } from "./route.ts";
-import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortSpec } from "@buffaflow/core";
+import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortChoice, type PortSpec } from "@buffaflow/core";
 
 export const NODE_W = 188;
 /** The widest a node grows to fit its name (about 280 px on a 1440 screen at 100%); past that the name is cut. */
@@ -28,6 +28,8 @@ export interface VPort {
   /** A "+" that makes a new port when a wire lands on it (a Join's inputs, a Parallel's outputs, free values). */
   add: boolean;
   wired: boolean;
+  /** An input's picker: the values its type offers (PortSpec.choices). */
+  choices?: PortChoice[];
 }
 
 export interface VNode {
@@ -174,6 +176,7 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
     let p = list.find((x) => x.name === name && !x.add);
     if (!p || add) {
       p = { name, side, exec, type: spec?.type, required: !!spec?.required, dx: 0, dy: 0, add, wired: false };
+      if (spec?.choices?.length) p.choices = spec.choices;
       list.push(p);
     }
     return p;
