@@ -124,3 +124,37 @@ when the binary has nothing waiting, before it lends a run, and when the connect
 indexed column changed is one UPDATE that leaves the five indexes alone. After a crash a run's index row may be one
 append behind its journal, never ahead; the append marked it and the next open rebuilds it
 (`crates/buffaflow/tests/group_commit.rs`). The p95s of 125, 760 and 468 are one slow run each under the load.
+
+## The Worker's wasm API against the TypeScript engine, in memory
+
+`node crates/wasm-api-bench.mjs`, one Node process, this Mac, load average 5.0. Each sample is one whole run. wasm:
+through `call` (crates/buffaflow-wasm), the journal in a JS array, every step, limiter slot and timer crossing as
+JSON text, as a Worker's run object drives it; the module is the Worker's build (no features, built for size).
+TypeScript: packages/core on its memory backend. Medians, ms.
+
+| Scenario | wasm API | TS | wasm / TS | Calls into the module |
+|---|---|---|---|---|
+| linear 1,000, no limiter | 16.7 | 5.85 | 2.85 | 1,003 |
+| for_each 10,000, no limiter | 141 | 81.8 | 1.72 | 10,003 |
+| for_each 10,000, concurrency 100, no limiter | 88.2 | 63.2 | 1.40 | 103 |
+| linear 1,000, a limiter that never refuses | 28.5 | 5.96 | 4.79 | 2,003 (1,000 open) |
+| for_each 10,000, a limiter that never refuses | 250 | 78.6 | 3.17 | 20,003 (10,000 open) |
+| for_each 10,000, concurrency 100, a limiter that never refuses | 122 | 63.3 | 1.92 | 203 (100 open) |
+| for_each 1,000, 20 asked, 4 allowed | 18.5 | 12.1 | 1.53 | 503 (250 open, 249 refused) |
+| resume 10,005 entries: new handle, wake | 17.9 | 16.4 | 1.09 | 1 |
+
+What it says:
+
+- **Inside the module the engine is faster than TypeScript** (today, the store in the module too: 3.98 against
+  5.84 ms, 52.2 against 72.5, 45.1 against 60.3 and 15.4 against 18.3 on the four scenarios). **Through the API it is slower in memory, 1.1 to 4.8 times**, and
+  what it loses is the crossing: of about 17 us a call on linear, the engine's transaction is about 5; the rest is
+  the request parsed into a value, the step need and the answer written out, and JS encoding one and parsing the
+  other. A limiter doubles the calls (each pass is left open once, as TS awaits once).
+- In a Worker a step is a storage write and an RPC to the host, milliseconds each, so 10 to 15 us a call should not
+  show end to end: packages/worker/bench/dev.ts is the measure for that, not this table.
+- The capped case was 601 ms (49 times TS) when every refusal replayed the journal; with the engine's guess of what
+  a refused type will give (buffaflow-wasm/README.md) it is 18.5, the same ratio as the rest.
+- Two things would take time off the crossing, neither done: the wasm crate built for speed (linear 16.7 to 13.7,
+  for_each 141 to 123; the module grows 306.9 to 372 KiB gzipped), and the module's own JSON in place of serde's
+  values (size step 2), which also drops the copy every request makes.
+

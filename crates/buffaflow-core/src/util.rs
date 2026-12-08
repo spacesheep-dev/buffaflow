@@ -91,7 +91,7 @@ impl Formatter for JsFmt {
     }
 }
 
-pub(crate) fn write_json<T: Serialize + ?Sized>(v: &T, out: &mut Vec<u8>) {
+pub fn write_json<T: Serialize + ?Sized>(v: &T, out: &mut Vec<u8>) {
     v.serialize(&mut serde_json::Serializer::with_formatter(out, JsFmt)).expect("JSON");
 }
 /// A text as JSON. One with nothing to escape (an id, a key, a port) is copied whole.

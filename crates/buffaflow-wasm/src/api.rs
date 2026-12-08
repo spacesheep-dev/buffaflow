@@ -64,15 +64,18 @@ pub fn child_trace(parent: Option<&Value>, root: bool) -> Option<Value> {
 
 /// One request in, one answer out. Never panics on bad input: the answer is an error.
 pub fn call(input: Vec<u8>) -> String {
-    let mut req = match std::str::from_utf8(&input).map_err(|_| invalid("not UTF-8")).and_then(parse_js) {
+    let mut req: Value = match serde_json::from_slice(&input) {
         Ok(req) => req,
-        Err(e) => return to_json(&json!({ "error": error_of(&e), "open": false })),
+        Err(e) => return to_json(&json!({ "error": error_of(&Error::Invalid(format!("not JSON: {e}"))), "open": false })),
     };
     let plain = |r: Result<String>| match r {
         Ok(result) => format!("{{\"result\":{result},\"open\":false}}"),
         Err(e) => to_json(&json!({ "error": error_of(&e), "open": false })),
     };
     let op = req["op"].as_str().unwrap_or("").to_string();
+    if op != "answer" {
+        util::js_normalise(&mut req); // a step's result is normalised by the engine, once
+    }
     match op.as_str() {
         "new" => return plain(new(&req)),
         "check" | "timeouts" => {
@@ -208,7 +211,7 @@ impl Handle {
             let id = format!("n{}", out.next_need);
             let mut need = need;
             need["id"] = id.clone().into();
-            out.needs.insert(0, need);
+            out.needs.insert(0, to_json(&need));
             id
         };
         let wanted = self.out.borrow_mut().want_shared.take();
@@ -305,19 +308,34 @@ impl Handle {
             // Not while open: an answer that is made again finds its needs by these.
             out.steps.retain(|(_, step, run_seq)| engine.in_flight(run, step, *run_seq));
         }
-        let mut rest = Obj::new();
-        if let Err(e) = &result {
-            rest.insert("error".into(), error_of(e));
-        }
+        // Written straight out as text: every call has one.
+        let mut text = String::with_capacity(256 + out.needs.iter().map(|n| n.len() + 1).sum::<usize>());
+        match &result {
+            Ok(result) if !result.is_empty() => (text.push_str("{\"result\":"), text.push_str(result)),
+            Ok(_) => ((), ()),
+            Err(e) => (text.push_str("{\"error\":"), text.push_str(&to_json(&error_of(e)))),
+        };
+        text.push_str(if text.is_empty() { "{\"open\":" } else { ",\"open\":" });
+        text.push_str(if self.open.is_some() { "true" } else { "false" });
         let needs = std::mem::take(&mut out.needs);
-        if !needs.is_empty() {
-            rest.insert("needs".into(), needs.into());
+        for (i, need) in needs.iter().enumerate() {
+            text.push_str(if i == 0 { ",\"needs\":[" } else { "," });
+            text.push_str(need);
         }
-        rest.insert("open".into(), self.open.is_some().into());
-        let mut waiting: Vec<Value> = self.open.iter().flat_map(|o| o.shared.iter().chain(o.limiter.iter().map(|l| &l.0))).map(|id| id.clone().into()).collect();
-        waiting.extend(out.steps.iter().map(|s| Value::from(format!("n{}", s.0))));
+        if !needs.is_empty() {
+            text.push(']');
+        }
+        text.push_str(",\"pending\":{\"needs\":[");
+        let waiting = self.open.iter().flat_map(|o| o.shared.iter().chain(o.limiter.iter().map(|l| &l.0))).cloned().chain(out.steps.iter().map(|s| format!("n{}", s.0)));
+        for (i, id) in waiting.enumerate() {
+            text.push_str(if i == 0 { "\"" } else { ",\"" });
+            text.push_str(&id);
+            text.push('"');
+        }
+        text.push_str("],\"held\":");
         let held: Vec<Value> = engine.held(run).into_iter().map(|(step, ty)| json!({ "step": step, "type": ty })).collect();
-        rest.insert("pending".into(), json!({ "needs": waiting, "held": held }));
+        text.push_str(&to_json(&held));
+        text.push('}');
         let mut effects = Obj::new();
         match out.timer.take() {
             Some(Some(at)) => effects.insert("timer".into(), json!({ "at": at })),
@@ -330,15 +348,13 @@ impl Handle {
             }
         }
         if !effects.is_empty() {
-            rest.insert("effects".into(), effects.into());
+            text.push_str(",\"effects\":");
+            text.push_str(&to_json(&effects));
         }
         if let Some((from, to)) = out.appended.take() {
-            rest.insert("appended".into(), json!({ "from": from, "to": to }));
+            text.push_str(&format!(",\"appended\":{{\"from\":{from},\"to\":{to}}}"));
         }
-        let rest = to_json(&rest);
-        match result {
-            Ok(result) if !result.is_empty() => format!("{{\"result\":{result},{}", &rest[1..]),
-            _ => rest,
-        }
+        text.push('}');
+        text
     }
 }

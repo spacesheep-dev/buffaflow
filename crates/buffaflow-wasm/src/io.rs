@@ -101,7 +101,7 @@ pub fn last_seq(run: &str) -> Result<u64> {
 #[derive(Default)]
 pub struct Out {
     /// The needs made in this call, as the answer lists them.
-    pub needs: Vec<Value>,
+    pub needs: Vec<String>,
     /// Step needs not yet answered: the need's number, its step and run_seq.
     pub steps: Vec<(u64, String, u64)>,
     pub next_need: u64,
@@ -194,11 +194,15 @@ impl Host for Io {
         let mut out = self.out.borrow_mut();
         out.next_need += 1;
         let n = out.next_need;
-        let mut request = serde_json::to_value(req).unwrap_or(Value::Null);
-        if let Some(trace) = req.trace.as_ref().and_then(|t| crate::api::child_trace(Some(t), false)) {
-            request["trace"] = trace;
+        // Written straight out as text: a need is made for every step, and read by nobody here.
+        let mut need = Vec::with_capacity(384);
+        need.extend_from_slice(format!("{{\"id\":\"n{n}\",\"kind\":\"step\",\"request\":").as_bytes());
+        match req.trace.as_ref().and_then(|t| crate::api::child_trace(Some(t), false)) {
+            Some(span) => util::write_json(&StepRequest { trace: Some(span), ..req.clone() }, &mut need),
+            None => util::write_json(req, &mut need),
         }
-        out.needs.push(json!({ "id": format!("n{n}"), "kind": "step", "request": request, "runSeq": run_seq }));
+        need.extend_from_slice(format!(",\"runSeq\":{run_seq}}}").as_bytes());
+        out.needs.push(String::from_utf8(need).unwrap_or_default());
         out.steps.push((n, req.step.clone(), run_seq));
         None
     }

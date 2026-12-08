@@ -138,10 +138,16 @@ each's next item, from a result's handling), so the transaction is worked out wh
 | a limiter slot | `Limiter::asks` is true for the handle's `limited` types. The engine takes each such slot as given, works the transaction out, writes nothing and ends the call with `Error::Parked`: the op is `open`, with one `limiter` need per type (`count`: how many, in the order asked). `Engine::grant` takes the answers. All given: the transaction is written as it was worked out. Fewer: it is dropped and the op is made again inside the same `answer` call, at the same `at`, with the answers standing in for the limiter slot by slot: given, given, refused at `retryAt` |
 | the run's shared state (`begin`, a graph with an every-run field) | the store's read notes the need and fails; nothing is written yet. The op is `open` with a `shared_state` need, and the start is made again with the fields, at the same `at` |
 
-So a slot that is given costs one more call and no more work; a slot that is refused costs working the transaction
-out twice, and the second time starts from the journal (the state the first one changed is dropped): a replay.
-`bench/RESULTS-rust.md` is to say what that costs under a limit that mostly refuses (a For each of 1,000 with 4
-allowed); a cheaper way back than the journal, and a guess of how many slots a type will give, are the next steps.
+So a slot that is given costs one more call and no more work. A slot that is refused, when the transaction was
+worked out as if it were given, costs working it out again, from the journal (the state the first try changed is
+dropped): a replay. A run at its limit would pay that on every pass, so the engine **guesses**: once a type has been
+refused, a transaction is worked out with only as many of its slots as the run has given back since (a limit on how
+many run at once), or with none until the refusal's `retryAt` (a limit on time), and takes the refusal of the next
+one as given too. The need then asks for one slot more than the transaction took, and "that many, then refused" is
+the answer that writes it as it stands, with the refusal's time. Any other answer (more room than guessed, or less)
+is the replay above, and the guess is corrected. A guess decides how often a transaction is worked out twice, never
+what is written: `tests/limiter_asks.rs` and `crates/wasm.mjs` hold every answer to the limiter asked slot by slot.
+`bench/RESULTS-rust.md` has the cost: a For each of 1,000 with 20 asked and 4 allowed went from 601 ms to 18.5.
 
 Journal order: a transaction is written in one append when it is done, and its entries are in the order the core
 emitted them. The limiter is asked for `count` slots of a type at once where TS asks one at a time and stops at the

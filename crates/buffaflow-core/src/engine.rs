@@ -95,6 +95,31 @@ struct Runtime {
     grants: Vec<(String, u32, Option<f64>)>,
     /// The time of a transaction that is being worked out again with its `grants`.
     now: Option<f64>,
+    /// What a limiter that answers after the call last refused, by node type: how many slots it is guessed to give.
+    guesses: Vec<Guess>,
+}
+
+/// A limiter that answers after the call refused a slot of this type: until it shows otherwise, a transaction is
+/// worked out with only as many slots as it is guessed to give, so that its answer most often says "as guessed" and
+/// the transaction is written as it stands. A wrong guess costs what no guess costs: working it out again.
+struct Guess {
+    ty: String,
+    /// Slots of this type the run has given back since the refusal.
+    credit: u32,
+    /// The limit is on how many run at once: it gives what was given back. Else it is on time: nothing until `until`.
+    by_release: bool,
+    /// The refusal's time to try again.
+    until: f64,
+}
+impl Runtime {
+    /// Slots that went back to the limiter: room it is guessed to have again.
+    fn gave_back(&mut self, slots: &[String]) {
+        for ty in slots {
+            if let Some(g) = self.guesses.iter_mut().find(|g| g.ty == *ty) {
+                g.credit += 1;
+            }
+        }
+    }
 }
 
 struct Ctx {
@@ -110,6 +135,11 @@ struct Ctx {
     acquired: Vec<String>,
     /// Slots taken as given from a limiter that answers after the call (`Limiter::asks`), in the order taken.
     asked: Vec<String>,
+    /// Types it took a refusal of as given (the limiter is guessed to have no more): the limiter is asked for one
+    /// slot more than `asked` has, to hear the refusal and its time.
+    probed: Vec<String>,
+    /// It wrote a refusal's time in an entry while that time was only guessed: it can't be written as it stands.
+    inexact: bool,
     refused: FastSet<String>,
     finished: FastSet<String>,
     progress: bool,
@@ -311,7 +341,7 @@ impl Engine {
 
     /// Write what the transaction decided. Err: the append failed (nothing written). Ok(Some): a later write failed.
     fn commit(&mut self, ctx: &mut Ctx) -> Result<Option<Error>> {
-        if !ctx.asked.is_empty() {
+        if !ctx.asked.is_empty() || !ctx.probed.is_empty() {
             return Err(Error::Parked);
         }
         self.write(ctx)
@@ -320,6 +350,7 @@ impl Engine {
     fn drop_grants(&self, ctx: &mut Ctx) {
         let spare: Vec<String> = std::mem::take(&mut ctx.rt.grants).into_iter().flat_map(|(ty, left, _)| std::iter::repeat_n(ty, left as usize)).collect();
         self.release(&ctx.st.scope, &spare);
+        ctx.rt.gave_back(&spare);
         ctx.rt.now = None;
     }
     fn write(&mut self, ctx: &mut Ctx) -> Result<Option<Error>> {
@@ -373,8 +404,10 @@ impl Engine {
             }
         }
         self.release(&ctx.st.scope, &ctx.acquired);
+        ctx.rt.gave_back(&ctx.acquired);
         ctx.acquired.clear();
         ctx.asked.clear();
+        ctx.probed.clear();
     }
 
     /// The journal's cap: a run whose journal has reached it fails here, at the end of the transaction that reached it.
@@ -402,6 +435,8 @@ impl Engine {
             cancels: vec![],
             acquired: vec![],
             asked: vec![],
+            probed: vec![],
+            inexact: false,
             refused: FastSet::default(),
             finished: FastSet::default(),
             progress: false,
@@ -503,6 +538,9 @@ impl Engine {
             }
             for (call, _) in &batch {
                 self.release(&call.req.scope, call.slot.as_slice());
+                if let Some(rt) = self.runtimes.get_mut(&run) {
+                    rt.gave_back(call.slot.as_slice());
+                }
             }
             let res = self.answers(&run, &batch);
             if first_error.is_ok() {
@@ -718,8 +756,17 @@ impl Engine {
                 }
                 Some(&mut (_, _, Some(retry_at))) => Err(retry_at),
                 _ => {
-                    ctx.asked.push(node_type.to_string());
-                    return Some(Some(node_type.to_string()));
+                    // Not known yet. Taken as given, unless the limiter refused this type before and isn't guessed
+                    // to have room again: then the refusal is taken as given, and the limiter is asked to say so.
+                    let taken = ctx.asked.iter().filter(|ty| *ty == node_type).count() as u32;
+                    let room = ctx.rt.guesses.iter().find(|g| g.ty == node_type).is_none_or(|g| if g.by_release { g.credit > taken } else { ctx.now >= g.until });
+                    if room {
+                        ctx.asked.push(node_type.to_string());
+                        return Some(Some(node_type.to_string()));
+                    }
+                    ctx.probed.push(node_type.to_string());
+                    ctx.refused.insert(node_type.to_string());
+                    return None;
                 }
             }
         } else {
@@ -1206,6 +1253,8 @@ impl Engine {
             match payload["decision"].as_str() {
                 Some("retry") => {
                     if !self.start_attempt(ctx, step)? {
+                        // The refusal's time goes in the entry: a guessed refusal has none yet.
+                        ctx.inexact |= !ctx.probed.is_empty();
                         let retry_at = ctx.rt.limiter_at.unwrap_or(ctx.now);
                         self.emit(ctx, Body::StepFailed { step: s.id.to_string(), attempt: s.attempt, message: s.error.unwrap_or_default(), then: Then::Retry { retry_at } })?;
                     }
@@ -1373,6 +1422,9 @@ impl Engine {
         let scope = rt.st.as_ref().map(|st| st.scope.clone()).unwrap_or_default();
         self.keep_runtime(run, rt);
         self.release(&scope, &slots);
+        if let Some(rt) = self.runtimes.get_mut(run) {
+            rt.gave_back(&slots);
+        }
         let res = self.transact(run, false, &mut |eng, ctx| {
             let Some(ctx) = ctx else { return Ok(()) };
             answers.iter().try_for_each(|(step, run_seq, result)| eng.handle_result(ctx, step, *run_seq, result))
@@ -1438,14 +1490,23 @@ impl Engine {
 
     // ---------- a limiter that answers after the call ----------
 
-    /// The slots the run's parked transaction took as given, by node type in the order first asked, with how many.
-    /// Empty: nothing is parked.
+    /// The slots the run's parked transaction asks the limiter for, by node type in the order first asked, with how
+    /// many. Empty: nothing is parked.
     pub fn asked(&self, run: &str) -> Vec<(String, u32)> {
-        let mut out: Vec<(String, u32)> = Vec::new();
-        for ty in self.parked.get(run).map_or(&[][..], |p| &p.ctx.asked) {
-            match out.iter_mut().find(|o| o.0 == *ty) {
-                Some(o) => o.1 += 1,
-                None => out.push((ty.clone(), 1)),
+        self.parked.get(run).map_or(vec![], |p| Self::asks_of(&p.ctx).into_iter().map(|(ty, taken, probe)| (ty, taken + probe as u32)).collect())
+    }
+    /// Per node type: the slots the transaction took as given, and whether it took a refusal of the next as given.
+    fn asks_of(ctx: &Ctx) -> Vec<(String, u32, bool)> {
+        let mut out: Vec<(String, u32, bool)> = Vec::new();
+        for (ty, probe) in ctx.asked.iter().map(|ty| (ty, false)).chain(ctx.probed.iter().map(|ty| (ty, true))) {
+            let at = out.iter().position(|o| o.0 == *ty).unwrap_or_else(|| {
+                out.push((ty.clone(), 0, false));
+                out.len() - 1
+            });
+            if probe {
+                out[at].2 = true;
+            } else {
+                out[at].1 += 1;
             }
         }
         out
@@ -1454,25 +1515,55 @@ impl Engine {
     /// What the limiter said of the slots `asked` lists: per node type, how many it gave (the first so many, in the
     /// order asked) and, if it refused the next, the time to try again.
     /// - Ok(true): written, as an engine that asked slot by slot would have written it.
-    /// - Ok(false): nothing is written (a slot was refused, or another writer got to the journal first). Make the
-    ///   call that parked again, with the same arguments: it is worked out with these answers.
+    /// - Ok(false): nothing is written (the limiter gave more or fewer than the transaction was worked out with, or
+    ///   another writer got to the journal first). Make the call that parked again, with the same arguments: it is
+    ///   worked out with these answers.
     /// - Err(Parked): worked out again, and it needs slots these answers don't cover: `asked`, then `grant`, again.
     pub fn grant(&mut self, run: &str, answers: &[(String, u32, Option<f64>)]) -> Result<bool> {
         let Some(Parked { mut ctx, flown, batch }) = self.parked.remove(run) else { return Err(Error::Conflict(format!("run {run} has no call waiting for limiter slots"))) };
-        let asked: Vec<(String, u32)> = {
-            let mut out: Vec<(String, u32)> = Vec::new();
-            for ty in &ctx.asked {
-                match out.iter_mut().find(|o| o.0 == *ty) {
-                    Some(o) => o.1 += 1,
-                    None => out.push((ty.clone(), 1)),
+        let asked = Self::asks_of(&ctx);
+        let said = |ty: &str| answers.iter().find(|a| a.0 == ty).map_or((0, None), |a| (a.1, a.2));
+        // As it was worked out: every slot it took was given, and every refusal it took was a refusal.
+        let all = !ctx.inexact
+            && asked.iter().all(|(ty, taken, probe)| {
+                let (given, retry_at) = said(ty);
+                if *probe {
+                    given == *taken && retry_at.is_some()
+                } else {
+                    given >= *taken
+                }
+            });
+        // What the answers say of each type, for the next transaction's guess.
+        for (ty, taken, probe) in &asked {
+            let (given, retry_at) = said(ty);
+            let at = ctx.rt.guesses.iter().position(|g| g.ty == *ty);
+            if given < *taken + *probe as u32 {
+                // Refused. One that gave fewer than it had been given back isn't limited by what runs at once.
+                let until = retry_at.unwrap_or(ctx.now);
+                match at {
+                    Some(at) => {
+                        let g = &mut ctx.rt.guesses[at];
+                        (g.by_release, g.credit, g.until) = (g.by_release && given >= *taken, 0, until);
+                    }
+                    None => ctx.rt.guesses.push(Guess { ty: ty.clone(), credit: 0, by_release: true, until }),
+                }
+            } else if let Some(at) = at {
+                let g = &mut ctx.rt.guesses[at];
+                if *probe || !g.by_release {
+                    ctx.rt.guesses.remove(at); // it has more room than guessed: no guess
+                } else {
+                    g.credit = g.credit.saturating_sub(*taken);
                 }
             }
-            out
-        };
-        let given = |ty: &str| answers.iter().find(|a| a.0 == ty).map_or(0, |a| a.1);
-        let all = asked.iter().all(|(ty, n)| given(ty) >= *n);
+        }
         if all {
-            // As worked out. The slots are this transaction's now, as if `acquire` had given them.
+            // The slots are this transaction's now, as if `acquire` had given them, and the refusals' times its own.
+            for (ty, _, _) in asked.iter().filter(|a| a.2) {
+                if let Some(retry_at) = said(ty).1 {
+                    ctx.rt.limiter_at = Some(ctx.rt.limiter_at.map_or(retry_at, |at| at.min(retry_at)));
+                }
+            }
+            ctx.probed.clear();
             ctx.acquired.append(&mut ctx.asked);
             match self.write(&mut ctx) {
                 Ok(failure) => {
@@ -1507,9 +1598,21 @@ impl Engine {
             }
         }
         // Not as worked out: keep the answers and the time, drop the transaction (the slots it was given are in the
-        // answers, not in `acquired`: they stay held), and let the same call work it out again.
-        for (ty, _) in &asked {
-            let (n, retry_at) = answers.iter().find(|a| a.0 == *ty).map_or((0, None), |a| (a.1, a.2));
+        // answers, not in `acquired`: they stay held), and let the same call work it out again. Slots an earlier
+        // answer gave, which this try had used, are the next try's too: they don't go back to the limiter.
+        if let Some(limiter) = &self.d.limiter {
+            let scope = ctx.st.scope.clone();
+            let mut again = Vec::new();
+            ctx.acquired.retain(|ty| !limiter.asks(&scope, ty) || (again.push(ty.clone()), false).1);
+            for ty in again {
+                match ctx.rt.grants.iter_mut().find(|g| g.0 == ty) {
+                    Some(g) => g.1 += 1,
+                    None => ctx.rt.grants.push((ty, 1, None)),
+                }
+            }
+        }
+        for (ty, _, _) in &asked {
+            let (n, retry_at) = said(ty);
             match ctx.rt.grants.iter_mut().find(|g| g.0 == *ty) {
                 Some(g) => (g.1, g.2) = (g.1 + n, retry_at),
                 None => ctx.rt.grants.push((ty.clone(), n, retry_at)),
