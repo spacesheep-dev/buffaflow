@@ -50,6 +50,14 @@ if (process.env.LOG_NAV) {
 if (traceFile) await page.context().tracing.start({ screenshots: true, snapshots: true });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
+// Which way each library call went: LibraryService over Connect, or the old HTTP routes.
+const libraryCalls = { connect: new Set<string>(), http: new Set<string>() };
+page.on("request", (r) => {
+  const path = new URL(r.url()).pathname;
+  const rpc = /\/graphengine\.v1\.LibraryService\/(\w+)$/.exec(path);
+  if (rpc) libraryCalls.connect.add(rpc[1]!);
+  else if (/\/v1\/(workflows|node-types|settings|graphs)\b/.test(path)) libraryCalls.http.add(path);
+});
 
 let passed = 0;
 const failures: string[] = [];
@@ -404,6 +412,13 @@ await check("1 to 5 move between sections", async () => {
   await until("Node types", async () => page.url().endsWith("#/node-types"));
   await page.keyboard.press("1");
   await until("Runs", async () => /#\/runs/.test(page.url()));
+});
+
+await check("the library comes over Connect (LibraryService), never the HTTP routes", async () => {
+  const want = ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"];
+  const missing = want.filter((m) => !libraryCalls.connect.has(m));
+  if (missing.length) throw new Error(`no ${missing.join(", ")} call`);
+  if (libraryCalls.http.size) throw new Error(`HTTP library calls: ${[...libraryCalls.http].slice(0, 3).join(", ")}`);
 });
 
 if (traceFile) await page.context().tracing.stop(failures.length ? { path: traceFile } : undefined);

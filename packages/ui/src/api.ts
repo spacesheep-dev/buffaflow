@@ -1,5 +1,8 @@
-// The engine's HTTP API (packages/core/src/contract.ts, "HTTP for the runs UI"), with a cache of the last answers
-// so every screen can show what it had at once and refresh underneath, and keep showing it when offline.
+// Every call the UI makes, with a cache of the last answers so every screen can show what it had at once and refresh
+// underneath, and keep showing it when offline. The library's calls go over Connect (library-client.ts); the
+// engine's still go over its HTTP API (contract.ts, "HTTP for the runs UI") until EngineService is served.
+import { engineOverHttp, type EngineCalls, type StartRun } from "./engine-http.ts";
+import { libraryOverConnect, type LibraryCalls } from "./library-client.ts";
 import type { Graph, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@graph-engine/core";
 
 /** A request that got an answer, and the answer was an error. */
@@ -85,52 +88,28 @@ export interface WorkflowDetail {
 export class Client {
   readonly base: string;
   readonly cache: Cache;
+  /** The engine's calls: its HTTP API until EngineService is served (engine-http.ts). */
+  private readonly engine: EngineCalls;
+  /** The library's calls, over Connect (LibraryService, library-client.ts). */
+  private readonly library: LibraryCalls;
   constructor(baseUrl: string) {
     this.base = baseUrl.replace(/\/+$/, "");
     this.cache = new Cache(this.base + "|");
-  }
-
-  private url(path: string): string {
-    return `${this.base}/v1${path}`;
-  }
-
-  private async req<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
-    const where = `${method} /v1${path.split("?")[0]}`;
-    let res: Response;
-    try {
-      res = await fetch(this.url(path), {
-        method,
-        headers: body === undefined ? {} : { "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch (e) {
-      throw new OfflineError(where, e);
-    }
-    const text = await res.text();
-    let json: unknown;
-    try {
-      json = text ? JSON.parse(text) : null;
-    } catch {
-      throw new ApiError(res.status, "bad_response", `not JSON: ${text.slice(0, 120)}`, where);
-    }
-    if (!res.ok) {
-      const err = (json as { error?: { code?: string; message?: string } } | null)?.error;
-      throw new ApiError(res.status, err?.code ?? String(res.status), err?.message ?? res.statusText, where);
-    }
-    return json as T;
+    this.engine = engineOverHttp(this.base);
+    this.library = libraryOverConnect(this.base);
   }
 
   // ---------- reads (cached) ----------
 
   async listRuns(): Promise<RunIndexRow[]> {
     // One page of up to 500, failed first: the list filters and searches it in place.
-    const r = await this.req<{ runs: RunIndexRow[]; cursor?: string }>("GET", "/runs?failedFirst=1&limit=500");
+    const r = await this.engine.listRuns({ failedFirst: true, limit: 500 });
     this.cache.set("runs", r.runs);
     return r.runs;
   }
 
   async getRun(run: string): Promise<RunDetail> {
-    const [view, events] = await Promise.all([this.req<RunView>("GET", `/runs/${encodeURIComponent(run)}`), this.allEvents(run)]);
+    const [view, events] = await Promise.all([this.engine.getRun(run), this.allEvents(run)]);
     const d: RunDetail = { view, events: events.list, ...(events.truncated ? { truncated: true } : {}) };
     this.cache.set(`run:${run}`, d, events.list.length < 3000);
     return d;
@@ -140,20 +119,19 @@ export class Client {
   private async allEvents(run: string): Promise<{ list: JournalEntry[]; truncated: boolean }> {
     const list: JournalEntry[] = [];
     for (;;) {
-      const after = list.at(-1)?.seq ?? 0;
-      const page = await this.req<{ events: JournalEntry[] }>("GET", `/runs/${encodeURIComponent(run)}/events?after=${after}&limit=${PAGE}`);
-      if (!page.events.length) return { list, truncated: false };
-      list.push(...page.events);
+      const page = await this.engine.listRunEvents(run, list.at(-1)?.seq ?? 0, PAGE);
+      if (!page.length) return { list, truncated: false };
+      list.push(...page);
       if (list.length >= MAX_EVENTS) return { list, truncated: true };
     }
   }
 
   async getView(run: string): Promise<RunView> {
-    return this.req<RunView>("GET", `/runs/${encodeURIComponent(run)}`);
+    return this.engine.getRun(run);
   }
 
   async getPayload(run: string, seq: number): Promise<Json> {
-    const p = await this.req<Json>("GET", `/runs/${encodeURIComponent(run)}/payload/${seq}`);
+    const p = await this.engine.getPayload(run, seq);
     this.cache.set(`payload:${run}:${seq}`, p, JSON.stringify(p).length < 50_000);
     return p;
   }
@@ -161,64 +139,54 @@ export class Client {
   // ---------- the library: workflows, node types, settings ----------
 
   async listWorkflows(): Promise<WorkflowSummary[]> {
-    const r = await this.req<{ workflows: WorkflowSummary[] }>("GET", "/workflows");
-    this.cache.set("workflows", r.workflows);
-    return r.workflows;
+    const list = await this.library.listWorkflows();
+    this.cache.set("workflows", list);
+    return list;
   }
 
   async getWorkflow(id: string): Promise<WorkflowDetail> {
-    const r = await this.req<WorkflowDetail>("GET", `/workflows/${encodeURIComponent(id)}`);
+    const r = await this.library.getWorkflow(id);
     this.cache.set(`workflow:${id}`, r);
     return r;
   }
 
-  /** The host's node types. A host that doesn't say (404) gives []: the graph is drawn from its wires alone. */
+  /** The host's node types. A host that keeps no library gives []: the graph is drawn from its wires alone. */
   async nodeTypes(): Promise<NodeTypeInfo[]> {
-    try {
-      const r = await this.req<{ types: NodeTypeInfo[] }>("GET", "/node-types");
-      this.cache.set("node-types", r.types);
-      return r.types;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) return [];
-      throw e;
-    }
+    const types = (await this.library.nodeTypes()) ?? [];
+    this.cache.set("node-types", types);
+    return types;
   }
 
-  /** Read-only settings. undefined: the host doesn't say (404). */
+  /** Read-only settings. undefined: the host doesn't say. */
   async settings(): Promise<SettingsView | undefined> {
-    try {
-      const r = await this.req<SettingsView>("GET", "/settings");
-      this.cache.set("settings", r);
-      return r;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) return undefined;
-      throw e;
-    }
+    const r = await this.library.settings();
+    if (r) this.cache.set("settings", r);
+    return r;
   }
 
   async listRunsOf(workflow: string): Promise<RunIndexRow[]> {
-    const r = await this.req<{ runs: RunIndexRow[] }>("GET", `/runs?workflow=${encodeURIComponent(workflow)}&limit=50`);
+    const r = await this.engine.listRuns({ workflow, limit: 50 });
     this.cache.set(`workflow-runs:${workflow}`, r.runs);
     return r.runs;
   }
 
   async waitingCount(): Promise<number> {
-    const r = await this.req<{ runs: RunIndexRow[] }>("GET", "/runs?status=waiting&limit=200");
+    const r = await this.engine.listRuns({ status: ["waiting"], limit: 200 });
     this.cache.set("waiting-count", r.runs.length);
     return r.runs.length;
   }
 
   /** Every waiting run's view, for "Waiting on you". */
   async waitingRuns(): Promise<RunView[]> {
-    const r = await this.req<{ runs: RunIndexRow[] }>("GET", "/runs?status=waiting&limit=200");
+    const r = await this.engine.listRuns({ status: ["waiting"], limit: 200 });
     const views = await Promise.all(r.runs.map((x) => this.getView(x.run).catch(() => undefined)));
     const out = views.filter((v): v is RunView => !!v);
     this.cache.set("waiting", out, JSON.stringify(out).length < 400_000);
     return out;
   }
 
-  startRun(req: { scope?: string; workflow?: string; graph: Graph; input?: Json; startKey?: string }) {
-    return this.req<{ run: string; existing: boolean }>("POST", "/runs", req);
+  startRun(req: StartRun) {
+    return this.engine.startRun(req);
   }
 
   cached<T>(key: string): Cached<T> | undefined {
@@ -228,58 +196,22 @@ export class Client {
   // ---------- changes ----------
 
   retry(run: string, step: string) {
-    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/retry`, { step });
+    return this.engine.retryStep(run, step);
   }
   reset(run: string, node: string) {
-    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/reset`, { node });
+    return this.engine.resetToNode(run, node);
   }
   cancel(run: string, reason: string) {
-    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/cancel`, { reason });
+    return this.engine.cancelRun(run, reason);
   }
   signal(run: string, signal: Signal) {
-    return this.req<unknown>("POST", `/runs/${encodeURIComponent(run)}/signal`, signal);
+    return this.engine.sendSignal(run, signal);
   }
 
   // ---------- live ----------
 
-  /**
-   * Follow a run's journal from `after`. Reconnects from the last seq seen when the stream drops.
-   * `onState` says whether it's connected. Returns a stop function.
-   */
+  /** Follow a run's journal from `after`, reconnecting from the last seq seen. Returns a stop function. */
   watch(run: string, after: number, onEntry: (e: JournalEntry) => void, onState: (live: boolean) => void): () => void {
-    let last = after;
-    let es: EventSource | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
-    let delay = 1000;
-    const connect = () => {
-      if (stopped) return;
-      es = new EventSource(this.url(`/runs/${encodeURIComponent(run)}/watch?after=${last}`));
-      es.onopen = () => {
-        delay = 1000;
-        onState(true);
-      };
-      es.onmessage = (m) => {
-        try {
-          const e = JSON.parse(m.data as string) as JournalEntry;
-          if (e.seq <= last) return;
-          last = e.seq;
-          onEntry(e);
-        } catch {
-          // a line that isn't an entry: skip it
-        }
-      };
-      es.onerror = () => {
-        es?.close();
-        onState(false);
-        if (!stopped) timer = setTimeout(connect, (delay = Math.min(delay * 2, 30_000)));
-      };
-    };
-    connect();
-    return () => {
-      stopped = true;
-      es?.close();
-      if (timer) clearTimeout(timer);
-    };
+    return this.engine.watchRun(run, after, onEntry, onState);
   }
 }

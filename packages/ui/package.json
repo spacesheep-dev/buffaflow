@@ -20,6 +20,7 @@
     "preact": "^11.3.0"
   },
   "devDependencies": {
+    "@connectrpc/connect-node": "^2.3.0",
     "axe-core": "^4.14.1",
     "playwright-core": "1.50.1",
     "vite": "^8.4.1"

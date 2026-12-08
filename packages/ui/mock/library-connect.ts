@@ -1,0 +1,77 @@
+// The mock's LibraryService over Connect, as `graph-engine dev` serves it, with the same /x/<flags> states as the
+// mock's HTTP routes: fail, fail-list, fail-run, empty, no-library (a host that keeps no graphs, as the Worker).
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError, createContextKey, createContextValues, type ServiceImpl } from "@connectrpc/connect";
+import { connectNodeAdapter } from "@connectrpc/connect-node";
+import { LibraryService } from "@graph-engine/proto";
+import { GetSettingsResponseSchema, GetWorkflowResponseSchema, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema } from "@graph-engine/proto";
+import type { RunIndexRow } from "../../core/src/contract.ts";
+import { graphToProto, nodeTypeToProto, runStatusToProto, timeToProto } from "../../core/src/wire.ts";
+import { nodeTypes, settings, type MockWorkflow } from "./library.ts";
+
+export const LIBRARY_PATH = `/${LibraryService.typeName}/`;
+
+const FLAGS = createContextKey<Set<string>>(new Set());
+const flagsOf = new WeakMap<IncomingMessage, Set<string>>();
+
+export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: string) => RunIndexRow | undefined) {
+  // Saving and checking are the editor's: unimplemented here, as the mock has nothing to check against.
+  const impl: Partial<ServiceImpl<typeof LibraryService>> = {
+    listAllNodeTypes: (_, ctx) => {
+      const flags = gate(ctx.values.get(FLAGS), "fail-list");
+      return create(ListAllNodeTypesResponseSchema, { types: flags.has("empty") ? [] : nodeTypes.map(nodeTypeToProto) });
+    },
+    listWorkflows: (_, ctx) => {
+      const flags = gate(ctx.values.get(FLAGS), "fail-list");
+      if (flags.has("empty")) return create(ListWorkflowsResponseSchema, {});
+      return create(ListWorkflowsResponseSchema, {
+        workflows: library.map((w) => {
+          const last = newestRun(w.id);
+          return {
+            id: w.id,
+            nodes: w.graph.nodes.length,
+            updatedAt: timeToProto(w.updatedAt),
+            ...(last ? { lastRun: { run: last.run, status: runStatusToProto(last.status), startedAt: timeToProto(last.startedAt) } } : {}),
+          };
+        }),
+      });
+    },
+    getWorkflow: (req, ctx) => {
+      const flags = gate(ctx.values.get(FLAGS));
+      const w = flags.has("empty") ? undefined : library.find((x) => x.id === req.id);
+      if (!w) throw new ConnectError(`no workflow ${req.id}`, Code.NotFound);
+      if (flags.has("fail-run")) throw new ConnectError(`reading ${req.id}.json: unexpected end of JSON (mock)`, Code.Internal);
+      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt) });
+    },
+    getSettings: (_, ctx) => {
+      const flags = gate(ctx.values.get(FLAGS), "fail-list");
+      if (flags.has("empty")) return create(GetSettingsResponseSchema, { telemetry: {} });
+      return create(GetSettingsResponseSchema, {
+        limits: Object.fromEntries(Object.entries(settings.limits).map(([k, v]) => [k, { concurrent: v.concurrent ?? 0, perMinute: v.perMinute ?? 0 }])),
+        telemetry: { endpoint: settings.telemetry.endpoint ?? "", service: settings.telemetry.service ?? "" },
+      });
+    },
+  };
+  const handler = connectNodeAdapter({
+    routes: (router) => router.service(LibraryService, impl),
+    grpc: false,
+    grpcWeb: false,
+    contextValues: (req) => createContextValues().set(FLAGS, flagsOf.get(req as IncomingMessage) ?? new Set()),
+  });
+  /** `path` is the request's path with any /x/<flags> taken off. */
+  return (req: IncomingMessage, res: ServerResponse, path: string, flags: Set<string>) => {
+    flagsOf.set(req, flags);
+    req.url = path;
+    res.setHeader("access-control-allow-origin", "*");
+    handler(req, res);
+  };
+}
+
+/** The states every call shares: the store failing, and a host that keeps no library. */
+function gate(flags: Set<string>, failing?: string): Set<string> {
+  if (flags.has("fail")) throw new ConnectError("the engine's store is unavailable (mock: /x/fail)", Code.Internal);
+  if (flags.has("no-library")) throw new ConnectError("this host keeps no workflows", Code.Unimplemented);
+  if (failing && flags.has(failing)) throw new ConnectError("the host's registry timed out (mock)", Code.Internal);
+  return flags;
+}

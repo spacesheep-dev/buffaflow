@@ -3,6 +3,7 @@
 //
 //   node mock/server.ts [--port 8787]
 //
+// The library's calls are LibraryService over Connect (library-connect.ts); the HTTP library routes stay for older UIs.
 // Paths may start with /x/<flags>/ to force a state: /x/empty, /x/fail, /x/fail-run, /x/fail-list,
 // /x/fail-payload, /x/slow-3000 (comma-separated). The UI's base-url points there for the state stills.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -13,6 +14,7 @@ import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus,
 import { deriveView, payloadOf, type MockRun } from "./derive.ts";
 import { fixtureRuns, graphs, Journal, runId } from "./fixtures.ts";
 import { extraRuns, nodeTypes, settings, workflows } from "./library.ts";
+import { LIBRARY_PATH, mockLibrary } from "./library-connect.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const DIST = join(here, "..", "dist");
@@ -25,6 +27,11 @@ const runs = new Map<string, MockRun>();
 /** "<scope>|<startKey>" -> run: a second start with the same key opens the first run, as the engine does. */
 const startKeys = new Map<string, string>();
 for (const r of [...fixtureRuns(Date.now(), TESTDATA), ...extraRuns(Date.now())]) runs.set((r.entries[0] as { run: string }).run, r);
+
+/** LibraryService over Connect: the UI's library calls. */
+const libraryService = mockLibrary(library, (workflow) =>
+  [...runs.keys()].map((id) => view(id).index).filter((r) => r.workflow === workflow).sort((a, b) => b.startedAt - a.startedAt)[0],
+);
 
 type Watcher = (e: JournalEntry) => void;
 const watchers = new Map<string, Set<Watcher>>();
@@ -331,13 +338,14 @@ const server = createServer(async (req, res) => {
     path = m[2]!;
   }
   if (req.method === "OPTIONS") {
-    res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET,POST" });
+    res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, connect-protocol-version, connect-timeout-ms", "access-control-allow-methods": "GET,POST" });
     return void res.end();
   }
   const slow = [...flags].find((f) => f.startsWith("slow-"));
   if (slow) await sleep(Number(slow.slice(5)));
   try {
-    if (path.startsWith("/v1/")) await api(req, res, path.replace(/\/$/, ""), url, flags);
+    if (path.startsWith(LIBRARY_PATH)) libraryService(req, res, path, flags);
+    else if (path.startsWith("/v1/")) await api(req, res, path.replace(/\/$/, ""), url, flags);
     else staticFile(res, path);
   } catch (e) {
     fail(res, 500, "internal", String(e));
