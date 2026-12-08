@@ -1,5 +1,23 @@
 # Benchmarks: the Rust core
 
+## What changed on 2026-12-08
+
+Cloudflare numbers are medians, end to end, TypeScript then wasm; passes differ by about ±2 s. Each line names the
+commit it was measured on.
+
+| What | Before | After | Commits |
+|---|---|---|---|
+| For each 10,000 on Cloudflare, TypeScript | 95.9 s, 10,002 limiter calls | 11.7 s, 222 calls | before `cf-split` 389b854 (2 reps); slot keeping 7d73ac9, measured on 494344c (3 reps) |
+| For each 10,000 on Cloudflare, wasm | 20.9 s, 1,001 calls | 10.8 s, 23 calls | the same |
+| The same, latest pass | | 11.4 s / 10.4 s | ce65a92 (3 reps) |
+| The floor: the same with the limiter off | 6.5 s / 7.9 s | 7.6 s / 6.8 s, then 7.6 s / 8.8 s | 389b854; 494344c; ce65a92 |
+| Cold start on Cloudflare: first POST to first byte | | 805 ms / 838 ms | 865fa00 (5 new deploys each) |
+| Cold start: first 10-step run on the Worker; the same warm | | 391 / 400 ms; 434 / 440 ms | 865fa00; wasm is the Worker's default from 526d1cd |
+| Soak, the two cores' journals compared: 5 seeds × 10,000, in memory and on SQLite | about 1,190 of 10,000 reached an engine | about 8,900 of 10,000; 0 differences | ab780b8 |
+| Tried, not kept: warming the module at the Worker's top level | Worker Startup Time 23 to 31 ms (TypeScript) | 34 to 44 ms; the first run's gain is inside the 100 to 150 ms spread | 1efea88 (not merged); note 693bfb8 |
+| Tried, no gain, kept: `pending` only when it changes | answers 18.1 MB (30.0 with the limiter) | 7.4 MB (9.1); no speed change on Cloudflare | 26c27cf, e517865; pass ce65a92 |
+| Tried, not kept: `wasm-opt -Oz`; core at opt-level "s" | 226,771 bytes gzipped, first run's end 11.07 ms | 223,451, 12.35 ms; 209,808, 9.91 ms, warm 8% to 45% slower | on 3923c0e (table under "the first run") |
+
 Written by hand on 2026-12-08 07:46 UTC (branch `bfrust`, after the speed pass) from three programs run one after the
 other, three rounds, on the same machine:
 
