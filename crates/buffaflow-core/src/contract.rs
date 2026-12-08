@@ -65,6 +65,16 @@ pub struct PortChoice {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "no")]
     pub at: Option<f64>,
+    /// Offered only while the node's input `port` holds `value` (a space's collections, under that space). Unset: always.
+    #[serde(default, rename = "for", skip_serializing_if = "no")]
+    pub for_: Option<PortChoiceFor>,
+}
+
+/// The input a choice depends on, and the value it must hold.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PortChoiceFor {
+    pub port: String,
+    pub value: String,
 }
 
 /// What the engine must know about a node type to walk a graph. Flow types are built into the core.

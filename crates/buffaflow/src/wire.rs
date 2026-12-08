@@ -120,6 +120,11 @@ fn port_to(p: &Value) -> Value {
         if let Some(at) = c.get("at").and_then(Value::as_f64) {
             o.insert("at".into(), time_to(at));
         }
+        if let Some(f) = c.get("for").filter(|f| f.is_object()) {
+            let mut on = Obj::new();
+            copy(f, &mut on, &["port", "value"]);
+            o.insert("for".into(), on.into());
+        }
         Value::Object(o)
     };
     put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
@@ -136,6 +141,9 @@ fn port_from(p: &Value) -> Value {
         copy(c, &mut o, &["detail"]);
         if let Some(at) = time_from(field(c, "at")) {
             o.insert("at".into(), at.into());
+        }
+        if let Some(f) = field(c, "for").filter(|f| f.is_object()) {
+            o.insert("for".into(), json!({ "port": text(f, "port"), "value": text(f, "value") }));
         }
         Value::Object(o)
     };

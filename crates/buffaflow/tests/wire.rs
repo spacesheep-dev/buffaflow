@@ -15,10 +15,10 @@ fn same(a: &Value, b: &Value) -> bool {
 
 #[test]
 fn a_ports_picker_choices_label_detail_and_when_each_optional_part_left_out_when_unset() {
-    let choices = json!([{ "value": "ses_1", "label": "buffaflow", "detail": "on mac-m4", "at": 1767225600123u64 }, { "value": "ses_2", "label": "loupe" }]);
+    let choices = json!([{ "value": "ses_1", "label": "buffaflow", "detail": "on mac-m4", "at": 1767225600123u64 }, { "value": "ses_2", "label": "loupe" }, { "value": "tasks", "label": "Tasks", "for": { "port": "space", "value": "sp_1" } }]);
     let t = json!({ "name": "s.message", "kind": "action", "inputs": [{ "name": "run", "execution": true }, { "name": "session", "type": "session", "choices": choices }], "outputs": [{ "name": "then", "execution": true }] });
     let proto = node_type_to(&t).unwrap();
-    assert_eq!(proto["inputs"][1]["choices"], json!([{ "value": "ses_1", "label": "buffaflow", "detail": "on mac-m4", "at": "2026-01-01T00:00:00.123Z" }, { "value": "ses_2", "label": "loupe" }]));
+    assert_eq!(proto["inputs"][1]["choices"], json!([{ "value": "ses_1", "label": "buffaflow", "detail": "on mac-m4", "at": "2026-01-01T00:00:00.123Z" }, { "value": "ses_2", "label": "loupe" }, { "value": "tasks", "label": "Tasks", "for": { "port": "space", "value": "sp_1" } }]));
     let back = node_type_from(&proto).unwrap();
     assert!(same(&back, &t), "{back} is not {t}");
 
@@ -33,5 +33,6 @@ fn a_ports_picker_choices_label_detail_and_when_each_optional_part_left_out_when
     let info: NodeTypeInfo = serde_json::from_value(t.clone()).unwrap();
     let c = info.inputs[1].choices.as_ref().unwrap();
     assert_eq!((c[0].detail.as_deref(), c[0].at, c[1].detail.as_deref(), c[1].at), (Some("on mac-m4"), Some(1767225600123.0), None, None));
+    assert_eq!((c[0].for_.as_ref(), c[2].for_.as_ref().map(|f| (f.port.as_str(), f.value.as_str()))), (None, Some(("space", "sp_1"))));
     assert!(same(&serde_json::to_value(&info).unwrap(), &t));
 }
