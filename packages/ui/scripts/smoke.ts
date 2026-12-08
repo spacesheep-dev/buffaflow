@@ -10,6 +10,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
+import type { RunStatus } from "@graph-engine/core";
+import { engineAt } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -63,8 +65,8 @@ async function until(p: Page, sel: string, want: string | RegExp, ms = 15000): P
 /** The workflow's newest run (with that status): waits up to 15 s, as the mock's live run has gaps between runs. */
 const runOf = async (workflow: string, status?: string) => {
   for (let i = 0; ; i++) {
-    const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}${status ? `&status=${status}` : ""}&limit=1`)).json()) as { runs: Array<{ run: string }> };
-    if (r.runs[0]) return r.runs[0].run;
+    const [r] = await engineAt(base).runs({ workflow, ...(status ? { status: [status as RunStatus] } : {}), limit: 1 });
+    if (r) return r.run;
     if (i >= 30) throw new Error(`no ${status ?? ""} run of ${workflow}`);
     await new Promise((ok) => setTimeout(ok, 500));
   }

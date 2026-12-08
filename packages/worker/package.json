@@ -6,9 +6,10 @@
   "main": "./src/index.ts",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p . --noEmit",
+    "typecheck": "tsc -p . --noEmit && tsc -p dev/ui --noEmit",
     "dev": "wrangler dev",
-    "dev:local": "wrangler dev -c dev/wrangler.toml -c wrangler.toml --local"
+    "dev:local": "wrangler dev -c dev/wrangler.toml -c wrangler.toml --local",
+    "dev:ui": "wrangler dev -c dev/ui/wrangler.toml -c wrangler.toml --local"
   },
   "dependencies": {
     "@graph-engine/connect": "workspace:*",

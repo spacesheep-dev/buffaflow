@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { axe, describeFindings } from "./axe.ts";
+import { engineAt, type Json } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -89,7 +90,7 @@ const go = async (hash: string, theme = "light") => {
   await page.goto(`${base}/?theme=${theme}${hash}`);
   await until("the page", async () => (await count(".shell-main > *")) > 0 && (await count(".progress")) === 0);
 };
-const api = async <T>(path: string): Promise<T> => (await (await fetch(`${base}/v1${path}`)).json()) as T;
+const eng = engineAt(base);
 /** Whether what has focus (inside the app's shadow root) matches `sel`, and if `inside` is given, sits in a match of it. */
 const focusIs = (sel: string, inside?: string, hasText?: string) =>
   page.evaluate(
@@ -112,7 +113,7 @@ async function tabTo(sel: string, inside?: string, hasText?: string, max = 80): 
 }
 
 await check("axe finds nothing on any page, light and dark, wide and phone", async () => {
-  const failed = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0]?.run;
+  const failed = (await eng.runs({ status: ["failed"], limit: 1 }))[0]?.run;
   const views: Array<[string, string, () => Promise<void>]> = [
     ["runs", "#/runs", async () => {}],
     ...(failed
@@ -192,7 +193,7 @@ async function tabWalk(steps = 60): Promise<Array<{ what: string; ring: boolean;
 }
 
 await check("Tab reaches every control in order, each with a focus ring", async () => {
-  const failedRun = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0]?.run;
+  const failedRun = (await eng.runs({ status: ["failed"], limit: 1 }))[0]?.run;
   const pages = ["#/workflows", `#/workflows/${encodeURIComponent(wf)}`, "#/waiting", "#/node-types", "#/settings", ...(failedRun ? [`#/runs/${encodeURIComponent(failedRun)}`] : [])];
   const bad: string[] = [];
   for (const hash of pages) {
@@ -212,14 +213,14 @@ await check("Tab reaches every control in order, each with a focus ring", async 
 });
 
 await check("Workflows lists every workflow the engine has", async () => {
-  const want = (await api<{ workflows: unknown[] }>("/workflows")).workflows.length;
+  const want = (await eng.workflows())?.length ?? 0;
   if (!want) throw new Error("the engine has no workflows: copy scripts/real/*.json into its workflows folder");
   await go("#/workflows");
   await until(`${want} rows`, async () => (await count(".wf-tbl a.tr")) === want);
 });
 
 await check("a workflow's page draws every node of its graph", async () => {
-  const g = await api<{ graph: { nodes: unknown[] } }>(`/workflows/${encodeURIComponent(wf)}`);
+  const g = (await eng.workflow(wf))!;
   await go(`#/workflows/${encodeURIComponent(wf)}`);
   await until(`${g.graph.nodes.length} nodes`, async () => (await count(".gn")) === g.graph.nodes.length);
   await q(".gn").first().click();
@@ -257,14 +258,14 @@ await check("Start a run, keyboard only: focus stays in the form, Esc closes it,
   await page.keyboard.press("Enter");
   await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
   started = decodeURIComponent(page.url().split("#/runs/")[1]!);
-  const runs = await api<{ runs: Array<{ run: string; workflow?: string }> }>(`/runs?workflow=${encodeURIComponent(wf)}&limit=50`);
+  const runs = { runs: await eng.runs({ workflow: wf, limit: 50 }) };
   if (!runs.runs.some((r) => r.run === started)) throw new Error(`${started} isn't among ${wf}'s runs`);
   await until("its head", async () => (await text(".head h1")).length > 0);
 });
 
 await check("the same start key opens the first run, not a second", async () => {
   if (!started) throw new Error("no run started");
-  const before = (await api<{ runs: unknown[] }>(`/runs?workflow=${encodeURIComponent(wf)}&limit=500`)).runs.length;
+  const before = (await eng.runs({ workflow: wf, limit: 500 })).length;
   const key = `smoke-again-${Date.now().toString(36)}`;
   for (let i = 0; i < 2; i++) {
     await go(`#/workflows/${encodeURIComponent(wf)}/start`);
@@ -273,14 +274,14 @@ await check("the same start key opens the first run, not a second", async () => 
     await q(".dialog .btn.primary").click();
     await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
   }
-  const after = (await api<{ runs: unknown[] }>(`/runs?workflow=${encodeURIComponent(wf)}&limit=500`)).runs.length;
+  const after = (await eng.runs({ workflow: wf, limit: 500 })).length;
   if (after !== before + 1) throw new Error(`${after - before} runs started with one key`);
 });
 
 await check("a failed run's Graph tab colours its nodes; a node click opens its step", async () => {
   // After smoke.ts the seed's failed runs are fixed; the release run Start began fails at its 7th item in a few seconds.
   let failed: { run: string } | undefined;
-  await until("a failed run", async () => !!(failed = (await api<{ runs: Array<{ run: string }> }>("/runs?status=failed&limit=1")).runs[0]), 30000).catch(() => {
+  await until("a failed run", async () => !!(failed = (await eng.runs({ status: ["failed"], limit: 1 }))[0]), 30000).catch(() => {
     throw new Error("no failed run");
   });
   if (!failed) throw new Error("no failed run");
@@ -296,7 +297,7 @@ await check("a failed run's Graph tab colours its nodes; a node click opens its 
 });
 
 await check("Waiting on you shows each waiting step with its timer", async () => {
-  const waiting = (await api<{ runs: unknown[] }>("/runs?status=waiting&limit=200")).runs.length;
+  const waiting = (await eng.runs({ status: ["waiting"], limit: 200 })).length;
   await go("#/waiting");
   await until("cards", async () => (await count(".card")) >= waiting && (await count(".card")) > 0);
   if (!/(Wakes|Times out) in/.test(await text(".card .timer"))) throw new Error(`timer says "${await text(".card .timer")}"`);
@@ -327,8 +328,8 @@ await check("a run's status change is spoken (aria-live)", async () => {
   // A run waiting on an event (the mock's) or an answer (the seed's approval): open it, wake it, hear it.
   type V = { index: { status: string }; graph: { nodes: Array<{ id: string; type: string }> }; steps: Array<{ step: string; status: string; waitingOn?: { on: string; match?: { name: string; where?: Record<string, unknown> } } }> };
   let target: { run: string; name: string; payload: Record<string, unknown> } | undefined;
-  for (const r of (await api<{ runs: Array<{ run: string }> }>("/runs?status=waiting&limit=200")).runs) {
-    const v = await api<V>(`/runs/${encodeURIComponent(r.run)}`);
+  for (const r of (await eng.runs({ status: ["waiting"], limit: 200 }))) {
+    const v = (await eng.run(r.run)) as unknown as V;
     const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.match && (x.waitingOn.on === "event" || (x.waitingOn.on === "answer" && x.waitingOn.match.where?.step === undefined)));
     if (!s) continue;
     const where = s.waitingOn!.match!.where ?? {};
@@ -337,19 +338,18 @@ await check("a run's status change is spoken (aria-live)", async () => {
   }
   if (!target) {
     // an earlier pass woke the seed's: start another approval run, which asks again
-    const wfr = await fetch(`${base}/v1/workflows/approval`);
-    if (!wfr.ok) throw new Error("no run waits on an event or an answer");
-    const { graph } = (await wfr.json()) as { graph: unknown };
-    const { run } = (await (await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: "approval", graph, input: { tag: "v2.4.2" } }) })).json()) as { run: string };
-    await until("the approval run to ask", async () => (await api<V>(`/runs/${encodeURIComponent(run)}`)).steps.some((x) => x.status === "waiting" && x.waitingOn?.on === "answer"));
-    const v = await api<V>(`/runs/${encodeURIComponent(run)}`);
+    const wfr = await eng.workflow("approval");
+    if (!wfr) throw new Error("no run waits on an event or an answer");
+    const { run } = await eng.start({ workflow: "approval", graph: wfr.graph, input: { tag: "v2.4.2" } });
+    await until("the approval run to ask", async () => ((await eng.run(run)) as unknown as V).steps.some((x) => x.status === "waiting" && x.waitingOn?.on === "answer"));
+    const v = (await eng.run(run)) as unknown as V;
     const w = v.steps.find((x) => x.status === "waiting")!.waitingOn!.match!;
     target = { run, name: w.name, payload: { ...(w.where ?? {}), choice: "approve" } };
   }
   await go(`#/runs/${encodeURIComponent(target.run)}`);
   await until("the run", async () => (await count(".head h1")) > 0);
   await page.waitForTimeout(500);
-  await fetch(`${base}/v1/runs/${encodeURIComponent(target.run)}/signal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: `smoke-${Date.now()}`, name: target.name, payload: target.payload }) });
+  await eng.signal(target.run, { id: `smoke-${Date.now()}`, name: target.name, payload: target.payload as Json });
   await until("the change to be said", async () => / is now /.test(await text('[role="status"][aria-live="polite"]')), 20000);
 });
 
@@ -358,8 +358,8 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   type V = { graph: { nodes: Array<{ id: string; label?: string }> }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
   let found: { run: string; step: string; label: string } | undefined;
   const look = async () => {
-    for (const r of (await api<{ runs: Array<{ run: string }> }>("/runs?status=waiting&limit=200")).runs) {
-      const v = await api<V>(`/runs/${encodeURIComponent(r.run)}`);
+    for (const r of (await eng.runs({ status: ["waiting"], limit: 200 }))) {
+      const v = (await eng.run(r.run)) as unknown as V;
       const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && x.waitingOn.match?.where?.step !== x.step);
       if (s) return (found = { run: r.run, step: s.step, label: v.graph.nodes.find((n) => n.id === s.node)?.label ?? s.node });
     }
@@ -367,10 +367,9 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   };
   // An earlier pass answered the seed's ask: start another approval run (the seed's workflow), which asks again.
   if (!(await look())) {
-    const wf = await fetch(`${base}/v1/workflows/approval`);
-    if (!wf.ok) throw new Error("no run is waiting on an answer, and there's no approval workflow to start one");
-    const { graph } = (await wf.json()) as { graph: unknown };
-    await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: "approval", graph, input: { tag: "v2.4.1" } }) });
+    const wf = await eng.workflow("approval");
+    if (!wf) throw new Error("no run is waiting on an answer, and there's no approval workflow to start one");
+    await eng.start({ workflow: "approval", graph: wf.graph, input: { tag: "v2.4.1" } });
     await until("the new run to ask", async () => !!(await look()));
   }
   if (!found) throw new Error("no run is waiting on an answer");
@@ -382,10 +381,10 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   await tabTo(".choices .btn.primary", ".card", found.label);
   await page.keyboard.press("Enter");
   await until(`${found.step} to stop waiting`, async () => {
-    const v = await api<V>(`/runs/${encodeURIComponent(found!.run)}`);
+    const v = (await eng.run(found!.run)) as unknown as V;
     return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";
   });
-  const { events } = await api<{ events: Array<{ type: string; signal?: { name: string; payload?: Record<string, unknown> } }> }>(`/runs/${encodeURIComponent(found.run)}/events?after=0&limit=5000`);
+  const events = (await eng.events(found.run)) as unknown as Array<{ type: string; signal?: { name: string; payload?: Record<string, unknown> } }>;
   const sent = events.find((e) => e.type === "signal_received" && e.signal?.name === "answer")?.signal?.payload;
   if (!sent || typeof sent.choice !== "string" || sent.choice.toLowerCase() !== label.toLowerCase() || "port" in sent) {
     throw new Error(`sent ${JSON.stringify(sent)} for "${label}"`);
@@ -393,7 +392,7 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
 });
 
 await check("Node types lists the engine's catalogue, flow types included", async () => {
-  const types = (await api<{ types: Array<{ name: string }> }>("/node-types")).types;
+  const types = (await eng.nodeTypes()) ?? [];
   await go("#/node-types");
   await until(`${types.length} rows`, async () => (await count(".nt-tbl .tr:not(.th)")) === types.length);
   if (!(await text(".nt-tbl")).includes("flow.for_each")) throw new Error("no flow.for_each");
