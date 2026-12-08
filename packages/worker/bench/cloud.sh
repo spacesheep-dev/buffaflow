@@ -45,9 +45,11 @@ cleanup() {
     if (cd "$TMP" && "$W" delete "$n" --force >>"$LOG" 2>&1); then echo "deleted $n"; else echo "delete $n: wrangler refused (it may never have been made)"; fi
   done
   if [ -n "${ACCOUNT:-}" ]; then
-    left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r '.result[]?.id' | grep -Fx -e "${NAMES[0]}" -e "${NAMES[1]}")
+    # A refused or failed list is no proof they're gone: say so instead of "none".
+    ok='if .success != true then "CHECK FAILED: Cloudflare didn'"'"'t answer the list" else empty end'
+    left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r "$ok"', (.result[]?.id | select(. == "'"${NAMES[0]}"'" or . == "'"${NAMES[1]}"'"))' 2>&1)
     echo "Workers still there: ${left:-none}"
-    ns=$(api GET "/accounts/$ACCOUNT/workers/durable_objects/namespaces?per_page=1000" | jq -r --arg a "${NAMES[0]}" --arg b "${NAMES[1]}" '.result[]? | select(.script == $a or .script == $b) | "\(.id) \(.script) \(.class)"')
+    ns=$(api GET "/accounts/$ACCOUNT/workers/durable_objects/namespaces?per_page=1000" | jq -r --arg a "${NAMES[0]}" --arg b "${NAMES[1]}" "$ok"', (.result[]? | select(.script == $a or .script == $b) | "\(.id) \(.script) \(.class)")' 2>&1)
     echo "Durable Object namespaces still there: ${ns:-none}"
     [ -z "$left$ns" ] || { echo "--- last of wrangler's log:"; tail -15 "$LOG"; }
   else
