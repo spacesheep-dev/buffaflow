@@ -223,9 +223,11 @@ fn valid_workflow_id(id: &str) -> bool {
     !b.is_empty() && b.len() <= 64 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
 }
 
-/// A saved graph: `<id>.json` in the workflows folder, its display name a top-level "name" beside the graph's keys.
+/// A saved graph: `<id>.json` in the workflows folder, its display name a top-level "name" beside the graph's keys,
+/// and when it was archived a top-level "archivedAt" (none: it isn't).
 struct Saved {
     name: Option<String>,
+    archived_at: Option<f64>,
     graph: Value,
     updated_at: f64,
 }
@@ -704,7 +706,10 @@ impl App {
                 ok(json!({ "ok": true }))
             }
             ("GET", ["node-types"]) => ok(json!({ "types": self.node_types() })),
-            ("GET", ["workflows"]) => ok(json!({ "workflows": self.workflow_summaries(req.param("scope").as_deref())? })),
+            ("GET", ["workflows"]) => {
+                let archived = matches!(req.param("includeArchived").as_deref(), Some("1" | "true"));
+                ok(json!({ "workflows": self.workflow_summaries(req.param("scope").as_deref(), archived)? }))
+            }
             ("GET", ["workflows", id]) => {
                 let w = self.read_workflow(id)?.ok_or_else(|| fail(404, "not_found", format!("no workflow {id}")))?;
                 let mut out = json!({ "id": id });
@@ -713,6 +718,18 @@ impl App {
                 }
                 out["graph"] = w.graph;
                 out["updatedAt"] = w.updated_at.into();
+                if let Some(at) = w.archived_at {
+                    out["archivedAt"] = at.into();
+                }
+                ok(out)
+            }
+            ("POST", ["workflows", id, "archive"]) => {
+                let body = body_object(&req.body, crate::http::BODY_MAX)?;
+                let archived = body.get("archived").and_then(Value::as_bool).ok_or_else(|| invalid("archived: must be true or false"))?;
+                let mut out = json!({ "id": id });
+                if let Some(at) = self.archive_workflow(id, archived)? {
+                    out["archivedAt"] = at.into();
+                }
                 ok(out)
             }
             ("PUT", ["workflows", id]) => {
@@ -854,7 +871,7 @@ impl App {
             ("LibraryService", "ListWorkflows") => {
                 let scope = Some(text(&m, "scope")).filter(|s| !s.is_empty());
                 let list: Vec<Value> = self
-                    .workflow_summaries(scope)?
+                    .workflow_summaries(scope, field(&m, "includeArchived").and_then(Value::as_bool).unwrap_or(false))?
                     .iter()
                     .map(|w| {
                         let mut o = json!({ "id": w["id"], "updatedAt": wire::time_to(w["updatedAt"].as_f64().unwrap_or(0.0)) });
@@ -862,6 +879,9 @@ impl App {
                             if w.get(key).is_some_and(|v| *v != json!(0)) {
                                 o[key] = w[key].clone();
                             }
+                        }
+                        if let Some(at) = w.get("archivedAt").and_then(Value::as_f64) {
+                            o["archivedAt"] = wire::time_to(at);
                         }
                         if let Some(last) = w.get("lastRun") {
                             o["lastRun"] = json!({ "run": last["run"], "status": format!("RUN_STATUS_{}", last["status"].as_str().unwrap_or("").to_uppercase()), "startedAt": wire::time_to(last["startedAt"].as_f64().unwrap_or(0.0)) });
@@ -878,6 +898,18 @@ impl App {
                 let mut out = json!({ "id": id, "graph": graph, "updatedAt": wire::time_to(w.updated_at) });
                 if let Some(name) = w.name {
                     out["name"] = name.into();
+                }
+                if let Some(at) = w.archived_at {
+                    out["archivedAt"] = wire::time_to(at);
+                }
+                ok(out)
+            }
+            ("LibraryService", "ArchiveWorkflow") => {
+                let id = text(&m, "workflow");
+                let archived = field(&m, "archived").and_then(Value::as_bool).unwrap_or(false);
+                let mut out = json!({ "id": id });
+                if let Some(at) = self.archive_workflow(id, archived)? {
+                    out["archivedAt"] = wire::time_to(at);
                 }
                 ok(out)
             }
@@ -949,11 +981,27 @@ impl App {
         let mtime = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
         let mut graph = parse_js(&textual).map_err(|e| fail(500, "internal", format!("{} isn't JSON: {e}", file.display())))?;
         let name = graph.as_object_mut().and_then(|o| o.shift_remove("name")).and_then(|n| n.as_str().filter(|n| !n.is_empty()).map(String::from));
-        Ok(Some(Saved { name, graph, updated_at: mtime.map_or(0.0, |d| d.as_millis() as f64) }))
+        let archived_at = graph.as_object_mut().and_then(|o| o.shift_remove("archivedAt")).and_then(|n| n.as_f64().filter(|n| *n > 0.0));
+        Ok(Some(Saved { name, archived_at, graph, updated_at: mtime.map_or(0.0, |d| d.as_millis() as f64) }))
     }
-    /// Saved even with problems; the answer lists them. No name (or an empty one) keeps the name the workflow has.
+    /// Archive the workflow (`archived` true, now) or restore it, and answer when it was archived (none: it isn't).
+    /// The file's time stays: archiving isn't an edit. One archived already keeps the time it was first archived.
+    /// There are no trigger rules here, so nothing to pause.
+    fn archive_workflow(&mut self, id: &str, archived: bool) -> Answered<Option<f64>> {
+        let was = self.read_workflow(id)?.ok_or_else(|| fail(404, "not_found", format!("no workflow {id}")))?;
+        let at = if archived { Some(was.archived_at.unwrap_or_else(|| now_ms() as f64)) } else { None };
+        if at != was.archived_at {
+            self.write_workflow(id, &was.graph, was.name, at)?;
+            let file = self.workflow_file(id)?;
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_millis(was.updated_at as u64);
+            std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(time)).map_err(|e| fail(500, "internal", format!("{}: {e}", file.display())))?;
+        }
+        Ok(at)
+    }
+    /// Saved even with problems; the answer lists them. No name (or an empty one) keeps the name the workflow has,
+    /// and an archived workflow stays archived.
     fn save_workflow(&mut self, id: &str, graph: &Value, name: Option<&Value>) -> Answered<Value> {
-        let file = self.workflow_file(id)?;
+        self.workflow_file(id)?;
         let name = match name {
             None => None,
             Some(Value::String(n)) => Some(n.trim().to_string()).filter(|n| !n.is_empty()),
@@ -962,12 +1010,22 @@ impl App {
         if let Some(n) = name.as_ref().map(|n| n.chars().count()).filter(|n| *n > 200) {
             return Err(invalid(format!("name: is {n} characters long; the most is 200")));
         }
-        let name = name.or_else(|| self.read_workflow(id).ok().flatten().and_then(|w| w.name));
+        let was = self.read_workflow(id).ok().flatten();
+        let archived_at = was.as_ref().and_then(|w| w.archived_at);
+        self.write_workflow(id, graph, name.or_else(|| was.and_then(|w| w.name)), archived_at)?;
+        let updated = self.read_workflow(id)?.map_or(0.0, |w| w.updated_at);
+        Ok(json!({ "id": id, "updatedAt": updated, "problems": self.check(graph) }))
+    }
+    fn write_workflow(&self, id: &str, graph: &Value, name: Option<String>, archived_at: Option<f64>) -> Answered<()> {
+        let file = self.workflow_file(id)?;
         let mut out = Obj::new();
         if let Some(name) = name {
             out.insert("name".into(), name.into());
         }
-        out.extend(graph.as_object().into_iter().flatten().filter(|(k, _)| *k != "name").map(|(k, v)| (k.clone(), v.clone())));
+        if let Some(at) = archived_at {
+            out.insert("archivedAt".into(), at.into());
+        }
+        out.extend(graph.as_object().into_iter().flatten().filter(|(k, _)| *k != "name" && *k != "archivedAt").map(|(k, v)| (k.clone(), v.clone())));
         let io = |e: std::io::Error| fail(500, "internal", format!("{}: {e}", file.display()));
         std::fs::create_dir_all(&self.workflows).map_err(io)?;
         // Written beside it, then renamed over it: a reader never sees half a file.
@@ -976,12 +1034,10 @@ impl App {
         std::fs::write(&temp, pretty + "\n").and_then(|_| std::fs::rename(&temp, &file)).map_err(|e| {
             let _ = std::fs::remove_file(&temp);
             io(e)
-        })?;
-        let updated = self.read_workflow(id)?.map_or(0.0, |w| w.updated_at);
-        Ok(json!({ "id": id, "updatedAt": updated, "problems": self.check(graph) }))
+        })
     }
-    /// Every workflow in the folder, with its newest run. A file that isn't JSON is left out.
-    fn workflow_summaries(&mut self, scope: Option<&str>) -> Answered<Vec<Value>> {
+    /// Every workflow in the folder, with its newest run; archived ones only when asked. A file that isn't JSON is left out.
+    fn workflow_summaries(&mut self, scope: Option<&str>, include_archived: bool) -> Answered<Vec<Value>> {
         let mut ids: Vec<String> = std::fs::read_dir(&self.workflows)
             .into_iter()
             .flatten()
@@ -995,6 +1051,12 @@ impl App {
             let mut summary = json!({ "id": id, "nodes": w.graph["nodes"].as_array().map_or(0, Vec::len), "updatedAt": w.updated_at });
             if let Some(name) = w.name {
                 summary["name"] = name.into();
+            }
+            if let Some(at) = w.archived_at {
+                if !include_archived {
+                    continue;
+                }
+                summary["archivedAt"] = at.into();
             }
             let q = ListRunsQuery { workflow: Some(id), scope: scope.map(String::from), limit: Some(1.0), ..Default::default() };
             if let Some(last) = self.engine.list_runs(&q)?.runs.first() {
@@ -1089,3 +1151,77 @@ code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}@media(prefers-color
 <p>Meanwhile: <a href="/v1/runs?failedFirst=1">/v1/runs</a></p>
 </body></html>
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(app: &mut App, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let req = Request { method: method.into(), path: path.into(), query: query.into(), headers: vec![("content-type".into(), "application/json".into())], body: to_json(&body).into_bytes() };
+        match app.handle(req) {
+            Reply::Full { status, body, .. } => (status, parse_js(std::str::from_utf8(&body).unwrap()).unwrap()),
+            _ => panic!("a stream"),
+        }
+    }
+    fn ids(list: &Value) -> Vec<&str> {
+        list["workflows"].as_array().into_iter().flatten().map(|w| w["id"].as_str().unwrap()).collect()
+    }
+
+    /// Archive and restore, as `buffaflow dev` in TypeScript does them (packages/cli/test/library-connect.test.ts):
+    /// out of the list unless asked, nothing deleted, the file's time kept, over HTTP and over Connect.
+    #[test]
+    fn archives_a_workflow_and_restores_it() {
+        let dir = std::env::temp_dir().join(format!("buffaflow-archive-{}-{}", std::process::id(), crate::util::ulid(now_ms())));
+        let mut app = App::open(":memory:", None).unwrap();
+        app.workflows = dir.clone();
+        let graph = json!({ "nodes": [{ "id": "a", "type": "flow.nobody" }], "wires": [] });
+        let lib = "/buffaflow.v1.LibraryService";
+        for id in ["keep", "old"] {
+            assert_eq!(call(&mut app, "PUT", &format!("/v1/workflows/{id}"), json!({ "graph": graph, "name": "Named" })).0, 200);
+        }
+        let saved = call(&mut app, "GET", "/v1/workflows/old", json!({})).1["updatedAt"].clone();
+
+        let (status, done) = call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "old", "archived": true }));
+        assert_eq!(status, 200);
+        assert_eq!(done["id"], json!("old"));
+        let when = done["archivedAt"].as_str().expect("a Timestamp").to_string();
+        assert_eq!(ids(&call(&mut app, "POST", &format!("{lib}/ListWorkflows"), json!({})).1), ["keep"]);
+        assert_eq!(ids(&call(&mut app, "GET", "/v1/workflows", json!({})).1), ["keep"]);
+        let all = call(&mut app, "POST", &format!("{lib}/ListWorkflows"), json!({ "includeArchived": true })).1;
+        assert_eq!(ids(&all), ["keep", "old"]);
+        assert_eq!(all["workflows"][1]["archivedAt"], json!(when));
+        assert!(all["workflows"][0].get("archivedAt").is_none());
+        let all = call(&mut app, "GET", "/v1/workflows?includeArchived=1", json!({})).1;
+        let at = all["workflows"][1]["archivedAt"].as_f64().expect("milliseconds");
+        assert_eq!(wire::time_to(at), json!(when));
+
+        // Nothing deleted: the graph, the name and the file's time are as they were; the file says when.
+        let got = call(&mut app, "GET", "/v1/workflows/old", json!({})).1;
+        assert_eq!(got, json!({ "id": "old", "name": "Named", "graph": graph, "updatedAt": saved, "archivedAt": at }));
+        assert_eq!(call(&mut app, "POST", &format!("{lib}/GetWorkflow"), json!({ "id": "old" })).1["archivedAt"], json!(when));
+        let file = parse_js(&std::fs::read_to_string(dir.join("old.json")).unwrap()).unwrap();
+        assert_eq!(file, json!({ "name": "Named", "archivedAt": at, "nodes": graph["nodes"], "wires": [] }));
+
+        // Asked again: the first time is kept. A save keeps it archived.
+        assert_eq!(call(&mut app, "POST", "/v1/workflows/old/archive", json!({ "archived": true })).1, json!({ "id": "old", "archivedAt": at }));
+        assert_eq!(call(&mut app, "PUT", "/v1/workflows/old", json!({ "graph": graph })).0, 200);
+        assert_eq!(call(&mut app, "GET", "/v1/workflows/old", json!({})).1["archivedAt"], json!(at));
+        assert_eq!(ids(&call(&mut app, "GET", "/v1/workflows", json!({})).1), ["keep"]);
+
+        // Restore, twice: back in the list, no time in the answer or the file, the name kept.
+        for _ in 0..2 {
+            assert_eq!(call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "old" })).1, json!({ "id": "old" }));
+        }
+        assert_eq!(ids(&call(&mut app, "GET", "/v1/workflows", json!({})).1), ["keep", "old"]);
+        let file = parse_js(&std::fs::read_to_string(dir.join("old.json")).unwrap()).unwrap();
+        assert_eq!(file, json!({ "name": "Named", "nodes": graph["nodes"], "wires": [] }));
+
+        // One that isn't there, an id that can't be one, and a body that doesn't say which.
+        assert_eq!(call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "nope", "archived": true })).0, 404);
+        assert_eq!(call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "No Such", "archived": true })).0, 400);
+        assert_eq!(call(&mut app, "POST", "/v1/workflows/old/archive", json!({})).0, 400);
+        assert_eq!(call(&mut app, "POST", "/v1/workflows/old/archive", json!({ "archived": "yes" })).0, 400);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
