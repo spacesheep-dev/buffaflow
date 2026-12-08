@@ -315,7 +315,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const centre = (n: VNode) => {
     const el = root.current!;
     const t = tf.current;
-    t.x = widthOf(el) / 2 - (n.x + n.w / 2) * t.k;
+    // in edit mode a centred node is being picked, so the side panel is open or about to be
+    t.x = (edit ? Math.max(el.clientWidth - 320, 120) : widthOf(el)) / 2 - (n.x + n.w / 2) * t.k;
     t.y = topOf(el) + heightOf(el) / 2 - (n.y + n.h / 2) * t.k;
     moved.current = true;
     paint();
@@ -841,6 +842,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
                   if (n) centre(n);
                   select(pr.node && n ? { node: n.id } : w ? { wire: w.index } : {});
                   setPop(null);
+                  // the list goes, so the keyboard goes back to the canvas, as Esc does
+                  root.current!.focus({ preventScroll: true });
                 }}
               >
                 <span class={`dot ${pr.severity === "error" ? "s-failed" : "s-waiting"}`} />

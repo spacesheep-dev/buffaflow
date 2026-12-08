@@ -151,13 +151,17 @@ for (const w of [1440, 390]) {
       await page.keyboard.press("Shift");
       await page.locator("buffaflow-app .ed-type").nth(3).focus();
       await shot(page, `focus-node-type-${tag}`);
+      await page.evaluate(() => (document.querySelector("buffaflow-app")!.shadowRoot!.activeElement as HTMLElement | null)?.blur());
       await page.locator("buffaflow-app .gn", { hasText: "Get PR" }).first().hover();
       await page.waitForTimeout(250);
       await shot(page, `hover-graph-node-${tag}`);
-      // the canvas takes focus (its ring), and an arrow key picks the next node along
+      // from the keyboard a step is reached from the problems button: Enter opens the list, Enter on one picks its
+      // node, centres it left of the panel, and the canvas keeps its ring
       await page.mouse.move(1, 1);
-      await page.locator("buffaflow-app .gc").focus();
-      await page.keyboard.press("ArrowRight");
+      await page.locator("buffaflow-app .gc-bar .btn", { hasText: /problem/ }).focus();
+      await page.keyboard.press("Enter");
+      await page.locator("buffaflow-app .gc-pop .it").first().focus();
+      await page.keyboard.press("Enter");
       await page.waitForTimeout(250);
       await shot(page, `focus-graph-node-${tag}`);
     }

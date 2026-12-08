@@ -42,7 +42,7 @@
 .gn-id{margin-left:auto;font:700 10.5px var(--font-mono);letter-spacing:.02em;text-transform:uppercase;color:var(--brand-ink);flex:0 0 auto;max-width:55%}
 .gn-k{display:none}
 /* hover: the card lifts a little, as a workflow card does; not while the view moves, so a pan repaints nothing */
-.gc:not(.moving):not(.panning) .gn:not(.sel):not(.k-state):hover{box-shadow:5px 5px 0 var(--brand-ink)}
+.gc:not(.moving):not(.panning) .gn:not(.sel):not(.k-state):hover{box-shadow:6px 6px 0 var(--brand-ink);translate:-2px -2px}
 .gn.k-state{border-style:dashed;box-shadow:none}
 .gn.unknown .gn-h b{color:var(--bad)}
 .gn.warn{border-color:var(--wait)}
