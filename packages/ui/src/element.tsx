@@ -4,6 +4,7 @@ import { render } from "preact";
 import { Client } from "./api.ts";
 import { App } from "./app.tsx";
 import css from "./styles.css?inline";
+import focusCss from "./focus.css?inline";
 
 /** Below this width the element uses the phone layout: one screen at a time, rows stacked. */
 export const PHONE_MAX = 720;
@@ -21,7 +22,7 @@ export class GraphRuns extends HTMLElement {
     if (!this.root) {
       this.root = this.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = css;
+      style.textContent = css + focusCss;
       this.root.append(style);
     }
     this.ro = new ResizeObserver(() => {

@@ -1,0 +1,127 @@
+/* Focus: the every-view design's tokens, shell and shared parts (https://spacesheep.dev/@james/graph-engine-ui-every-view).
+   Loaded after styles.css. The design's names (--brand-*, --ok, .ink, .pill, .k-btn, .ap-*) are kept as they are on the
+   page, so a screen's markup can be copied from it; the old names (--bg, --text, --brand ...) point at the new values
+   so screens not yet rebuilt still take the new colours. */
+.ge {
+  container-type: inline-size;
+  --brand-ink: #1a1a1f; --brand-ground: #ffffff; --brand-accent: #5a5ae6; --brand-on-accent: #ffffff;
+  --brand-surface: #ffffff; --brand-on-surface: #1a1a1f; --brand-muted: #6b6b78; --brand-tint: #eeeefd;
+  --ok: #1f7a4d; --ok-tint: #f0faf4; --bad: #b4453a; --bad-tint: #fbefed; --wait: #93600c; --wait-tint: #fdf3d8;
+  --line-soft: #ebebef; --line-strong: #c9c5bc; --idle: #74716a;
+  --line: color-mix(in srgb, currentColor 16%, transparent);
+  --radius: 8px; --rule: 1px; --ease: cubic-bezier(.2, .7, .2, 1); --dur: 240ms;
+  --s1: 4px; --s2: 8px; --s3: 16px; --s4: 24px; --s6: 48px;
+  --step--1: 13px; --step-0: 16px; --step-1: 20px;
+  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  /* the old names, on the new values */
+  --bg: var(--brand-ground); --chrome: var(--brand-surface); --surface: var(--brand-surface);
+  --text: var(--brand-ink); --text-subtle: var(--brand-muted); --text-faint: var(--brand-muted);
+  --border: var(--line-soft); --border-soft: var(--line-soft); --border-strong: var(--line-strong);
+  --brand: var(--brand-accent); --brand-text: var(--brand-accent);
+  --ok-text: var(--ok); --warn: var(--wait); --warn-text: var(--wait); --warn-tint: var(--wait-tint);
+  --bad-text: var(--bad);
+  --font: var(--font-body); --mono: var(--font-mono);
+}
+.ge[data-theme="dark"] {
+  --brand-ink: #f2f4f8; --brand-ground: #1c2028; --brand-accent: #b39dff; --brand-on-accent: #1c2028;
+  --brand-surface: #252a34; --brand-on-surface: #f2f4f8; --brand-muted: #a2aab8; --brand-tint: #2b2352;
+  --ok: #6ee7b7; --ok-tint: #16352c; --bad: #f19a8f; --bad-tint: #3d2220; --wait: #ecbc63; --wait-tint: #3d341b;
+  --line-soft: #2a303b; --line-strong: #79849a; --idle: #98a1b0;
+}
+
+/* the standalone app's own bar: the buffalo and the word (inside Spacesheep, its chrome stands here instead) */
+.bf-bar { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line-soft); background: var(--brand-surface); }
+.bf-bar img { width: 28px; height: 28px; image-rendering: pixelated; }
+.bf-word { font: 800 18px/1 var(--font-body); letter-spacing: -0.02em; color: var(--brand-ink); }
+.bf-crumb { color: var(--brand-muted); font-size: 15px; }
+
+/* the shell: a rail of sections, then the screen */
+.ap { display: grid; grid-template-columns: 84px minmax(0, 1fr); min-height: 0; height: 100%; font-family: var(--font-body); }
+.ap-rail { border-right: 1px solid var(--line-soft); padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; background: var(--brand-ground); }
+.ap-rail a { position: relative; display: grid; justify-items: center; gap: 4px; padding: 10px 4px; min-height: 44px; border-radius: 10px; color: var(--brand-muted); text-decoration: none; font-size: 12px; font-weight: 600; }
+.ap-rail a:hover { color: var(--brand-ink); }
+.ap-rail a[aria-current] { color: var(--brand-ink); background: color-mix(in srgb, var(--brand-accent) 12%, transparent); }
+.ap-rail a:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.ap-rail svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ap-badge { position: absolute; top: 4px; right: 14px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--wait); color: var(--brand-surface); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.ap-main { min-width: 0; min-height: 0; overflow: auto; padding: 0 0 32px; }
+.ap-main.ap-fill { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.ap-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 22px 28px 18px; }
+.ap-head h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+.ap-head > .k-btn, .ap-head > .btn-row { margin-left: auto; }
+.ap-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 0 28px 16px; }
+.ap-search { width: 280px; max-width: 100%; font: inherit; font-size: 15px; padding: 9px 12px; border: 2px solid var(--brand-ink); border-radius: 8px; background: var(--brand-surface); color: inherit; }
+.ap-search:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.ap-main > .ink, .ap-main > .k-empty, .ap-main > .ap-note { margin-left: 28px; margin-right: 28px; }
+.ap-link { color: var(--brand-ink); text-decoration: none; } .ap-link:hover { text-decoration: underline; }
+.ap-note { font-size: 14px; color: var(--brand-muted); margin-top: 16px; }
+.ap-n { margin-left: var(--s1); }
+
+/* ink: the card with a hard shadow */
+.ink { background: var(--brand-surface); border: 2px solid var(--brand-ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--brand-ink); }
+
+/* status pills: one meaning, one look */
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill-done { background: var(--ok-tint); color: var(--ok); }
+.pill-bad { background: var(--bad-tint); color: var(--bad); }
+.pill-wait, .pill-part { background: var(--wait-tint); color: var(--wait); }
+.pill-run { background: var(--brand-tint); color: var(--brand-accent); }
+.pill-notrun, .pill-cancel { background: color-mix(in srgb, var(--brand-ink) 6%, var(--brand-surface)); color: var(--brand-muted); }
+
+/* buttons, chips, meta, said */
+.k-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s1); min-height: 44px; max-width: 100%; padding: 0 var(--s3);
+  border: var(--rule) solid var(--brand-accent); border-radius: var(--radius); background: var(--brand-accent); color: var(--brand-on-accent);
+  font: 600 var(--step-0)/1.2 var(--font-body); text-decoration: none; cursor: pointer; transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease); }
+.k-btn:hover { background: color-mix(in srgb, var(--brand-accent) 86%, var(--brand-ink)); }
+.k-btn.line { background: transparent; color: var(--brand-accent); }
+.k-btn.line:hover { background: color-mix(in srgb, var(--brand-accent) 10%, transparent); }
+.k-btn.quiet { background: transparent; border-color: transparent; color: var(--brand-ink); text-decoration: underline; text-underline-offset: 3px; }
+.k-btn.danger { background: transparent; color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
+.k-btn:is(:disabled, [aria-disabled="true"]) { opacity: .45; cursor: not-allowed; }
+.k-chips { display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
+.k-chip { display: inline-flex; align-items: center; min-height: 32px; padding: 2px var(--s2); border: var(--rule) solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 999px; background: transparent; color: inherit; font: 500 var(--step--1)/1.3 var(--font-body); cursor: pointer; }
+.k-chip[aria-pressed="true"] { background: var(--brand-accent); border-color: var(--brand-accent); color: var(--brand-on-accent); }
+:is(.k-btn, .k-chip):focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.k-meta { color: var(--brand-muted); font-size: var(--step--1); margin: 0; }
+.said { font-size: 14px; color: var(--brand-muted); min-height: 1.4em; margin: 6px 0 0; }
+.said:empty { display: none; }
+
+/* table: a real table on a wide screen, labelled rows on a phone (each cell needs data-label) */
+.k-table { width: 100%; border-collapse: collapse; }
+.k-table :is(th, td).num { text-align: right; font-variant-numeric: tabular-nums; }
+.ap-table th { font: 700 var(--step--1)/1.3 var(--font-body); color: var(--brand-muted); padding: 12px 16px; border-bottom: 2px solid var(--brand-ink); white-space: nowrap; text-align: left; }
+.ap-table td { padding: 12px 16px; border-bottom: 1px solid var(--line-soft); font-size: 15px; vertical-align: middle; }
+.ap-table tr:last-child td { border-bottom: 0; }
+
+/* empty: the one way to say "nothing here yet", with one way forward */
+.k-empty { display: grid; justify-items: center; text-align: center; gap: var(--s2); padding: 48px 28px; border: var(--rule) dashed color-mix(in srgb, currentColor 30%, transparent); border-radius: var(--radius); color: var(--brand-muted); }
+.k-empty :is(h3, h4) { margin: 0; color: var(--brand-ink); } .k-empty p { margin: 0; max-width: 40ch; }
+
+@container (max-width: 640px) {
+  .ap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .ap-rail { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line-soft); padding: 6px; }
+  .ap-rail a { flex: 1 1 0; font-size: 11px; padding: 8px 2px; }
+  .ap-badge { right: 6px; }
+  .ap-head { padding: 18px 16px 14px; } .ap-head h1 { font-size: 22px; }
+  .ap-tools { padding-left: 16px; padding-right: 16px; }
+  .ap-main > .ink, .ap-main > .k-empty, .ap-main > .ap-note { margin-left: 16px; margin-right: 16px; }
+  .ap-search { width: 100%; }
+  .bf-bar { padding: 8px 14px; }
+  .k-table, .k-table tbody, .k-table tr { display: block; }
+  .k-table thead { display: none; }
+  .k-table tr { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+  .k-table td { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 16px; padding: 2px 0; text-align: right; border: 0; }
+  .k-table td::before { content: attr(data-label); text-align: left; opacity: .75; }
+  .k-table td:first-child { display: block; text-align: left; font-weight: 600; }
+  .k-table td:first-child::before { content: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ge *, .ge *::before, .ge *::after { animation: none !important; transition: none !important; } }
+
+/* the shell's frame: bar on top, then rail + screen filling the rest */
+.ge.shell.bf { display: flex; flex-direction: column; grid-template-columns: none; grid-template-rows: none; }
+.ge.shell.bf > .ap { flex: 1 1 auto; min-height: 0; }
+.ge.shell.bf .shell-main > .ge { height: 100%; min-height: 0; }

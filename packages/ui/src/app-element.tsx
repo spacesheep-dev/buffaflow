@@ -7,6 +7,7 @@ import { PHONE_MAX } from "./element.tsx";
 import { graphCss } from "./graph-view.ts";
 import { Shell } from "./shell.tsx";
 import css from "./styles.css?inline";
+import focusCss from "./focus.css?inline";
 
 export class BuffaflowApp extends HTMLElement {
   static observedAttributes = ["base-url", "theme"];
@@ -21,7 +22,7 @@ export class BuffaflowApp extends HTMLElement {
     if (!this.root) {
       this.root = this.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = css + graphCss;
+      style.textContent = css + focusCss + graphCss;
       this.root.append(style);
     }
     this.ro = new ResizeObserver(() => {

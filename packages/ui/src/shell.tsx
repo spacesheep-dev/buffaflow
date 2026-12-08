@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { Client } from "./api.ts";
 import { App } from "./app.tsx";
 import { NodeTypesPage, SettingsPage } from "./catalogue.tsx";
-import { icons, useLoad } from "./library.tsx";
+import { useLoad } from "./library.tsx";
+import buffaloSvg from "./assets/buffalo-icon.svg?raw";
 import { WaitingPage } from "./waiting.tsx";
 import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 
@@ -38,18 +39,31 @@ export function parseRoute(hash: string): Route {
 /** The sections a host with no library (the Worker, behind Spacesheep) has nothing for. */
 const LIBRARY_PAGES = new Set<Route["page"]>(["workflows", "workflow", "node-types", "settings"]);
 
-const NAV: Array<{ page: Route["page"]; href: string; label: string; short?: string; icon: preact.JSX.Element; key: string }> = [
-  { page: "runs", href: "#/runs", label: "Runs", icon: icons.runs, key: "1" },
-  { page: "workflows", href: "#/workflows", label: "Workflows", icon: icons.workflows, key: "2" },
-  { page: "waiting", href: "#/waiting", label: "Waiting on you", short: "Waiting", icon: icons.waiting, key: "3" },
-  { page: "node-types", href: "#/node-types", label: "Node types", icon: icons.types, key: "4" },
-  { page: "settings", href: "#/settings", label: "Settings", icon: icons.settings, key: "5" },
+/** The rail's icons, drawn as on the every-view page: 24-unit strokes in currentColor. */
+const RAIL_ICONS = {
+  runs: <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M10 8.5l5 3.5-5 3.5z" /></svg>,
+  workflows: <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.5" /><rect x="14" y="14" width="7" height="6" rx="1.5" /><path d="M10 7h3a2 2 0 0 1 2 2v5" /></svg>,
+  waiting: <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></svg>,
+  types: <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /><path d="M17 13v8M13 17h8" /></svg>,
+  settings: <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></svg>,
+};
+
+const NAV: Array<{ page: Route["page"]; href: string; label: string; icon: preact.JSX.Element; key: string }> = [
+  { page: "runs", href: "#/runs", label: "Runs", icon: RAIL_ICONS.runs, key: "1" },
+  { page: "workflows", href: "#/workflows", label: "Workflows", icon: RAIL_ICONS.workflows, key: "2" },
+  { page: "waiting", href: "#/waiting", label: "Waiting", icon: RAIL_ICONS.waiting, key: "3" },
+  { page: "node-types", href: "#/node-types", label: "Types", icon: RAIL_ICONS.types, key: "4" },
+  { page: "settings", href: "#/settings", label: "Settings", icon: RAIL_ICONS.settings, key: "5" },
 ];
+
+const BUFFALO = `data:image/svg+xml,${encodeURIComponent(buffaloSvg)}`;
 
 export interface ShellProps {
   client: Client;
   theme: "light" | "dark";
   phone: boolean;
+  /** The standalone app's bar (the buffalo and the word). Off inside a host with its own chrome. */
+  bar?: boolean;
 }
 
 /**
@@ -57,7 +71,7 @@ export interface ShellProps {
  * the back button with hashchange. Not a top-level render() per change: one started from inside a page's effect,
  * during Preact's commit, mounted a second runs screen, and the two then pulled the URL between their two runs.
  */
-export function Shell({ client, theme, phone }: ShellProps) {
+export function Shell({ client, theme, phone, bar = true }: ShellProps) {
   const [route, setRoute] = useState<Route>(() => parseRoute(location.hash));
   useEffect(() => {
     const follow = () => setRoute(parseRoute(location.hash));
@@ -138,23 +152,32 @@ export function Shell({ client, theme, phone }: ShellProps) {
     // the runs screen keeps its state as the run changes (it follows `run`): only a new workflow filter remounts it
   }, [JSON.stringify(route), theme, phone, client, types.data]);
 
+  const label = nav.find((n) => n.page === section)?.label ?? "Runs";
   return (
-    <div class={`ge shell${phone ? " phone" : ""}`} data-theme={theme}>
-      <nav class="nav" aria-label="Sections">
-        <div class="nav-brand">
-          <div class="logo">S</div>
-          <span>Workflows</span>
-        </div>
-        {nav.map((n) => (
-          <a key={n.page} class={`nav-i${section === n.page ? " on" : ""}`} href={n.href} aria-current={section === n.page ? "page" : undefined}>
-            {n.icon}
-            <span class="nl">{phone ? (n.short ?? n.label) : n.label}</span>
-            {n.page === "waiting" && !!waiting.data && <b class="badge" aria-label={`${waiting.data} waiting`}>{waiting.data}</b>}
-            {!phone && <kbd>{n.key}</kbd>}
-          </a>
-        ))}
-      </nav>
-      <div class="shell-main">{page}</div>
+    <div class={`ge shell bf${phone ? " phone" : ""}`} data-theme={theme}>
+      {bar && (
+        <header class="bf-bar">
+          <img src={BUFFALO} alt="" />
+          <span class="bf-word">Buffaflow</span>
+          <span class="bf-crumb">{label}</span>
+        </header>
+      )}
+      <div class="ap">
+        <nav class="ap-rail" aria-label="Buffaflow">
+          {nav.map((n) => (
+            <a key={n.page} href={n.href} aria-current={section === n.page ? "page" : undefined} aria-keyshortcuts={n.key}>
+              {n.icon}
+              <span>{n.label}</span>
+              {n.page === "waiting" && !!waiting.data && (
+                <span class="ap-badge" aria-label={`${waiting.data} waiting`}>
+                  {waiting.data}
+                </span>
+              )}
+            </a>
+          ))}
+        </nav>
+        <div class="ap-main ap-fill shell-main">{page}</div>
+      </div>
       {/* always there, so what lands in it is spoken: "Answered “Yes” on …", "Started …" */}
       <div role="status" aria-live="polite">
         {toast && <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>}
