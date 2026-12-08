@@ -12,6 +12,11 @@ const BLOB_PART = 1024 * 1024;
 /** About the most bytes of entries in one page of the journal. */
 export const PAGE_BYTES = 4 * 1024 * 1024;
 
+/** Journal rows in one INSERT: 4 values each, and a statement takes at most 100 bound values. */
+const ROWS_PER_INSERT = 25;
+
+type JournalRow = [seq: number, type: string, at: number, body: string];
+
 export class RunSql {
   private sql: SqlStorage;
   private storage: DurableObjectStorage;
@@ -29,11 +34,25 @@ export class RunSql {
    */
   private meta = new Map<string, string>();
 
+  /**
+   * The journal's last seq, read once and moved by `insert`, the journal's only writer: an append checks it without
+   * a SELECT. Dropped when a transaction throws, so the next look reads SQL again.
+   */
+  private last: number | undefined;
+
   constructor(storage: DurableObjectStorage) {
     this.storage = storage;
     this.sql = storage.sql;
     this.made = this.tables() > 0;
-    if (this.made) this.readMeta();
+    if (this.made) {
+      this.readMeta();
+      // the seq an index row stands for; a table from before has no column, and its rows read as up to date
+      try {
+        this.sql.exec("ALTER TABLE index_row ADD COLUMN seq INTEGER");
+      } catch {
+        // already there
+      }
+    }
   }
 
   private readMeta(): void {
@@ -45,6 +64,7 @@ export class RunSql {
     try {
       return this.storage.transactionSync(f);
     } catch (err) {
+      this.last = undefined;
       this.readMeta();
       throw err;
     }
@@ -61,7 +81,7 @@ export class RunSql {
       CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, type TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS blobs (id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (id, part));
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS index_row (run TEXT PRIMARY KEY, row TEXT NOT NULL, rev INTEGER NOT NULL, pushed INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS index_row (run TEXT PRIMARY KEY, row TEXT NOT NULL, rev INTEGER NOT NULL, pushed INTEGER NOT NULL, seq INTEGER);
       CREATE TABLE IF NOT EXISTS node_types (name TEXT PRIMARY KEY, info TEXT NOT NULL, fetched_at INTEGER NOT NULL);
     `);
     this.made = true;
@@ -101,58 +121,63 @@ export class RunSql {
 
   lastSeq(): number {
     if (!this.made) return 0;
-    return this.sql.exec<{ n: number | null }>("SELECT max(seq) AS n FROM journal").one().n ?? 0;
+    return (this.last ??= this.sql.exec<{ n: number | null }>("SELECT max(seq) AS n FROM journal").one().n ?? 0);
   }
 
   /**
-   * All or none; ConflictError when the journal isn't at expectSeq. In the same transaction the index row is
-   * marked as behind the journal (`index_behind`: the seq it must reach) and, if none is set, a time to look at it
-   * (`index_retry_at` = `retryAt`): should this object die before the row is written, its alarm rebuilds the row.
+   * All or none; ConflictError when the journal isn't at expectSeq. With the entries, if none is set, a time to look
+   * at the index row (`index_retry_at` = `retryAt`): the row is behind the journal until the engine writes it
+   * (`indexBehind`), and should this object die before then, its alarm rebuilds the row.
    */
   append(run: RunId, entries: NewEntry[], expectSeq: number, retryAt?: number): JournalEntry[] {
     this.need();
-    return this.transaction(() => {
-      const actual = this.lastSeq();
-      if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
-      const written: JournalEntry[] = [];
-      let seq = expectSeq;
-      for (const e of entries) {
-        seq++;
-        const entry = { ...e, seq } as JournalEntry;
-        this.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (?, ?, ?, ?)", seq, entry.type, entry.at, JSON.stringify(entry));
-        written.push(entry);
-      }
-      if (written.length) {
-        this.set("index_behind", seq);
-        if (retryAt !== undefined && this.get("index_retry_at") === undefined) this.set("index_retry_at", retryAt);
-      }
-      return written;
-    });
+    const actual = this.lastSeq();
+    if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
+    let seq = expectSeq;
+    const written = entries.map((e) => ({ ...e, seq: ++seq }) as JournalEntry);
+    this.insert(written.map((e) => [e.seq, e.type, e.at, JSON.stringify(e)]), retryAt);
+    return written;
   }
 
   /**
-   * The wasm core's append: its lines (entries with their seq) kept byte for byte, as `append` keeps its entries, in
-   * the same transaction as `index_behind`. The entries as written, or the journal's last seq on a conflict.
+   * The wasm core's append: its lines (entries with their seq) kept byte for byte, as `append` keeps its entries.
+   * Every line is read and its order checked before anything is written. The entries as written, or the journal's
+   * last seq on a conflict.
    */
   appendLines(lines: string, expectSeq: number, retryAt?: number): JournalEntry[] | { conflict: number } {
     this.need();
-    return this.transaction(() => {
-      const actual = this.lastSeq();
-      if (actual !== expectSeq) return { conflict: actual };
-      const written: JournalEntry[] = [];
-      for (const line of lines.split("\n")) {
-        if (!line) continue;
-        const entry = JSON.parse(line) as JournalEntry;
-        if (entry.seq !== expectSeq + written.length + 1) throw new Error(`line ${entry.seq} out of order after ${expectSeq + written.length}`);
-        this.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (?, ?, ?, ?)", entry.seq, entry.type, entry.at, line);
-        written.push(entry);
+    const actual = this.lastSeq();
+    if (actual !== expectSeq) return { conflict: actual };
+    const written: JournalEntry[] = [];
+    const rows: JournalRow[] = [];
+    for (const line of lines.split("\n")) {
+      if (!line) continue;
+      const entry = JSON.parse(line) as JournalEntry;
+      if (entry.seq !== expectSeq + written.length + 1) throw new Error(`line ${entry.seq} out of order after ${expectSeq + written.length}`);
+      rows.push([entry.seq, entry.type, entry.at, line]);
+      written.push(entry);
+    }
+    this.insert(rows, retryAt);
+    return written;
+  }
+
+  /**
+   * The only write to the journal, and the only thing that moves `last`. One INSERT per ROWS_PER_INSERT rows; more
+   * than one statement (a long append, or the first since a push, which sets `index_retry_at`) is one transaction.
+   */
+  private insert(rows: JournalRow[], retryAt: number | undefined): void {
+    if (rows.length === 0) return;
+    const retry = retryAt !== undefined && this.get("index_retry_at") === undefined;
+    const write = () => {
+      for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
+        const part = rows.slice(i, i + ROWS_PER_INSERT);
+        this.sql.exec(`INSERT INTO journal (seq, type, at, body) VALUES ${part.map(() => "(?, ?, ?, ?)").join(", ")}`, ...part.flat());
       }
-      if (written.length) {
-        this.set("index_behind", written[written.length - 1]!.seq);
-        if (retryAt !== undefined && this.get("index_retry_at") === undefined) this.set("index_retry_at", retryAt);
-      }
-      return written;
-    });
+      if (retry) this.set("index_retry_at", retryAt);
+    };
+    if (rows.length > ROWS_PER_INSERT || retry) this.transaction(write);
+    else write();
+    this.last = rows[rows.length - 1]![0];
   }
 
   /** Stored lines after `afterSeq`, as stored, joined by "\n"; `limit` 0: to the end. */
@@ -235,9 +260,25 @@ export class RunSql {
 
   // ---------- the run's index row, and its outbox to the scope's IndexObject ----------
 
-  /** The seq the index row must reach, when it is behind the journal. */
+  /**
+   * The seq the index row must reach, when it is behind the journal: the row stands for an older seq (or there is
+   * none yet and the journal has entries). A row from before the `seq` column counts as up to date, unless the meta
+   * `index_behind` those objects kept says otherwise; `index_given_up` is a seq no row could be built for.
+   */
   indexBehind(): number | undefined {
-    return this.getNum("index_behind");
+    const legacy = this.getNum("index_behind");
+    if (legacy !== undefined) return legacy;
+    if (!this.made) return undefined;
+    const last = this.lastSeq();
+    const r = this.sql.exec<{ seq: number | null }>("SELECT seq FROM index_row LIMIT 1").toArray()[0];
+    const at = r ? (r.seq ?? last) : 0;
+    return last > Math.max(at, this.getNum("index_given_up") ?? 0) ? last : undefined;
+  }
+
+  /** No row can be built from the journal as it is: don't look again until it has more. */
+  giveUpIndex(): void {
+    this.del("index_behind");
+    if (this.made) this.set("index_given_up", this.lastSeq());
   }
 
   /**
@@ -247,13 +288,15 @@ export class RunSql {
   putIndex(row: RunIndexRow): number {
     this.need();
     this.del("index_behind");
+    this.del("index_given_up");
     const rev = (this.sql.exec<{ rev: number }>("SELECT rev FROM index_row WHERE run = ?", row.run).toArray()[0]?.rev ?? 0) + 1;
     this.sql.exec(
-      `INSERT INTO index_row (run, row, rev, pushed) VALUES (?, ?, ?, 0)
-       ON CONFLICT (run) DO UPDATE SET row = excluded.row, rev = excluded.rev, pushed = 0`,
+      `INSERT INTO index_row (run, row, rev, pushed, seq) VALUES (?, ?, ?, 0, ?)
+       ON CONFLICT (run) DO UPDATE SET row = excluded.row, rev = excluded.rev, pushed = 0, seq = excluded.seq`,
       row.run,
       JSON.stringify(row),
       rev,
+      this.lastSeq(),
     );
     return rev;
   }

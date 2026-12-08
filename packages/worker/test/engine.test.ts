@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { JournalEntry, RunId, RunView } from "@buffaflow/core";
+import { RunSql } from "../src/run-store.ts";
 import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
 
 describe("a run in its Durable Object", () => {
@@ -203,6 +204,55 @@ describe("the index row after a cut", () => {
     await untilStatus(run, ["done"]);
     await until(async () => (await engine.listRuns({ scope: "space_cut_b" })).runs.find((x) => x.run === run)?.status === "done", 15_000, "the done row in the index");
     expect((await runObject(run).status()).indexPending).toBe(false);
+  });
+
+  it("an object from before the row's seq, marked behind, rebuilds its row once and is then up to date", async () => {
+    const { run } = await start(chain, { x: 1 }, "space_cut_old");
+    await untilStatus(run, ["done"]);
+    await until(async () => !(await runObject(run).status()).indexPending, 5000, "the done row to be pushed");
+    const before = (await runObject(run).status()).indexRebuilds;
+    await runInDurableObject(env.RUN.getByName(run), async (_o, state) => {
+      // as such an object was stored: no `seq` column, and `index_behind` set by an append whose row never came
+      state.storage.sql.exec("ALTER TABLE index_row DROP COLUMN seq");
+      const last = state.storage.sql.exec<{ n: number }>("SELECT max(seq) AS n FROM journal").one().n;
+      state.storage.sql.exec("INSERT INTO meta (k, v) VALUES ('index_behind', ?)", String(last));
+    });
+    await abortAllDurableObjects(); // it opens on new code, as after a deploy
+    expect((await runObject(run).status()).indexBehind).toBeGreaterThan(0);
+    await runInDurableObject(env.RUN.getByName(run), async (o, state) => {
+      const ro = o as unknown as { alarm(): Promise<void> };
+      await ro.alarm();
+      const seq = (s: DurableObjectState) => s.storage.sql.exec<{ seq: number | null }>("SELECT seq FROM index_row").one().seq;
+      expect(seq(state)).toBe(state.storage.sql.exec<{ n: number }>("SELECT max(seq) AS n FROM journal").one().n);
+      await ro.alarm(); // up to date now: nothing to rebuild
+    });
+    const st = await runObject(run).status();
+    expect(st.indexRebuilds).toBe(before + 1);
+    expect(st.indexBehind).toBeUndefined();
+  });
+});
+
+describe("the journal's one writer", () => {
+  const entry = (i: number) => ({ type: "signal_received", at: i, signal: { id: `s${i}`, name: "n" } }) as never;
+
+  it("an append of several statements that fails part way leaves none of its rows, and the last seq is read again", async () => {
+    const stub = env.RUN.getByName("journal-one-writer");
+    await runInDurableObject(stub, async (_o, state) => {
+      const db = new RunSql(state.storage);
+      db.create();
+      db.append("run_x" as RunId, [entry(1), entry(2), entry(3)], 0);
+      expect(db.lastSeq()).toBe(3);
+      // a row at 30, written behind the store's back: the next append's second statement (29 to 33) hits it
+      state.storage.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (30, 'x', 0, '{}')");
+      const thirty = Array.from({ length: 30 }, (_, i) => entry(4 + i));
+      expect(() => db.append("run_x" as RunId, thirty, 3)).toThrow();
+      const count = (sql: string) => state.storage.sql.exec<{ n: number }>(sql).one().n;
+      expect(count("SELECT count(*) AS n FROM journal WHERE seq BETWEEN 4 AND 29")).toBe(0); // the first 25 rolled back
+      expect(count("SELECT count(*) AS n FROM journal")).toBe(4);
+      // read from SQL again: 30, not the 3 it held nor the 33 it was writing
+      expect(db.lastSeq()).toBe(30);
+      expect(db.appendLines("", 3)).toEqual({ conflict: 30 });
+    });
   });
 });
 

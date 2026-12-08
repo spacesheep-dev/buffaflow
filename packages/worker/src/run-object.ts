@@ -96,8 +96,9 @@ interface Watcher {
  *    deploy, an abort), nothing else would ever call it again: the alarm does, and wake() resumes the run;
  *  - `index_retry_at`: an index row that hasn't reached the scope's IndexObject yet, or that is behind the journal.
  *
- * The index row is never wrong for good. An append marks it behind in its own transaction and sets the alarm. If
- * this object dies before the engine writes the row, the alarm rebuilds it from the journal. The row is then pushed
+ * The index row is never wrong for good. It keeps the journal seq it stands for, so after an append it is behind
+ * until the engine writes it, and the append sets the alarm in the same write. If this object dies before the engine
+ * writes the row, the alarm rebuilds it from the journal. The row is then pushed
  * to the IndexObject (which drops an older row arriving late) and stays "unpushed" until that push is acknowledged.
  */
 export class RunObject extends DurableObject<Env> {
@@ -451,7 +452,7 @@ export class RunObject extends DurableObject<Env> {
     } catch (err) {
       console.error(`index row of ${this.run} not rebuilt`, err);
     }
-    this.db.del("index_behind"); // nothing to build a row from
+    this.db.giveUpIndex(); // nothing to build a row from
   }
 
   // ---------- inside ----------
