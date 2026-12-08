@@ -1,12 +1,14 @@
 // `graph-engine dev`: the HTTP API from contract.ts over a local engine, plus the runs UI's static files.
+// LibraryService (library.proto) is served over Connect beside it: connect.ts.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import {
   BODY_MAX, HTTP_PREFIX, TooLargeError, TooManyWatchersError, WATCHERS_PER_RUN_MAX, cancelBody, checkGraph, errorAnswer, graphShape, parseBody, pathParts, resetBody,
   retryBody, signalBody, startRequest, traceContext, wholeNumber,
-  type EngineApi, type Graph, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView, type Signal, type WorkflowSummary,
+  type EngineApi, type Graph, type GraphProblem, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView, type Signal, type WorkflowSummary,
 } from "@graph-engine/core";
+import { LIBRARY_PATH, libraryHandler } from "./connect.ts";
 import { newSignalId } from "./util.ts";
 import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
@@ -71,10 +73,12 @@ const MIME: Record<string, string> = {
 interface Serving {
   /** Open live views, by run. */
   watching: Map<string, number>;
+  /** LibraryService over Connect. */
+  library: (req: IncomingMessage, res: ServerResponse) => void;
 }
 
 export function createApiServer(opts: ServeOptions): Server {
-  const serving: Serving = { watching: new Map() };
+  const serving: Serving = { watching: new Map(), library: libraryHandler(opts) };
   const server = createServer((req, res) => {
     handle(opts, serving, req, res).catch((e: unknown) => sendError(req, res, e));
   });
@@ -114,9 +118,13 @@ async function handle(opts: ServeOptions, serving: Serving, req: IncomingMessage
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-      "access-control-allow-headers": "content-type",
+      "access-control-allow-headers": "content-type, connect-protocol-version, connect-timeout-ms",
     });
     res.end();
+    return;
+  }
+  if (url.pathname.startsWith(LIBRARY_PATH)) {
+    serving.library(req, res);
     return;
   }
   if (url.pathname === HTTP_PREFIX || url.pathname.startsWith(HTTP_PREFIX + "/")) {
@@ -235,28 +243,8 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
     }
     case "GET /node-types":
       return sendJson(res, 200, { types: library(opts, route).nodeTypes() });
-    case "GET /workflows": {
-      const { workflows } = library(opts, route);
-      const scope = q.get("scope") ?? undefined;
-      const list: WorkflowSummary[] = [];
-      for (const id of workflows.ids()) {
-        let summary: WorkflowSummary;
-        try {
-          const w = workflows.read(id);
-          if (!w) continue; // gone since the folder was listed
-          summary = { id, nodes: Array.isArray(w.graph?.nodes) ? w.graph.nodes.length : 0, updatedAt: w.updatedAt };
-          const name = (w.graph as { name?: unknown } | null)?.name;
-          if (typeof name === "string" && name) summary.name = name;
-        } catch {
-          continue; // a file that isn't JSON: GET /workflows/:id says why
-        }
-        const { runs } = await engine.listRuns({ workflow: id, limit: 1, ...(scope ? { scope } : {}) });
-        const last = runs[0];
-        if (last) summary.lastRun = { run: last.run, status: last.status, startedAt: last.startedAt };
-        list.push(summary);
-      }
-      return sendJson(res, 200, { workflows: list });
-    }
+    case "GET /workflows":
+      return sendJson(res, 200, { workflows: await workflowSummaries(engine, library(opts, route), q.get("scope") ?? undefined) });
     case "GET /workflows/:id": {
       const w = library(opts, route).workflows.read(workflowId(run));
       if (!w) throw new HttpError(404, "not_found", `no workflow ${run}`);
@@ -265,9 +253,7 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
     case "PUT /workflows/:id": {
       const lib = library(opts, route);
       const id = workflowId(run);
-      const graph = graphIn(await readBody(req, BODY_MAX.graph));
-      const updatedAt = lib.workflows.write(id, graph);
-      return sendJson(res, 200, { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph, id)) });
+      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(await readBody(req, BODY_MAX.graph))));
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);
@@ -384,12 +370,40 @@ async function changing(opts: ServeOptions, run: string): Promise<void> {
   await opts.beforeChange?.(run);
 }
 
-function library(opts: ServeOptions, route: string): Library {
+/** Every workflow in the folder, with its newest run. A file that isn't JSON is left out: GET /workflows/:id says why. */
+export async function workflowSummaries(engine: EngineApi, lib: Library, scope?: string): Promise<WorkflowSummary[]> {
+  const list: WorkflowSummary[] = [];
+  for (const id of lib.workflows.ids()) {
+    let summary: WorkflowSummary;
+    try {
+      const w = lib.workflows.read(id);
+      if (!w) continue; // gone since the folder was listed
+      summary = { id, nodes: Array.isArray(w.graph?.nodes) ? w.graph.nodes.length : 0, updatedAt: w.updatedAt };
+      const name = (w.graph as { name?: unknown } | null)?.name;
+      if (typeof name === "string" && name) summary.name = name;
+    } catch {
+      continue;
+    }
+    const { runs } = await engine.listRuns({ workflow: id, limit: 1, ...(scope ? { scope } : {}) });
+    const last = runs[0];
+    if (last) summary.lastRun = { run: last.run, status: last.status, startedAt: last.startedAt };
+    list.push(summary);
+  }
+  return list;
+}
+
+/** Saved even with problems; the answer lists them. */
+export function saveWorkflow(lib: Library, id: string, graph: Graph): { id: string; updatedAt: number; problems: GraphProblem[] } {
+  const updatedAt = lib.workflows.write(id, graph);
+  return { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph, id)) };
+}
+
+export function library(opts: ServeOptions, route: string): Library {
   if (!opts.library) throw new HttpError(404, "not_found", `no route ${route}`);
   return opts.library;
 }
 
-function workflowId(id: string): string {
+export function workflowId(id: string): string {
   if (!WORKFLOW_ID.test(id)) throw new HttpError(400, "invalid", `workflow id ${JSON.stringify(id)} must match ${WORKFLOW_ID.source}`);
   return id;
 }
