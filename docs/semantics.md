@@ -286,7 +286,8 @@ change; the host can refuse a step.
   A store may give fewer than asked (the Worker stops a page at about 4 MB): page on from the last seq until a page
   comes back empty.
 - `exportJournal`: JSONL. Line 1 is `{"format":1,"run":"…"}`, then one entry per line, keys in the contract's order.
-  Goldens are compared as parsed JSON, not bytes. `exportJournalPages` gives the same text a page of lines at a time
+  Goldens are compared byte for byte: the same keys in the same order, numbers and escapes as `JSON.stringify`
+  writes them, one `\n` after every line. `exportJournalPages` gives the same text a page of lines at a time
   (the header line first); the `/journal` routes stream it.
 
 ## 9. Test graphs and goldens
