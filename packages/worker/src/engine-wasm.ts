@@ -20,7 +20,8 @@ interface Answer {
   error?: { code: string; message?: string; cause?: unknown };
   needs?: Need[];
   open: boolean;
-  pending: { needs: string[]; held: { step: string; type: string }[] };
+  /** Only when a need went without its answer (README, "The answer"): the needs still waiting. */
+  pending?: { needs: string[]; held: { step: string; type: string }[] };
   effects?: {
     timer?: { at: number } | { clear: true };
     cancelJobs?: { run: RunId; step: string; job: string; key: string }[];

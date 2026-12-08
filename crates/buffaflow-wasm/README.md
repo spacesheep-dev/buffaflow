@@ -97,7 +97,8 @@ run and the core does not claim again (see "Where the core stops").
 }
 ```
 
-`open` and `pending` are always there; `needs`, `effects` and `appended` only when they have something.
+`open` is always there; `needs`, `effects` and `appended` only when they have something, and `pending` only when
+the caller can't work it out (below).
 
 - `result` or `error`, never both, and neither while the op is `open`. Codes are the core's `Error::code()`; a run
   that fills its journal ends `failed` with code `journal_full` in its `run_ended`, which is not a call's error.
@@ -112,7 +113,12 @@ run and the core does not claim again (see "Where the core stops").
 - The isolate dies while a call is `open` (`ctx.abort`, eviction): nothing was written, so the next `wake` on a new
   handle replays the journal and asks again. Slots granted to the dead call run out with their leases.
 - `pending`: all needs not yet answered, and the limiter slots held by steps at the host. Empty: the run is settled
-  as far as this handle knows (`settled()`, `testBusy()`, the lease).
+  as far as this handle knows (`settled()`, `testBusy()`, the lease). It is left out when its `needs` are what the
+  caller already knows: the needs waiting after the last answer, less those this call's `answers` named, plus this
+  answer's `needs`. So it comes only when a need went without its answer (its step timed out, was cancelled or reset,
+  or an open op was worked out again), or when an answered need still waits. A step need answered by an `answer`
+  that is left `open` counts as answered: it is not listed again. `held` comes with it and is as of that
+  answer. `{"op": "pending", "handle": h}` is a read whose answer always has it (result `null`).
 - `effects`: for JS to do after the call and **before it answers the call's needs**, in this order (a slot given
   back here is one the limiter can give to the `limiter` need beside it). `timer`: `{at}` to set, `{clear: true}` to
   clear, absent: no change. `sharedState` writes and `releases` are best effort, as the TS engine's. A release names

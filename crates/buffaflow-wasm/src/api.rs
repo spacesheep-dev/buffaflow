@@ -14,6 +14,14 @@ struct Handle {
     /// Start gives a run with no trace of its own a new one.
     trace: bool,
     open: Option<Open>,
+    /// The needs the caller knows are waiting: those of the last answer, said there or worked out from it.
+    known: Vec<String>,
+    /// The needs this call's request answers.
+    answered: Vec<String>,
+    /// The step needs an open `answer` op answered: kept to make the op again, and no longer waiting for the caller.
+    owed: Vec<String>,
+    /// This call's answer says `pending` whatever it is (the `pending` op).
+    say_pending: bool,
 }
 /// A change op that stopped inside its transaction: nothing of it is written.
 struct Open {
@@ -129,7 +137,7 @@ fn new(req: &Value) -> Result<String> {
     let limited: Vec<String> = o["limited"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
     let out = Rc::new(RefCell::new(Out::default()));
     let io = Io { run: run.into(), out: out.clone(), limited: limited.into() };
-    let handle = Handle { run: run.to_string(), engine: Engine::new(io.deps(), options), out, trace: o["trace"] == true, open: None };
+    let handle = Handle { run: run.to_string(), engine: Engine::new(io.deps(), options), out, trace: o["trace"] == true, open: None, known: Vec::new(), answered: Vec::new(), owed: Vec::new(), say_pending: false };
     HANDLES.with_borrow_mut(|all| {
         let at = all.iter().position(Option::is_none).unwrap_or_else(|| {
             all.push(None);
@@ -143,11 +151,16 @@ fn new(req: &Value) -> Result<String> {
 impl Handle {
     #[inline(never)]
     fn op(&mut self, op: &str, req: &mut Value, input: Vec<u8>) -> String {
-        if matches!(op, "get_run" | "payload" | "index_row" | "export") {
+        if matches!(op, "get_run" | "payload" | "index_row" | "export" | "pending") {
+            self.say_pending = op == "pending";
             let read = self.read(op, req);
             return self.answer(read);
         }
         if op == "answer" {
+            self.answered = req["answers"].as_array().into_iter().flatten().filter_map(|a| a["id"].as_str().map(String::from)).collect();
+            if self.open.is_none() {
+                self.owed = self.answered.clone();
+            }
             return match self.open.take() {
                 Some(open) => self.close(open, req),
                 None => {
@@ -171,6 +184,7 @@ impl Handle {
             "get_run" => self.engine.get_run(&run).map(|view| to_json(&view)),
             "payload" => self.engine.get_payload(&run, req["seq"].as_f64().unwrap_or(0.0) as u64).map(|v| to_json(&v)),
             "index_row" => self.engine.index_row(&run).map(|row| to_json(&row)),
+            "pending" => Ok("null".into()),
             _ => self.export(req),
         }
     }
@@ -340,17 +354,28 @@ impl Handle {
         if !needs.is_empty() {
             text.push(']');
         }
-        text.push_str(",\"pending\":{\"needs\":[");
-        let waiting = self.open.iter().flat_map(|o| o.shared.iter().chain(o.limiter.iter().map(|l| &l.0))).cloned().chain(out.steps.iter().map(|s| format!("n{}", s.0)));
-        for (i, id) in waiting.enumerate() {
-            text.push_str(if i == 0 { "\"" } else { ",\"" });
-            text.push_str(&id);
-            text.push('"');
+        // `pending` only when the caller can't work it out: a need it knew of is gone without its answer (a step
+        // timed out, cancelled or reset), or is still waiting after its answer; or it asked (the `pending` op).
+        let waiting: Vec<String> = self.open.iter().flat_map(|o| o.shared.iter().chain(o.limiter.iter().map(|l| &l.0))).cloned().chain(out.steps.iter().map(|s| format!("n{}", s.0))).collect();
+        if self.open.is_none() {
+            self.owed.clear();
         }
-        text.push_str("],\"held\":");
-        let held: Vec<Value> = engine.held(run).into_iter().map(|(step, ty)| json!({ "step": step, "type": ty })).collect();
-        text.push_str(&to_json(&held));
-        text.push('}');
+        let waiting: Vec<String> = waiting.into_iter().filter(|id| !self.owed.contains(id)).collect();
+        let answered = std::mem::take(&mut self.answered);
+        let as_expected = self.known.iter().all(|id| waiting.contains(id) != answered.contains(id));
+        if !as_expected || std::mem::take(&mut self.say_pending) {
+            text.push_str(",\"pending\":{\"needs\":[");
+            for (i, id) in waiting.iter().enumerate() {
+                text.push_str(if i == 0 { "\"" } else { ",\"" });
+                text.push_str(id);
+                text.push('"');
+            }
+            text.push_str("],\"held\":");
+            let held: Vec<Value> = engine.held(run).into_iter().map(|(step, ty)| json!({ "step": step, "type": ty })).collect();
+            text.push_str(&to_json(&held));
+            text.push('}');
+        }
+        self.known = waiting;
         let mut effects = Obj::new();
         match out.timer.take() {
             Some(Some(at)) => effects.insert("timer".into(), json!({ "at": at })),
