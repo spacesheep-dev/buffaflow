@@ -1,0 +1,10 @@
+[package]
+name = "buffaflow-core"
+version = "0.0.0"
+edition = "2021"
+description = "Buffaflow's core: the contract, the graph checker and the deterministic stepper. No I/O, no async runtime."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = { version = "0.10", default-features = false }
