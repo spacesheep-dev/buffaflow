@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["buffaflow-core", "buffaflow-wasm", "buffaflow"]
+members = ["buffaflow-core", "buffaflow-wasm", "buffaflow", "buffaflow-napi", "buffaflow-py"]
+# What a plain `cargo build` or `cargo test` covers. The SDK skeletons are built by name (-p buffaflow-napi,
+# -p buffaflow-py): the Python one needs a Python 3 at build time.
+default-members = ["buffaflow-core", "buffaflow-wasm", "buffaflow"]
 
 [profile.release]
 opt-level = 3

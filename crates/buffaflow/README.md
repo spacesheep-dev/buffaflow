@@ -7,6 +7,8 @@ ListNodeTypes; the contract of `GraphSteps`).
     cd crates && cargo build --release -p buffaflow        # target/release/buffaflow
     buffaflow check graph.json --host http://127.0.0.1:7450
     buffaflow run graph.json --input in.json --host http://127.0.0.1:7450
+    buffaflow ls; buffaflow show <run>; buffaflow history <run>
+    buffaflow signal <run> <name> '{"choice":"approve"}'; buffaflow resume <run>; buffaflow cancel <run>
     buffaflow export <run> > run.jsonl && buffaflow replay run.jsonl
     buffaflow dev --port 7420 --host http://127.0.0.1:7450 --workflows workflows --ui ../packages/ui/dist
 
@@ -15,10 +17,17 @@ The runs file (`--db`, default `runs.sqlite`) has the schema of `packages/store-
 
 Checks, beside the core's:
 
-    cargo test --release -p buffaflow                      # the 37 goldens on SQLite, in memory and in files
+    cargo test --release -p buffaflow                      # the 37 goldens on SQLite, in memory and in files; the lease
     cargo build --release --examples && node crates/diff.ts --cases 2000 --store sqlite
     node crates/host.ts --port 7450 --workflows <dir>      # a stand-in host: <id>.json + <id>.fixtures.json
     node packages/ui/scripts/smoke-app.ts --base http://127.0.0.1:7420 --workflow release
 
-Not in it yet: TLS to the host (http only), limits (Settings shows none), trace context, the TS CLI's `ls`, `show`,
-`signal`, `resume` and `new`, and Connect's binary encoding. SQLite is the system's `libsqlite3`, linked, not built in.
+One process drives a run at a time: a row `drive:<run>` in the file's `leases` table, taken before any call that
+changes the run, renewed while a host call is out, and free 10 s after its holder dies. `dev` gives a quiet run's
+lease back at once, so `buffaflow signal` answers a waiting run while `dev` is up; a command on a run another
+process has work out on is refused (exit 1; 409 over HTTP). A TS process doesn't take this lease.
+
+SQLite is compiled in (rusqlite 0.43.0, bundled): the binary links only the system's C library.
+
+Not in it yet: TLS to the host (http only), limits (Settings shows none), trace context, the TS CLI's `new`, and
+Connect's binary encoding. A run whose driver died is carried on at its next wake or by `resume`, not sooner.
