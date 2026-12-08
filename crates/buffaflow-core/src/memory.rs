@@ -186,7 +186,7 @@ impl Limiter for MemoryLimiter {
 }
 
 // The engine takes its parts boxed; a test keeps a hand on each through an Rc.
-impl<T: Store> Store for Rc<T> {
+impl<T: Store + ?Sized> Store for Rc<T> {
     fn append(&self, run: &str, entries: &[Entry], expect_seq: u64) -> Result<u64> {
         (**self).append(run, entries, expect_seq)
     }
@@ -277,8 +277,13 @@ impl MemoryBackend {
     }
     /// What an engine over this backend is handed, with `host`.
     pub fn deps(&self, host: impl Host + 'static) -> crate::engine::Deps {
+        self.deps_on(host, None)
+    }
+    /// The same, with the journal in another store (a SQLite file) when one is given: the timer, clock, ids and
+    /// limiter stay this backend's.
+    pub fn deps_on(&self, host: impl Host + 'static, store: Option<Rc<dyn Store>>) -> crate::engine::Deps {
         crate::engine::Deps {
-            store: Box::new(self.store.clone()),
+            store: store.map_or_else(|| Box::new(self.store.clone()) as Box<dyn Store>, |s| Box::new(s)),
             timer: Box::new(self.timer.clone()),
             clock: Box::new(self.clock.clone()),
             host: Box::new(host),
