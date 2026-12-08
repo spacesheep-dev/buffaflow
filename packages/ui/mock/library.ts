@@ -98,8 +98,8 @@ export function extraRuns(now: number): MockRun[] {
   a.wait("approve", t0 + 18_400, { on: "answer", match: { name: "answer", where: { ask: "ask_7Q2" } }, timeout: "2d" }, t0 + 18_400 + 2 * 86400e3);
   const b = new Journal(runId(now - 12 * 60e3));
   const t1 = now - 12 * 60e3;
-  b.start(t1, extra.deploy, { repo: "aurelio-labs/graph-engine" });
-  b.step("tagged", t1, 10, {}, { repo: "aurelio-labs/graph-engine" }, ["wait_ci"]);
+  b.start(t1, extra.deploy, { repo: "spacesheep-dev/buffaflow" });
+  b.step("tagged", t1, 10, {}, { repo: "spacesheep-dev/buffaflow" }, ["wait_ci"]);
   b.started("wait_ci", t1 + 20, {});
   b.wait("wait_ci", t1 + 40, { on: "event", match: { name: "github.check.completed", where: { conclusion: "success" } }, timeout: "1h" }, t1 + 40 + 3600e3);
   return [
