@@ -107,6 +107,15 @@ async function libCheck(name: string, fn: () => Promise<void>): Promise<void> {
   skipped++;
   console.log(`- ${name}: skipped, no library`);
 }
+type AskNode = { id: string; type: string; label?: string; values?: Record<string, unknown> };
+/** How Waiting on you answers an ask on this node (as waiting.tsx's answerFormFor): its choices, a text box, or JSON. */
+const askHas = (node: AskNode | undefined, types: Array<{ name: string; outputs: Array<{ name: string; execution?: boolean; type?: string }> }>): "choices" | "text" | "json" => {
+  if (Array.isArray(node?.values?.choices) && node.values.choices.length > 0) return "choices";
+  const outs = types.find((t) => t.name === node?.type)?.outputs ?? [];
+  if (outs.some((o) => o.execution && !["then", "failed", "timeout"].includes(o.name))) return "choices";
+  const answer = outs.find((o) => o.name === "answer" && !o.execution);
+  return answer?.type && ["object", "array", "list"].includes(answer.type) ? "json" : "text";
+};
 /** The approval workflow's graph: from the library, or the seed's file where there is none. */
 const approvalGraph = async (): Promise<Graph | undefined> =>
   LIB ? (await eng.workflow("approval"))?.graph : (JSON.parse(readFileSync(join(here, "real", "approval.json"), "utf8")) as Graph);
@@ -409,12 +418,13 @@ await check("a run's status change is spoken (aria-live)", async () => {
 
 await check("an ask's choice, with the keyboard, answers it with {choice}, and the run goes on", async () => {
   // The first step waiting on a person's answer that isn't an unknown outcome (those send {decision}).
-  type V = { graph: { nodes: Array<{ id: string; label?: string }> }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
+  type V = { graph: { nodes: AskNode[] }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
+  const types = LIB ? ((await eng.nodeTypes().catch(() => undefined)) ?? []) : [];
   let found: { run: string; step: string; label: string } | undefined;
   const look = async () => {
     for (const r of (await eng.runs({ status: ["waiting"], limit: 200 }))) {
       const v = (await eng.run(r.run)) as unknown as V;
-      const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && x.waitingOn.match?.where?.step !== x.step);
+      const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && x.waitingOn.match?.where?.step !== x.step && askHas(v.graph.nodes.find((n) => n.id === x.node), types) === "choices");
       if (s) return (found = { run: r.run, step: s.step, label: v.graph.nodes.find((n) => n.id === s.node)?.label ?? s.node });
     }
     return undefined;
@@ -445,9 +455,44 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   }
 });
 
+await check("an ask with no choices is answered in its text box, keyboard only, as {answer}", async () => {
+  type V = { graph: { nodes: AskNode[] }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string; match?: { where?: Record<string, unknown> } } }> };
+  const types = LIB ? ((await eng.nodeTypes().catch(() => undefined)) ?? []) : [];
+  let found: { run: string; step: string; label: string } | undefined;
+  for (const r of (await eng.runs({ status: ["waiting"], limit: 200 }))) {
+    const v = (await eng.run(r.run)) as unknown as V;
+    const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && x.waitingOn.match?.where?.step !== x.step && askHas(v.graph.nodes.find((n) => n.id === x.node), types) === "text");
+    if (s) {
+      found = { run: r.run, step: s.step, label: v.graph.nodes.find((n) => n.id === s.node)?.label ?? s.node };
+      break;
+    }
+  }
+  if (!found) {
+    if (LIB) throw new Error("no run is waiting on an ask without choices");
+    console.log("  (the seed has no ask without choices: nothing to answer)");
+    return;
+  }
+  await go("#/waiting");
+  const card = q(".ap-ask").filter({ hasText: found.label }).first();
+  await card.waitFor({ timeout: 10000 });
+  if ((await card.locator(".choices .k-btn").count()) !== 1) throw new Error("the card shows buttons beside Send");
+  await tabTo(".ap-answer textarea", ".ap-ask", found.label);
+  await page.keyboard.type("Yes, post it");
+  await page.keyboard.press("Tab");
+  if (!(await focusIs(".ap-answer .k-btn.primary", ".ap-ask", found.label))) throw new Error("Tab from the text box doesn't reach Send");
+  await page.keyboard.press("Enter");
+  await until(`${found.step} to stop waiting`, async () => {
+    const v = (await eng.run(found!.run)) as unknown as V;
+    return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";
+  });
+  const events = (await eng.events(found.run)) as unknown as Array<{ type: string; signal?: { name: string; payload?: Record<string, unknown> } }>;
+  const sent = events.find((e) => e.type === "signal_received" && e.signal?.name === "answer")?.signal?.payload;
+  if (sent?.answer !== "Yes, post it" || "choice" in sent) throw new Error(`sent ${JSON.stringify(sent)}`);
+});
+
 await libCheck("Node types lists the engine's catalogue, flow types included", async () => {
   // one row per type; the section rows (an integration, a kind) are .ty-sec
-  const types = (await eng.nodeTypes()) ?? [];
+  const types = LIB ? ((await eng.nodeTypes().catch(() => undefined)) ?? []) : [];
   await go("#/node-types");
   await until(`${types.length} rows`, async () => (await count(".ty-list tbody tr:not(.ty-sec)")) === types.length);
   if (!(await text(".ty-list")).includes("flow.for_each")) throw new Error("no flow.for_each");
