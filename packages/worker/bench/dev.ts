@@ -6,8 +6,8 @@
 // limiter's cap (4 at once), against a host that answers at once (bench-host.ts). Prints a line a scenario and a `DEVBENCH {json}` line for each.
 // Cold start, on a new wrangler dev (so a new workerd, isolate and objects) each rep: the time from spawning it to
 // "Ready on" (wrangler's bundling plus workerd loading and compiling the script and any wasm), and the first run on
-// it, a 10-step chain, end to end; beside it the same chain once warm. Local only: Cloudflare's own cold start needs
-// a deploy.
+// it, a 10-step chain, end to end; beside it the same chain once warm. These runs are asked about every millisecond
+// (the others every 10). Local only: Cloudflare's own cold start needs a deploy.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -76,7 +76,13 @@ async function startDev(): Promise<Dev> {
   };
 }
 
-const once = async (base: string, scope: string, graph: unknown) => (await timed(base, scope, graph)).ms;
+const once = async (base: string, scope: string, graph: unknown, pollMs?: number) => (await timed(base, scope, graph, pollMs)).ms;
+/**
+ * The cold lines ask every millisecond. A 10-step run ends in 30 to 60 ms, and at the default 10 ms an engine whose
+ * run ends just after a look is charged a whole look more: wasm's first run read 70 ms against TypeScript's 45 when
+ * the runs themselves were 60 and 48.
+ */
+const COLD_POLL_MS = 1;
 
 
 if (cold > 0) {
@@ -86,8 +92,8 @@ if (cold > 0) {
   for (let rep = 0; rep < cold; rep++) {
     const dev = await startDev();
     ready.push(dev.readyMs);
-    first.push(await once(dev.base, `cold_${rep}`, linear(10)));
-    for (let i = 0; i < 3; i++) warm.push(await once(dev.base, `cold_${rep}_warm_${i}`, linear(10)));
+    first.push(await once(dev.base, `cold_${rep}`, linear(10), COLD_POLL_MS));
+    for (let i = 0; i < 3; i++) warm.push(await once(dev.base, `cold_${rep}_warm_${i}`, linear(10), COLD_POLL_MS));
     dev.stop();
     await sleep(500);
   }
