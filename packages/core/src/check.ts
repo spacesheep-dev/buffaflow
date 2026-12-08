@@ -80,7 +80,8 @@ export function isExecutionOutput(node: GraphNode, type: NodeTypeInfo | undefine
  * the outer type of the other ("list" and "list<number>").
  */
 export function typesFit(from: string | undefined, to: string | undefined): boolean {
-  const open = (t: string | undefined): t is undefined => t === undefined || t === "" || t === "any" || t === "json";
+  // a type the graph gives that isn't a string (a ref input's or a state field's `type: 5`) counts as no type
+  const open = (t: string | undefined): t is undefined => typeof t !== "string" || t === "" || t === "any" || t === "json";
   if (open(from) || open(to) || from === to) return true;
   const outer = (t: string) => t.split("<")[0]!;
   return (from === outer(from) || to === outer(to)) && outer(from) === outer(to);

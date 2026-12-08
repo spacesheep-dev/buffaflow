@@ -199,6 +199,12 @@ describe("refs: a {{ node.port }} in a text value", () => {
     expect(checkGraph(graph, types)).toEqual([{ node: "b", port: "a.out", severity: "warning", message: "b: {{ a.out }} has no wire, so it fills in empty" }]);
     expect(compile(graph, types).error).toBeUndefined();
   });
+  it("a ref input whose type isn't a string counts as no type, and doesn't throw", () => {
+    const node = n("b", "test.action", { values: { text: "{{ state.count }}" }, refInputs: [{ name: "state.count", type: 5 as unknown as string }] });
+    const graph = g([ev, n("a"), node], [w("ev.then", "a.run"), w("a.then", "b.run"), w("state.count", "b.state.count")], count);
+    expect(checkGraph(graph, types)).toEqual([]);
+    expect(compile(graph, types).error).toBeUndefined();
+  });
 });
 
 describe("type and port names are own keys, never Object.prototype's", () => {
