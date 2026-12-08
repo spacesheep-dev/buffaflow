@@ -1,7 +1,7 @@
 // Memory under load, on the Worker: the same soak as bench/soak.ts (see soak-lib.ts), against the real Worker in
 // `wrangler dev --local` (workerd), each run a Durable Object with its journal in SQLite on disk.
 //
-//   node bench/soak-worker.ts [--minutes 10] [--runs 2000] [--rate 400] [--no-write]
+//   node bench/soak-worker.ts [--api connect] [--minutes 10] [--runs 2000] [--rate 400] [--no-write]
 //
 // Heap is the Worker's isolate, read over workerd's inspector (Runtime.getHeapUsage) with no GC forced first:
 // HeapProfiler.collectGarbage gets no answer from workerd and holds up the calls after it. RSS is the workerd process. Nothing is deployed and no Cloudflare login is needed.
@@ -11,7 +11,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { arg, failed, soak, writeReport } from "./soak-lib.ts";
+import { arg, failed, longRun, soak, writeReport } from "./soak-lib.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workerDir = join(here, "../packages/worker");
@@ -19,6 +19,7 @@ const MINUTES = arg("minutes", 10);
 const RUNS = arg("runs", 2000);
 const RATE = arg("rate", 400);
 const WRITE = !process.argv.includes("--no-write");
+const CONNECT = process.argv[process.argv.indexOf("--api") + 1] === "connect" && process.argv.includes("--api");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const freePort = (): Promise<number> =>
@@ -149,6 +150,24 @@ await each(runs, 8, async (run) => {
   await res.arrayBuffer();
   if (res.status !== 200) throw new Error(`signal: ${res.status}`);
 });
+const waiting = async (run: string): Promise<void> => {
+  for (let i = 0; ((await (await fetch(`${base}/v1/runs/${run}`)).json()) as { index?: { status: string } }).index?.status !== "waiting"; i++) {
+    if (i > 200) throw new Error(`run ${run} didn't park`);
+    await sleep(50);
+  }
+};
+const slow = CONNECT
+  ? {
+      ...(await longRun(base, async () => {
+        const res = await post("/v1/runs", JSON.stringify({ scope: "soak", graph, input: { n: -1 } }));
+        const { run } = (await res.json()) as { run: string };
+        await waiting(run);
+        return run;
+      })),
+      readers: 4,
+      delayMs: 2,
+    }
+  : undefined;
 console.log(`${runs.length} runs parked on 127.0.0.1:${port} (workerd pid ${pid})`);
 
 const version = (() => {
@@ -159,8 +178,9 @@ const version = (() => {
   }
 })();
 const result = await soak({
-  target: "worker",
-  what: "The real Worker in `wrangler dev --local`: HTTP to a fetch handler, on to the Engine entrypoint, on to one Durable Object a run (its journal in SQLite on disk), with the host on the same Worker.",
+  target: CONNECT ? "worker-connect" : "worker",
+  ...(CONNECT ? { api: "connect" as const, slow } : {}),
+  what: "The real Worker in `wrangler dev --local`: " + (CONNECT ? "EngineService over Connect" : "HTTP") + " to a fetch handler, on to the Engine entrypoint, on to one Durable Object a run (its journal in SQLite on disk), with the host on the same Worker.",
   notes: [
     "Heap is the Worker's isolate (every run object, the index and the limiter share it), read over the inspector. No GC is forced first (workerd doesn't answer the inspector's call for one), so a sample includes garbage V8 hasn't collected yet and the line is a sawtooth: read its floor and the slope. RSS is the whole workerd process, SQLite's memory included.",
     "There is no cache of runs to evict here: a run object leaves memory when workerd evicts it, after about 10 s without a request. At this pace a run is touched every 5 s on average, so most of the objects stay in memory throughout.",
@@ -181,10 +201,11 @@ const doDir = join(state, "v3/do");
 const runObjects = existsSync(doDir)
   ? readdirSync(doDir).filter((d) => d.endsWith("-RunObject")).flatMap((d) => readdirSync(join(doDir, d))).filter((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite").length
   : -1;
+const started = runs.length + (slow ? 1 : 0);
 result.notes.push(
   runObjects < 0
     ? "Run objects on disk: not counted (workerd's state folder wasn't where expected)."
-    : `Run objects on disk at the end: ${runObjects.toLocaleString("en")} for ${runs.length.toLocaleString("en")} runs started, so ${(runObjects - runs.length).toLocaleString("en")} for ids nobody started (${(result.counts["a run that doesn't exist"] ?? 0).toLocaleString("en")} such touches).`,
+    : `Run objects on disk at the end: ${runObjects.toLocaleString("en")} for ${started.toLocaleString("en")} runs started${slow ? " (the slow readers' long run is one)" : ""}, so ${(runObjects - started).toLocaleString("en")} for ids nobody started (${(result.counts["a run that doesn't exist"] ?? 0).toLocaleString("en")} such touches).`,
 );
 console.log(result.notes[result.notes.length - 1]);
 stop();
