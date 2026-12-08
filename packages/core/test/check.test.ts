@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { checkGraph, compile, FLOW_PORTS, notAChoice, testNodeTypes, typeMismatch, typesFit, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
+import { checkGraph, compile, FLOW_PORTS, notAChoice, testNodeTypes, typeMismatch, typesFit, unwiredRef, type Graph, type GraphNode, type GraphWire, type HostFile, type NodeTypeInfo } from "../src/index.ts";
 
 const root = fileURLToPath(new URL("../../../testdata/graphs/", import.meta.url));
 const names = readdirSync(root).filter((f) => f.endsWith(".json") && !f.endsWith(".host.json")).map((f) => f.slice(0, -5)).sort();
@@ -243,10 +243,17 @@ describe("refs: a {{ node.port }} in a text value", () => {
     const graph = g([ev, n("p", "flow.parallel"), n("a"), n("b", "test.action", text(["a.out"]))], [w("ev.then", "p.run"), w("p.one", "a.run"), w("p.two", "b.run"), w("a.out", "b.a.out")]);
     expect(errors(graph, types).map((p) => p.message)).toEqual(["b: {{ a.out }} reads a, which doesn't run before b"]);
   });
-  it("a ref with no ref input warns that it fills in empty", () => {
+  it("a ref with no wire is an error, since it fills in empty, and compile still takes it; wired, it is clean", () => {
     const graph = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ a.out }}" } })], [w("ev.then", "a.run"), w("a.then", "b.run")]);
-    expect(checkGraph(graph, types)).toEqual([{ node: "b", port: "a.out", severity: "warning", message: "b: {{ a.out }} has no wire, so it fills in empty" }]);
+    const problems = checkGraph(graph, types);
+    expect(problems).toEqual([{ node: "b", port: "a.out", severity: "error", message: "b: {{ a.out }} has no wire, so it fills in empty" }]);
+    expect(problems.every(unwiredRef)).toBe(true);
     expect(compile(graph, types).error).toBeUndefined();
+    const wired = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ a.out }}" }, refInputs: [{ name: "a.out" }] })], [w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")]);
+    expect(checkGraph(wired, types)).toEqual([]);
+    // {{ port }} is the node's own input, not a ref: nothing to wire
+    const own = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ name }}" } })], [w("ev.then", "a.run"), w("a.then", "b.run")]);
+    expect(checkGraph(own, types).filter(unwiredRef)).toEqual([]);
   });
   it("a ref input whose type isn't a string counts as no type, and doesn't throw", () => {
     const node = n("b", "test.action", { values: { text: "{{ state.count }}" }, refInputs: [{ name: "state.count", type: 5 as unknown as string }] });

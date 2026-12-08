@@ -61,9 +61,14 @@ fn a_ref_checks_clean_when_its_source_runs_before_it_and_is_wired_in() {
 }
 
 #[test]
-fn a_ref_with_no_ref_input_warns_that_it_fills_in_empty() {
+fn a_ref_with_no_wire_is_an_error_that_compile_takes_and_wired_it_is_clean() {
     let graph = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ a.out }}" } }))], vec![w("ev.then", "a.run"), w("a.then", "b.run")]);
-    assert_eq!(both(&graph), (vec![("warning".into(), "a.out".into(), "b: {{ a.out }} has no wire, so it fills in empty".into())], None));
+    assert_eq!(both(&graph), (vec![("error".into(), "a.out".into(), "b: {{ a.out }} has no wire, so it fills in empty".into())], None));
+    let wired = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ a.out }}" }, "refInputs": [{ "name": "a.out" }] }))], vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")]);
+    assert_eq!(both(&wired), (vec![], None));
+    // {{ port }} is the node's own input, not a ref: nothing to wire
+    let own = g(vec![a("a"), n("b", "test.action", json!({ "values": { "text": "Hi {{ name }}" } }))], vec![w("ev.then", "a.run"), w("a.then", "b.run")]);
+    assert!(!both(&own).0.iter().any(|p| p.2.ends_with("fills in empty")), "{:?}", both(&own));
 }
 
 #[test]
@@ -85,7 +90,7 @@ fn a_nested_ref_to_a_node_that_isnt_there_is_a_problem() {
     let values = json!({ "body": { "title": "{{ a.out.title }}", "tags": ["{{ gone.out }}"] } });
     let wires = || vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")];
     let graph = g(vec![a("a"), n("b", "test.action", json!({ "values": values, "refInputs": [{ "name": "a.out" }] }))], wires());
-    assert_eq!(both(&graph), (vec![("warning".into(), "gone.out".into(), "b: {{ gone.out }} has no wire, so it fills in empty".into())], None));
+    assert_eq!(both(&graph), (vec![("error".into(), "gone.out".into(), "b: {{ gone.out }} has no wire, so it fills in empty".into())], None));
     let graph = g(vec![a("a"), n("b", "test.action", json!({ "values": values, "refInputs": [{ "name": "a.out" }, { "name": "gone.out" }] }))], wires());
     let (problems, compiled) = both(&graph);
     assert!(problems.contains(&("error".into(), "gone.out".into(), "b: {{ gone.out }} reads gone, which isn't in the graph".into())), "{problems:?}");

@@ -1,8 +1,9 @@
 //! Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
-//! rules (plan.rs), one for one and with the same words, but for two: two declared types that don't fit
+//! rules (plan.rs), one for one and with the same words, but for three: two declared types that don't fit
 //! (is_type_mismatch), and a typed value a "choice" port doesn't list (is_not_a_choice), refuse a save while compile
 //! lets them run, so a run already going, or a workflow saved before a host retyped a port or changed its choices,
-//! isn't failed by it. The warnings are what `compile` lets through but a person should see.
+//! isn't failed by it; and a {{ node.port }} with no wire into it (is_unwired_ref), which always fills in empty, so a
+//! save and a start by hand refuse it while a run that is triggered goes on as before. The warnings are what `compile` lets through but a person should see.
 //! A port of packages/core/src/check.ts. Pure, like `compile`.
 use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortChoiceFor, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
@@ -64,6 +65,12 @@ pub fn is_type_mismatch(p: &GraphProblem) -> bool {
 /// choices. TS's notAChoice.
 pub fn is_not_a_choice(p: &GraphProblem) -> bool {
     p.severity == "error" && p.message.contains(" takes one of its choices, not ")
+}
+
+/// An error of check_graph's that compile doesn't make: a {{ node.port }} in a text value with no wire into it, so it
+/// fills in empty. TS's unwiredRef.
+pub fn is_unwired_ref(p: &GraphProblem) -> bool {
+    p.severity == "error" && p.message.ends_with(" }} has no wire, so it fills in empty")
 }
 
 /// The port type whose `choices` are all it takes: a typed value must be one of them. A wire into it carries a string.
@@ -452,9 +459,10 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
         for (port, message) in ref_problems(p.id, p.node, sources) {
             out.err(message, Some(p.id), Some(&port), None);
         }
-        // A ref with no wire into it is never filled in: the engine gives it nothing.
+        // A ref with no wire into it is never filled in: the engine gives it nothing. Nobody means that, so it is an
+        // error here (compile lets it run: is_unwired_ref).
         for r in refs_in(p.node).iter().filter(|r| !p.data_in.iter().any(|d| d.0 == r.name)) {
-            out.warn(format!("{}: {{{{ {} }}}} has no wire, so it fills in empty", p.id, r.name), Some(p.id), Some(r.name), None);
+            out.err(format!("{}: {{{{ {} }}}} has no wire, so it fills in empty", p.id, r.name), Some(p.id), Some(r.name), None);
         }
     }
     // ---- what compile lets through ----

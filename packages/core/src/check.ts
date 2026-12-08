@@ -1,8 +1,9 @@
 // Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
 // rules (plan.ts), one for one and with the same words, so a graph has no error here exactly when `compile` takes it,
-// but for two: two declared types that don't fit (typeMismatch), and a typed value a "choice" port doesn't list
+// but for three: two declared types that don't fit (typeMismatch), and a typed value a "choice" port doesn't list
 // (notAChoice), refuse a save while compile lets them run, so a run already going, or a workflow saved before a host
-// retyped a port or changed its choices, isn't failed by it.
+// retyped a port or changed its choices, isn't failed by it; and a {{ node.port }} with no wire into it (unwiredRef),
+// which always fills in empty, so a save and a start by hand refuse it while a run that is triggered goes on as before.
 // The warnings are what `compile` lets through but a person should see: nodes nothing reaches, required inputs with
 // no value, ports a type doesn't have. Pure, like `compile`.
 import type { Graph, GraphNode, GraphProblem, GraphWire, Json, NodeKind, NodeTypeInfo, PortChoice, PortSpec } from "./contract.ts";
@@ -93,6 +94,9 @@ export const typeMismatch = (p: GraphProblem): boolean => p.severity === "error"
 
 /** An error of checkGraph's that compile doesn't make: a "choice" port holds a typed value that isn't one of its choices. */
 export const notAChoice = (p: GraphProblem): boolean => p.severity === "error" && / takes one of its choices, not /.test(p.message);
+
+/** An error of checkGraph's that compile doesn't make: a {{ node.port }} in a text value with no wire into it, so it fills in empty. */
+export const unwiredRef = (p: GraphProblem): boolean => p.severity === "error" && / \}\} has no wire, so it fills in empty$/.test(p.message);
 
 /** The port type whose `choices` are all it takes: a typed value must be one of them. A wire into it carries a string. */
 export const CHOICE = "choice";
@@ -413,9 +417,10 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
       },
     };
     for (const r of refProblems(p.node, sources)) err(r.message, { node: p.id, port: r.port });
-    // A ref with no wire into it is never filled in: the engine gives it nothing.
+    // A ref with no wire into it is never filled in: the engine gives it nothing. Nobody means that, so it is an
+    // error here (compile lets it run: unwiredRef).
     for (const ref of refsIn(p.node)) {
-      if (!p.dataIn.has(ref.name)) warn(`${p.id}: {{ ${ref.name} }} has no wire, so it fills in empty`, { node: p.id, port: ref.name });
+      if (!p.dataIn.has(ref.name)) err(`${p.id}: {{ ${ref.name} }} has no wire, so it fills in empty`, { node: p.id, port: ref.name });
     }
   }
 

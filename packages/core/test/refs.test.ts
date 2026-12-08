@@ -34,7 +34,7 @@ describe("refsIn", () => {
     expect(refWires(g)).toEqual([{ from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } }]);
     expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ gone.out }} has no wire, so it fills in empty"]);
     const said = { ...g, nodes: g.nodes.map((n) => (n.id === "b" ? { ...n, refInputs: [...n.refInputs!, { name: "gone.out" }] } : n)) };
-    expect(checkGraph(said, testNodeTypes()).filter((p) => p.severity === "error").map((p) => p.message)).toEqual(["b: {{ gone.out }} reads gone, which isn't in the graph"]);
+    expect(checkGraph(said, testNodeTypes()).filter((p) => p.severity === "error").map((p) => p.message)).toEqual(["b: {{ gone.out }} reads gone, which isn't in the graph", "b: {{ gone.out }} has no wire, so it fills in empty"]);
   });
 });
 
