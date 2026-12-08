@@ -4,6 +4,7 @@ use crate::contract::*;
 use crate::plan::{compile, downstream, Flow, NodeTypes, Plan};
 use crate::util::{is_blob_ref, rough_chars, Error, FastMap, FastSet, Obj, Result};
 use serde_json::Value;
+use std::borrow::Borrow;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -26,13 +27,22 @@ impl<K: Hash + Eq + Clone, V> Ordered<K, V> {
     pub fn is_empty(&self) -> bool {
         self.at.is_empty()
     }
-    pub fn has(&self, k: &K) -> bool {
+    pub fn has<Q: Hash + Eq + ?Sized>(&self, k: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
         self.at.contains_key(k)
     }
-    pub fn get(&self, k: &K) -> Option<&V> {
+    pub fn get<Q: Hash + Eq + ?Sized>(&self, k: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
         self.at.get(k).and_then(|i| self.slots[*i].as_ref()).map(|s| &s.1)
     }
-    pub fn get_mut(&mut self, k: &K) -> Option<&mut V> {
+    pub fn get_mut<Q: Hash + Eq + ?Sized>(&mut self, k: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+    {
         self.at.get(k).and_then(|i| self.slots[*i].as_mut()).map(|s| &mut s.1)
     }
     /// A new key goes last; a key already there keeps its place.
@@ -45,7 +55,10 @@ impl<K: Hash + Eq + Clone, V> Ordered<K, V> {
             }
         }
     }
-    pub fn remove(&mut self, k: &K) -> Option<V> {
+    pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, k: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+    {
         let i = self.at.remove(k)?;
         self.slots[i].take().map(|s| s.1)
     }
@@ -137,7 +150,6 @@ pub struct Step {
     pub resets: u32,
     pub input: Option<Stored>,
     pub outputs: Option<Stored>,
-    pub port: Option<String>,
     /// seq of the entry that last set it running: tells a current host answer from a stale one.
     pub run_seq: u64,
     pub started_at: f64,
@@ -384,7 +396,6 @@ impl RunState {
             resets: if self.reset_counts.is_empty() { 0 } else { self.reset_counts.get(&*id).copied().unwrap_or(0) },
             input: None,
             outputs: None,
-            port: None,
             run_seq: 0,
             started_at: 0.0,
             first_at: None,
@@ -409,12 +420,11 @@ impl RunState {
         Ok(i)
     }
 
-    fn close(&mut self, i: usize, phase: Phase, port: &str, next: &[String], at: f64) -> Result<()> {
+    fn close(&mut self, i: usize, phase: Phase, port: &str, next: &[impl AsRef<str>], at: f64) -> Result<()> {
         self.set_phase(i, phase);
         let plan = self.plan.clone();
         let (prefix, side, node) = {
             let s = self.step_mut(i);
-            s.port = Some(port.to_string());
             s.ended_at = Some(at);
             (s.wait, s.deadline, s.retry_at, s.resume) = (None, None, None, None);
             (s.target_scope().to_string(), s.side.clone(), &plan.nodes[s.plan].id)
@@ -424,7 +434,7 @@ impl RunState {
         let at_prefix = |id: &str| if prefix.is_empty() { id.to_string() } else { format!("{prefix}.{id}") };
         // Arrivals at Joins: a wire from this port into a Join that hasn't run.
         for w in raw.iter().filter(from_port) {
-            if w.side || plan.node(&w.to).and_then(|n| n.flow) != Some(Flow::Join) {
+            if w.side || w.to_node.and_then(|n| plan.nodes[n].flow) != Some(Flow::Join) {
                 continue;
             }
             let jid = at_prefix(&w.to);
@@ -437,7 +447,8 @@ impl RunState {
             self.joins.get_mut(&jid).expect("just set").ports.push(w.to_port.clone());
         }
         for id in next {
-            if self.by_id.contains_key(id.as_str()) {
+            let id = id.as_ref();
+            if self.by_id.contains_key(id) {
                 continue;
             }
             let mut step_side = side.clone();
@@ -587,7 +598,74 @@ pub fn apply(state: &mut Option<Box<RunState>>, e: &Entry, node_types: NodeTypes
     state.as_mut().ok_or_else(|| Error::Invalid("a journal must begin with run_started".into()))?.apply(e)
 }
 
+/// `apply` for an entry read from its line (`Line::parse`).
+pub fn apply_line(state: &mut Option<Box<RunState>>, line: Line, node_types: NodeTypes) -> Result<()> {
+    let body = match line.body {
+        LineBody::Other(body) => return apply(state, &Entry { seq: line.seq, at: line.at, body }, node_types),
+        body => body,
+    };
+    let st = state.as_mut().ok_or_else(|| Error::Invalid("a journal must begin with run_started".into()))?;
+    (st.seq, st.updated_at) = (line.seq, line.at);
+    match body {
+        LineBody::StepStarted(s) => st.step_started(line.seq, line.at, s.step.as_ref(), &s.input, s.attempt),
+        LineBody::StepDone(s) => st.step_done(line.seq, line.at, s.step.as_ref(), &s.outputs, s.port.as_ref(), &s.next),
+        LineBody::Other(_) => Ok(()),
+    }
+}
+
 impl RunState {
+    fn step_started(&mut self, seq: u64, at: f64, id: &str, input: &Rc<Value>, attempt: u32) -> Result<()> {
+        let st = self;
+        let i = match st.by_id.get(id).copied() {
+            Some(i) => {
+                st.set_phase(i, Phase::Running);
+                i
+            }
+            None => {
+                let seg = last_part(id);
+                let (mut side, mut pulled) = (None, false);
+                if seg.ends_with(']') {
+                    side = st.find(before_bracket(id)).and_then(|fe| fe.side.clone());
+                } else if st.plan.node(seg).and_then(|n| n.flow) == Some(Flow::Join) {
+                    side = st.joins.get(id).and_then(|j| j.side.clone());
+                } else {
+                    pulled = true;
+                }
+                st.mk_step(id, Phase::Running, side, pulled)?
+            }
+        };
+        if st.step(i).flow == Some(Flow::Join) {
+            let arrived = st.joins.remove(id).map(|j| j.ports);
+            let s = st.step_mut(i);
+            s.arrived = arrived.or(s.arrived.take()).or(Some(vec![]));
+        }
+        if st.step(i).iter && attempt == 1 {
+            if let Some(fe) = st.by_id.get(before_bracket(id)).copied() {
+                st.step_mut(fe).iter_started += 1;
+            }
+        }
+        let s = st.step_mut(i);
+        s.attempt = attempt;
+        s.input = Some(Stored::of(input, seq, false));
+        (s.run_seq, s.started_at, s.retry_at, s.wait, s.deadline) = (seq, at, None, None, None);
+        if s.first_seq.is_none() {
+            (s.first_seq, s.first_at) = (Some(seq), Some(at));
+            st.order.push(i);
+        }
+        st.step_mut(i).last_seq = Some(seq);
+        Ok(())
+    }
+
+    fn step_done(&mut self, seq: u64, at: f64, step: &str, outputs: &Rc<Value>, port: &str, next: &[impl AsRef<str>]) -> Result<()> {
+        let i = self.need(step)?;
+        let s = self.step_mut(i);
+        s.skipped |= s.phase == Phase::Asking;
+        s.outputs = Some(Stored::of(outputs, seq, true));
+        s.last_seq = Some(seq);
+        self.steps_done += 1;
+        self.close(i, Phase::Done, port, next, at)
+    }
+
     /// Any entry but run_started.
     pub fn apply(&mut self, e: &Entry) -> Result<()> {
         let st = self;
@@ -601,54 +679,8 @@ impl RunState {
         };
         match &e.body {
             Body::RunStarted { .. } => {}
-            Body::StepStarted { step: id, input, attempt, .. } => {
-                let i = match st.by_id.get(id.as_str()).copied() {
-                    Some(i) => {
-                        st.set_phase(i, Phase::Running);
-                        i
-                    }
-                    None => {
-                        let seg = last_part(id);
-                        let (mut side, mut pulled) = (None, false);
-                        if seg.ends_with(']') {
-                            side = st.find(before_bracket(id)).and_then(|fe| fe.side.clone());
-                        } else if st.plan.node(seg).and_then(|n| n.flow) == Some(Flow::Join) {
-                            side = st.joins.get(id).and_then(|j| j.side.clone());
-                        } else {
-                            pulled = true;
-                        }
-                        st.mk_step(id, Phase::Running, side, pulled)?
-                    }
-                };
-                if st.step(i).flow == Some(Flow::Join) {
-                    let arrived = st.joins.remove(id).map(|j| j.ports);
-                    let s = st.step_mut(i);
-                    s.arrived = arrived.or(s.arrived.take()).or(Some(vec![]));
-                }
-                if st.step(i).iter && *attempt == 1 {
-                    if let Some(fe) = st.by_id.get(before_bracket(id)).copied() {
-                        st.step_mut(fe).iter_started += 1;
-                    }
-                }
-                let s = st.step_mut(i);
-                s.attempt = *attempt;
-                s.input = Some(Stored::of(input, e.seq, false));
-                (s.run_seq, s.started_at, s.retry_at, s.wait, s.deadline) = (e.seq, e.at, None, None, None);
-                if s.first_seq.is_none() {
-                    (s.first_seq, s.first_at) = (Some(e.seq), Some(e.at));
-                    st.order.push(i);
-                }
-                st.step_mut(i).last_seq = Some(e.seq);
-            }
-            Body::StepDone { step, outputs, port, next } => {
-                let i = st.need(step)?;
-                let s = st.step_mut(i);
-                s.skipped |= s.phase == Phase::Asking;
-                s.outputs = Some(Stored::of(outputs, e.seq, true));
-                s.last_seq = Some(e.seq);
-                st.steps_done += 1;
-                st.close(i, Phase::Done, port, next, e.at)?;
-            }
+            Body::StepStarted { step, input, attempt, .. } => st.step_started(e.seq, e.at, step, input, *attempt)?,
+            Body::StepDone { step, outputs, port, next } => st.step_done(e.seq, e.at, step, outputs, port, next)?,
             Body::StepWaiting { step, wait, deadline } => {
                 let i = st.need(step)?;
                 st.set_phase(i, if st.step(i).phase == Phase::Asking { Phase::Asking } else { Phase::Waiting });
@@ -674,7 +706,7 @@ impl RunState {
                         st.step_mut(i).outputs = Some(Stored::Inline(Rc::new(serde_json::json!({ "error": message }))));
                         st.close(i, Phase::Failed, "failed", next, e.at)?;
                     }
-                    Then::RunFails { .. } => st.close(i, Phase::Failed, "", &[], e.at)?,
+                    Then::RunFails { .. } => st.close(i, Phase::Failed, "", &[] as &[&str], e.at)?,
                 }
             }
             Body::SignalReceived { signal } => {
@@ -709,7 +741,7 @@ impl RunState {
                     let i = st.need(step)?;
                     let s = st.step_mut(i);
                     s.budget_base = s.attempt;
-                    (s.error, s.outputs, s.port, s.input, s.wait, s.deadline, s.retry_at, s.resume, s.ended_at) = (None, None, None, None, None, None, None, None, None);
+                    (s.error, s.outputs, s.input, s.wait, s.deadline, s.retry_at, s.resume, s.ended_at) = (None, None, None, None, None, None, None, None);
                     s.skipped = false;
                     s.last_seq = Some(e.seq);
                     st.set_phase(i, Phase::Ready);

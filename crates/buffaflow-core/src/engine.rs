@@ -211,11 +211,21 @@ impl Engine {
         let host = &self.d.host;
         let mut seq = after;
         while seq < last {
-            let page = self.d.store.read(run, seq, Some(2000))?;
-            let Some(end) = page.last() else { break };
-            seq = end.seq;
-            for e in &page {
-                apply(st, e, &|name| host.node_type(name))?;
+            let from = seq;
+            // Straight from the store's lines into the state when it keeps lines; else entry by entry.
+            let by_line = self.d.store.read_lines(run, seq, 2000, &mut |line| {
+                let line = Line::parse(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))?;
+                seq = line.seq;
+                apply_line(st, line, &|name| host.node_type(name))
+            })?;
+            if !by_line {
+                for e in &self.d.store.read(run, seq, Some(2000))? {
+                    seq = e.seq;
+                    apply(st, e, &|name| host.node_type(name))?;
+                }
+            }
+            if seq == from {
+                break;
             }
         }
         Ok(())
@@ -255,7 +265,7 @@ impl Engine {
     // ---------- transactions ----------
 
     fn take_runtime(&mut self, run: &str) -> Runtime {
-        self.runtimes.remove(&run.to_string()).unwrap_or_default()
+        self.runtimes.remove(run).unwrap_or_default()
     }
     fn keep_runtime(&mut self, run: &str, rt: Runtime) {
         self.runtimes.set(run.to_string(), rt);
@@ -463,7 +473,7 @@ impl Engine {
             batch.iter().try_for_each(|(call, res)| eng.handle_result(ctx, &call.step, call.run_seq, res))
         });
         // Only now are these calls no longer in flight: a wake that ran meanwhile must not call the host again.
-        if let Some(rt) = self.runtimes.get_mut(&run.to_string()) {
+        if let Some(rt) = self.runtimes.get_mut(run) {
             for (call, _) in batch {
                 if rt.inflight.get(&call.step).is_some_and(|f| f.1 == call.id) {
                     rt.inflight.remove(&call.step);
@@ -689,7 +699,7 @@ impl Engine {
         let p = &plan.nodes[node];
         let mut out = Resolved::default();
         let graph = ctx.st.graph.clone();
-        let values = graph["nodes"][node].get("values").and_then(Value::as_object);
+        let values = field(&graph["nodes"][node], "values").and_then(Value::as_object);
         let mut input = values.cloned().unwrap_or_default();
         for (port, wires) in &p.data_in {
             let mut found = false;
@@ -1274,7 +1284,7 @@ impl Engine {
         self.keep_runtime(run, rt);
         self.release(&scope, held.as_slice());
         let res = self.transact(run, false, &mut |eng, ctx| ctx.map_or(Ok(()), |ctx| eng.handle_result(ctx, step, run_seq, &result)));
-        if let Some(rt) = self.runtimes.get_mut(&run.to_string()) {
+        if let Some(rt) = self.runtimes.get_mut(run) {
             if rt.inflight.get(step).is_some_and(|f| f.0 == run_seq) {
                 rt.inflight.remove(step);
             }

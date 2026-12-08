@@ -299,6 +299,15 @@ pub fn contains(payload: Option<&Value>, wher: Option<&Value>) -> bool {
     }
 }
 
+/// `v[key]` of an object with few keys (a node, a wire), by walking them: cheaper than hashing the key.
+pub fn field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    let o = v.as_object()?;
+    if o.len() > 8 {
+        return o.get(key);
+    }
+    o.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
 pub fn is_blob_ref(v: &Value) -> bool {
     let Value::Object(o) = v else { return false };
     o.len() == 2 && o.get("bytes").is_some_and(Value::is_number) && o.get("blob").and_then(Value::as_str).is_some_and(|b| b.starts_with("sha256:"))

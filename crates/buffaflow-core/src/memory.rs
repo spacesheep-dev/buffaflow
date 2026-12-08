@@ -61,6 +61,12 @@ impl Store for MemoryStore {
         let page = lines.iter().skip(after_seq as usize).take(limit.unwrap_or(usize::MAX));
         page.map(|line| serde_json::from_str(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))).collect()
     }
+    fn read_lines(&self, run: &str, after_seq: u64, limit: usize, each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
+        let journals = self.journals.borrow();
+        let lines = journals.get(run).map_or(&[][..], Vec::as_slice);
+        lines.iter().skip(after_seq as usize).take(limit).try_for_each(|line| each(line))?;
+        Ok(true)
+    }
     fn last_seq(&self, run: &str) -> Result<u64> {
         Ok(self.journals.borrow().get(run).map_or(0, Vec::len) as u64)
     }
@@ -177,6 +183,9 @@ impl<T: Store> Store for Rc<T> {
     }
     fn read(&self, run: &str, after_seq: u64, limit: Option<usize>) -> Result<Vec<Entry>> {
         (**self).read(run, after_seq, limit)
+    }
+    fn read_lines(&self, run: &str, after_seq: u64, limit: usize, each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
+        (**self).read_lines(run, after_seq, limit, each)
     }
     fn last_seq(&self, run: &str) -> Result<u64> {
         (**self).last_seq(run)
