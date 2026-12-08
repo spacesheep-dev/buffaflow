@@ -6,6 +6,7 @@
 // Without --base it starts the mock server on a free port. The states come from the mock's /x/<flags>/ paths,
 // "offline" from cutting the browser's network after a first visit filled the cache.
 import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -32,7 +33,14 @@ const W = REAL
   : { release: "Release notes", invoice: "Invoice totals", onboard: "Onboard new member", triage: "Triage new issue" };
 let mock: ReturnType<typeof spawn> | undefined;
 if (!base) {
-  const port = 8900 + Math.floor(Math.random() * 90);
+  // a port the OS says is free: a random one in a fixed range can land on another dev server, and the stills then
+  // show that server's page
+  const port = await new Promise<number>((ok) => {
+    const probe = createServer().listen(0, () => {
+      const p = (probe.address() as AddressInfo).port;
+      probe.close(() => ok(p));
+    });
+  });
   mock = spawn(process.execPath, [join(here, "..", "mock", "server.ts"), "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ok) => mock!.stdout!.once("data", () => ok()));
   base = `http://localhost:${port}`;

@@ -352,7 +352,7 @@ await check("Waiting on you shows each waiting step with its timer", async () =>
   await go("#/waiting");
   await until("cards", async () => (await count(".ap-ask")) >= waiting && (await count(".ap-ask")) > 0);
   if (!/(Wakes|Times out) in/.test(await text(".ap-ask .timer"))) throw new Error(`timer says "${await text(".ap-ask .timer")}"`);
-  const nav = await text(".ap-rail [aria-current]");
+  const nav = await text(".ap-rail a[aria-current]");
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
 });
 
@@ -445,13 +445,13 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
 await libCheck("Node types lists the engine's catalogue, flow types included", async () => {
   const types = (await eng.nodeTypes()) ?? [];
   await go("#/node-types");
-  await until(`${types.length} rows`, async () => (await count(".nt-tbl .tr:not(.th)")) === types.length);
-  if (!(await text(".nt-tbl")).includes("flow.for_each")) throw new Error("no flow.for_each");
+  await until(`${types.length} rows`, async () => (await count(".ty-list tbody tr")) === types.length);
+  if (!(await text(".ty-list")).includes("flow.for_each")) throw new Error("no flow.for_each");
 });
 
 await libCheck("Settings shows the limits and telemetry, and no secret", async () => {
   await go("#/settings");
-  await until("the sections", async () => (await count(".panel-sec")) >= 2);
+  await until("the sections", async () => (await count(".se-sec")) >= 2);
   const all = await text(".pbody");
   if (/OTEL_EXPORTER_OTLP_HEADERS=|authorization|api[-_]?key/i.test(all)) throw new Error("a secret is on the page");
 });
