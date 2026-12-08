@@ -26,8 +26,6 @@ export interface EngineRoutesOptions {
 /** Most bytes a message may be, by kind: the /v1 routes' limits. Past it the call is refused, resource_exhausted. */
 const READ = { start: { readMaxBytes: BODY_MAX.start }, signal: { readMaxBytes: BODY_MAX.signal }, change: { readMaxBytes: BODY_MAX.change } };
 
-const sleepers = new WeakMap<object, ReturnType<typeof setTimeout>>();
-
 /** EngineService's routes for a ConnectRouter: `engineRoutes(engine)(router)`, or as `routes` to an adapter. */
 export function engineRoutes(api: EngineCalls, options: EngineRoutesOptions = {}): (router: ConnectRouter) => void {
   const pingMs = options.pingMs ?? 15_000;
@@ -44,6 +42,7 @@ export function engineRoutes(api: EngineCalls, options: EngineRoutesOptions = {}
 
   return (router) => {
     router.rpc(m.startRun, call(async (req, ctx) => {
+      if (!req.graph) throw new EngineError("invalid", "graph: is required");
       const body = startFromProto(req);
       const start = startRequest(body.scope ? body : { ...body, scope: undefined }, options.defaultScope);
       // The caller's W3C trace context, from the message or the traceparent header (a malformed header is ignored).
@@ -107,13 +106,17 @@ export function engineRoutes(api: EngineCalls, options: EngineRoutesOptions = {}
       const entries = api.watchRun(req.run, req.afterSeq || undefined)[Symbol.asyncIterator]();
       const gone = new Promise<"gone">((go) => ctx.signal.addEventListener("abort", () => go("gone"), { once: true }));
       let next: Promise<IteratorResult<JournalEntry>> | undefined;
-      const key = {};
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = (): void => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+      };
       try {
         while (!ctx.signal.aborted) {
           next ??= entries.next();
-          const quiet = new Promise<"quiet">((go) => sleepers.set(key, setTimeout(() => go("quiet"), pingMs)));
+          const quiet = new Promise<"quiet">((go) => void (timer = setTimeout(() => go("quiet"), pingMs)));
           const got = await Promise.race([next, quiet, gone]);
-          clearTimeout(sleepers.get(key));
+          stop();
           if (got === "gone") return;
           if (got === "quiet") {
             yield create(WatchRunResponseSchema);
@@ -126,7 +129,7 @@ export function engineRoutes(api: EngineCalls, options: EngineRoutesOptions = {}
       } catch (err) {
         throw connectError(err);
       } finally {
-        clearTimeout(sleepers.get(key));
+        stop();
         // The reader left, or the run ended: leave the engine's watch. Not awaited: a next() still waiting for an
         // entry would hold it.
         next?.catch(() => {});

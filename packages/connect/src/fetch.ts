@@ -26,6 +26,9 @@ export function fetchTransport(to: { fetch(req: Request): Promise<Response> | Re
   return createConnectTransport({
     baseUrl: options.baseUrl ?? "https://engine",
     useBinaryFormat: !options.json,
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => to.fetch(input instanceof Request ? input : new Request(input, init))) as typeof fetch,
+    // Only what a call is made of: the browser options connect-web adds (redirect: "error", mode, credentials) are
+    // refused by workerd and mean nothing to a binding.
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
+      to.fetch(input instanceof Request ? input : new Request(input, { method: init?.method, headers: init?.headers, body: init?.body, signal: init?.signal }))) as typeof fetch,
   });
 }
