@@ -4,6 +4,8 @@
    so screens not yet rebuilt still take the new colours. */
 .ge {
   container-type: inline-size;
+  /* the brand: the buffalo's colours (stand-ins until the brand kit lands), used only by the bar and the mark */
+  --bf-brand-ink: #3d2416; --bf-brand-hide: #9a6a40; --bf-brand-cream: #f3e6d0;
   --brand-ink: #1a1a1f; --brand-ground: #ffffff; --brand-accent: #5a5ae6; --brand-on-accent: #ffffff;
   --brand-surface: #ffffff; --brand-on-surface: #1a1a1f; --brand-muted: #6b6b78; --brand-tint: #eeeefd;
   --ok: #1f7a4d; --ok-tint: #f0faf4; --bad: #b4453a; --bad-tint: #fbefed; --wait: #93600c; --wait-tint: #fdf3d8;
@@ -32,7 +34,8 @@
 
 /* the standalone app's own bar: the buffalo and the word (inside Spacesheep, its chrome stands here instead) */
 .bf-bar { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line-soft); background: var(--brand-surface); }
-.bf-bar img { width: 28px; height: 28px; image-rendering: pixelated; }
+.bf-mark { display: inline-flex; align-items: center; gap: 10px; }
+.bf-mark img { width: 28px; height: 28px; image-rendering: pixelated; }
 .bf-word { font: 800 18px/1 var(--font-body); letter-spacing: -0.02em; color: var(--brand-ink); }
 .bf-crumb { color: var(--brand-muted); font-size: 15px; }
 

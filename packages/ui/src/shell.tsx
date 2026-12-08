@@ -5,7 +5,7 @@ import type { Client } from "./api.ts";
 import { App } from "./app.tsx";
 import { NodeTypesPage, SettingsPage } from "./catalogue.tsx";
 import { useLoad } from "./library.tsx";
-import buffaloSvg from "./assets/buffalo-icon.svg?raw";
+import { BrandMark, useFavicon } from "./brand.tsx";
 import { WaitingPage } from "./waiting.tsx";
 import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 
@@ -55,8 +55,6 @@ const NAV: Array<{ page: Route["page"]; href: string; label: string; icon: preac
   { page: "node-types", href: "#/node-types", label: "Types", icon: RAIL_ICONS.types, key: "4" },
   { page: "settings", href: "#/settings", label: "Settings", icon: RAIL_ICONS.settings, key: "5" },
 ];
-
-const BUFFALO = `data:image/svg+xml,${encodeURIComponent(buffaloSvg)}`;
 
 export interface ShellProps {
   client: Client;
@@ -152,13 +150,13 @@ export function Shell({ client, theme, phone, bar = true }: ShellProps) {
     // the runs screen keeps its state as the run changes (it follows `run`): only a new workflow filter remounts it
   }, [JSON.stringify(route), theme, phone, client, types.data]);
 
+  if (bar) useFavicon();
   const label = nav.find((n) => n.page === section)?.label ?? "Runs";
   return (
     <div class={`ge shell bf${phone ? " phone" : ""}`} data-theme={theme}>
       {bar && (
         <header class="bf-bar">
-          <img src={BUFFALO} alt="" />
-          <span class="bf-word">Buffaflow</span>
+          <BrandMark />
           <span class="bf-crumb">{label}</span>
         </header>
       )}
