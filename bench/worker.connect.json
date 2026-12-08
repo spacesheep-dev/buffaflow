@@ -1,0 +1,52 @@
+{
+  "at": "2026-12-08T00:58:03.620Z",
+  "commit": "84ae271",
+  "label": "",
+  "rows": [
+    {
+      "name": "linear 1,000",
+      "hostSteps": 1000,
+      "reps": 5,
+      "ms": 900,
+      "stepsPerSec": 1111,
+      "usPerStep": 900,
+      "hostUs": 505,
+      "limiterUs": 303,
+      "indexUs": 6,
+      "hostCalls": 1000,
+      "limiterCalls": 1000,
+      "indexCalls": 2,
+      "entries": 2004
+    },
+    {
+      "name": "for_each 1,000",
+      "hostSteps": 1000,
+      "reps": 5,
+      "ms": 869,
+      "stepsPerSec": 1151,
+      "usPerStep": 869,
+      "hostUs": 470,
+      "limiterUs": 307,
+      "indexUs": 3,
+      "hostCalls": 1000,
+      "limiterCalls": 1001,
+      "indexCalls": 2,
+      "entries": 4006
+    },
+    {
+      "name": "for_each 1,000, concurrency 20",
+      "hostSteps": 1000,
+      "reps": 5,
+      "ms": 703,
+      "stepsPerSec": 1422,
+      "usPerStep": 703,
+      "hostUs": 4444,
+      "limiterUs": 606,
+      "indexUs": 9,
+      "hostCalls": 1000,
+      "limiterCalls": 1001,
+      "indexCalls": 2,
+      "entries": 4006
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+# Bench-only config, as wrangler.toml but with HOST_PROTOCOL = "connect": the engine calls the host's HostService over
+# Connect through the HOST binding's fetch, instead of Workers RPC. `node bench/worker.ts --host connect`.
+# LIMITS is the Worker's default except perMinute, which would hold a 1,000-step run to 300 steps a minute.
+name = "graph-engine-bench"
+main = "bench-worker.ts"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "HOST"
+service = "graph-engine-bench"
+entrypoint = "BenchSteps"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine-bench"
+entrypoint = "Engine"
+
+[[durable_objects.bindings]]
+name = "RUN"
+class_name = "RunObject"
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
+
+[vars]
+LIMITS = '{"*": {"concurrent": 20}}'
+RESUME_AFTER_MS = "10000"
+# For the big-run bench only: lets it abort a run object (testAbort) to time a resume.
+ALLOW_TEST_CLOCK = "1"
+HOST_PROTOCOL = "connect"

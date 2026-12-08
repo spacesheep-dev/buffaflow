@@ -1,5 +1,6 @@
 // The Worker the bench runs: the real one, plus a host that answers every step at once.
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { fetchHandler, hostRoutes } from "@graph-engine/connect";
 import type { NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
 export * from "../src/index.ts";
 export { default } from "../src/index.ts";
@@ -13,6 +14,11 @@ const TYPES: Record<string, NodeTypeInfo> = {
 };
 
 export class BenchSteps extends WorkerEntrypoint {
+  /** The same host as HostService over Connect, for the bench with HOST_PROTOCOL = "connect" (wrangler.connect-host.toml). */
+  override async fetch(req: Request): Promise<Response> {
+    const res = fetchHandler(hostRoutes({ runStep: (r) => this.run(r), nodeTypes: (names) => this.nodeTypes(names) }))(req);
+    return res ?? new Response("not found", { status: 404 });
+  }
   async nodeTypes(names: string[]): Promise<NodeTypeInfo[]> {
     return names.map((n) => TYPES[n]).filter((t): t is NodeTypeInfo => t !== undefined);
   }

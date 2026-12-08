@@ -1,9 +1,9 @@
 # Benchmarks
 
-Written by `node bench/run.ts` on 2026-12-08 00:45 UTC. Median and p95 over each task's samples (n).
+Written by `node bench/run.ts` on 2026-12-08 00:58 UTC. Median and p95 over each task's samples (n).
 
 - Machine: Apple M4 Max × 16, 128 GB, Node v26.12.1
-- Bench: `1045f37` (gecore-names); core: `1045f37` (gecore-names)
+- Bench: `84ae271` (gecore-names); core: `84ae271` (gecore-names)
 - Power: AC Power
 - Host: a stand-in that answers each step at once, so these are the engine's and the store's costs alone.
 
@@ -11,27 +11,27 @@ Written by `node bench/run.ts` on 2026-12-08 00:45 UTC. Median and p95 over each
 
 | Metric | memory median | memory p95 | sqlite median | sqlite p95 | n | Notes |
 |---|--:|--:|--:|--:|--:|---|
-| linear 1,000: run time (ms) | 5.43 | 7.15 | 46.8 | 52.2 | 30 |  |
-| linear 1,000: steps/s (steps/s) | 184,204 | 139,949 | 21,392 | 19,192 | 30 | 1001 step_done (flow steps too); p95 = rate at the p95 run time |
-| linear 1,000: host steps/s (steps/s) | 184,020 | 139,809 | 21,370 | 19,173 | 30 | 1000 host calls |
+| linear 1,000: run time (ms) | 5.71 | 6.88 | 46.3 | 87.2 | 30 |  |
+| linear 1,000: steps/s (steps/s) | 175,424 | 145,517 | 21,599 | 11,478 | 30 | 1001 step_done (flow steps too); p95 = rate at the p95 run time |
+| linear 1,000: host steps/s (steps/s) | 175,249 | 145,372 | 21,577 | 11,466 | 30 | 1000 host calls |
 | linear 1,000: journal bytes/step (B) | 395 | 395 | 395 | 395 | 1 | 2004 entries, 1001 steps done, 395384 B exported |
 | linear 1,000: journal bytes/step without run_started (B) | 269 | 269 | 269 | 269 | 1 | run_started (the pinned graph) is 125862 B |
 | linear 1,000: disk bytes/step (B) | – | – | 606 | 606 | 1 | db file after a WAL checkpoint |
-| for_each 10,000: run time (ms) | 67.9 | 79.2 | 506 | 549 | 15 |  |
-| for_each 10,000: steps/s (steps/s) | 294,631 | 252,615 | 39,501 | 36,412 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
-| for_each 10,000: host steps/s (steps/s) | 147,301 | 126,295 | 19,748 | 18,204 | 15 | 10000 host calls |
+| for_each 10,000: run time (ms) | 74.9 | 88.4 | 506 | 521 | 15 |  |
+| for_each 10,000: steps/s (steps/s) | 267,157 | 226,214 | 39,499 | 38,386 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
+| for_each 10,000: host steps/s (steps/s) | 133,565 | 113,096 | 19,748 | 19,191 | 15 | 10000 host calls |
 | for_each 10,000: journal bytes/step (B) | 312 | 312 | 312 | 312 | 1 | 40006 entries, 20002 steps done, 6237190 B exported |
 | for_each 10,000: journal bytes/step without run_started (B) | 312 | 312 | 312 | 312 | 1 | run_started (the pinned graph) is 774 B |
 | for_each 10,000: disk bytes/step (B) | – | – | 455 | 455 | 1 | db file after a WAL checkpoint |
-| for_each 10,000, concurrency 100: run time (ms) | 56.2 | 63.7 | 135 | 222 | 15 |  |
-| for_each 10,000, concurrency 100: steps/s (steps/s) | 355,896 | 314,114 | 148,662 | 90,257 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
-| for_each 10,000, concurrency 100: host steps/s (steps/s) | 177,930 | 157,041 | 74,323 | 45,124 | 15 | 10000 host calls |
+| for_each 10,000, concurrency 100: run time (ms) | 54.2 | 63.8 | 129 | 138 | 15 |  |
+| for_each 10,000, concurrency 100: steps/s (steps/s) | 369,355 | 313,463 | 154,970 | 144,492 | 15 | 20002 step_done (flow steps too); p95 = rate at the p95 run time |
+| for_each 10,000, concurrency 100: host steps/s (steps/s) | 184,659 | 156,716 | 77,477 | 72,239 | 15 | 10000 host calls |
 | for_each 10,000, concurrency 100: journal bytes/step (B) | 312 | 312 | 312 | 312 | 1 | 40006 entries, 20002 steps done, 6237211 B exported |
 | for_each 10,000, concurrency 100: journal bytes/step without run_started (B) | 312 | 312 | 312 | 312 | 1 | run_started (the pinned graph) is 795 B |
 | for_each 10,000, concurrency 100: disk bytes/step (B) | – | – | 455 | 455 | 1 | db file after a WAL checkpoint |
-| resume 10,001-entry run: new engine, wake (ms) | 17.3 | 22.7 | 18.6 | 21.6 | 30 | 10001 entries |
-| resume 10,001-entry run: reopen file, new engine, wake (ms) | – | – | 20.1 | 21.0 | 30 | 10001 entries |
-| waiting run: heap bytes/run (B) | 62 | 3,434 | 2,075 | 2,142 | 10 | 1000 runs parked per sample; store + engine, after GC |
+| resume 10,001-entry run: new engine, wake (ms) | 17.7 | 23.2 | 18.8 | 22.8 | 30 | 10001 entries |
+| resume 10,001-entry run: reopen file, new engine, wake (ms) | – | – | 19.5 | 22.6 | 30 | 10001 entries |
+| waiting run: heap bytes/run (B) | 3,304 | 3,440 | 2,070 | 2,207 | 10 | 1000 runs parked per sample; store + engine, after GC |
 | waiting run: journal bytes/run (B) | 1,024 | 1,024 | 1,024 | 1,024 | 10 | export JSONL |
 | waiting run: disk bytes/run (B) | – | – | 1,962 | 1,962 | 10 | db file growth, WAL checkpointed |
 
@@ -45,13 +45,23 @@ Written by `node bench/run.ts` on 2026-12-08 00:45 UTC. Median and p95 over each
 <!-- worker:start -->
 ## Worker (Durable Objects, in workerd)
 
-Written by `node bench/worker.ts` on 2026-12-07 15:14 UTC at `73a8be0` (one limiter call a step, index pushes every 250 ms). Median of 5 runs after one warm-up run.
+Written by `node bench/worker.ts` on 2026-12-08 00:57 UTC at `84ae271` (at gecore-names, host over Workers RPC). Median of 5 runs after one warm-up run.
 
 | Run | run time (ms) | host steps/s | per step (µs) | waiting on HOST (µs) | waiting on the limiter (µs) | index pushes (µs) | host / limiter / index calls |
 |---|--:|--:|--:|--:|--:|--:|---|
-| linear 1,000 | 622 | 1,608 | 622 | 257 | 273 | 5 | 1,000 / 1,001 / 2 |
-| for_each 1,000 | 601 | 1,664 | 601 | 254 | 260 | 3 | 1,000 / 1,001 / 2 |
-| for_each 1,000, concurrency 20 | 414 | 2,415 | 414 | 1,435 | 354 | 4 | 1,000 / 1,001 / 2 |
+| linear 1,000 | 635 | 1,575 | 635 | 266 | 274 | 5 | 1,000 / 1,000 / 2 |
+| for_each 1,000 | 647 | 1,546 | 647 | 235 | 297 | 3 | 1,000 / 1,001 / 2 |
+| for_each 1,000, concurrency 20 | 456 | 2,193 | 456 | 1,586 | 397 | 5 | 1,000 / 1,001 / 2 |
+
+### The host over Connect (`HOST_PROTOCOL = "connect"`)
+
+Written by `node bench/worker.ts --host connect` on 2026-12-08 00:58 UTC at `84ae271`. Median of 5 runs after one warm-up run. The same runs; each step is a RunStep call to the host's HostService (binary), through the same binding's fetch.
+
+| Run | run time (ms) | host steps/s | per step (µs) | waiting on HOST (µs) | waiting on the limiter (µs) | index pushes (µs) | host / limiter / index calls |
+|---|--:|--:|--:|--:|--:|--:|---|
+| linear 1,000 | 900 | 1,111 | 900 | 505 | 303 | 6 | 1,000 / 1,000 / 2 |
+| for_each 1,000 | 869 | 1,151 | 869 | 470 | 307 | 3 | 1,000 / 1,001 / 2 |
+| for_each 1,000, concurrency 20 | 703 | 1,422 | 703 | 4,444 | 606 | 9 | 1,000 / 1,001 / 2 |
 
 Baseline at `dbb3ddc` (before any Worker speed work):
 
