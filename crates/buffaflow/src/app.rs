@@ -78,6 +78,10 @@ pub struct App {
     pub engine: Engine,
     pub store: SqliteStore,
     pub timer: Rc<SqliteTimer>,
+    /// The runs this process drives (sqlite::Leases).
+    pub leases: sqlite::Leases,
+    /// `dev`: a run's lease is given back as soon as it has no host call out, so a command can take the run.
+    lend: bool,
     pub host: Rc<HttpHost>,
     pub db: String,
     appended: Rc<RefCell<Vec<(String, Vec<Entry>)>>>,
@@ -240,6 +244,8 @@ impl App {
         let options = Options { on_append: Some(Box::new(move |run, entries| sink.borrow_mut().push((run.to_string(), entries.to_vec())))), ..Default::default() };
         Ok(App {
             engine: Engine::new(deps, options),
+            leases: sqlite::Leases::new(conn.clone()),
+            lend: false,
             store: SqliteStore(conn),
             timer,
             host,
@@ -261,6 +267,7 @@ impl App {
     /// only known once it has started.
     pub fn start_printing(&mut self, req: StartRequest, follow: bool) -> Result<Started> {
         let started = self.engine.start(req)?;
+        let _ = self.leases.take(&started.run);
         if follow {
             self.printing = Printing::Run(started.run.clone());
         }
@@ -328,8 +335,15 @@ impl App {
                 if let Some(n) = self.host.out.borrow_mut().get_mut(&a.run) {
                     *n = n.saturating_sub(1);
                 }
-                if let Err(e) = self.engine.answer(&a.run, &a.step, a.run_seq, a.result) {
-                    eprintln!("buffaflow: {}: {e}", a.run);
+                // An answer for a run this process no longer drives (its lease ran out while it stood still, and
+                // another process took the run) is dropped: that process has sent the step again.
+                match self.own(&a.run) {
+                    Ok(()) => {
+                        if let Err(e) = self.engine.answer(&a.run, &a.step, a.run_seq, a.result) {
+                            eprintln!("buffaflow: {}: {e}", a.run);
+                        }
+                    }
+                    Err(e) => eprintln!("buffaflow: {}'s answer for {} dropped: {e}", a.step, a.run),
                 }
             }
             Msg::Http(req, to) => {
@@ -338,23 +352,51 @@ impl App {
             }
         }
         self.flush();
+        self.lend_quiet();
     }
 
-    /// Wait up to `ms` for something to come in, and take it.
+    /// Take the run's lease before changing it, or say who drives it.
+    pub fn own(&mut self, run: &str) -> Result<()> {
+        match self.leases.take(run)? {
+            Ok(()) => Ok(()),
+            Err(owner) => Err(Error::Conflict(format!("{run} is being driven by another process (pid {}): send this to it (buffaflow dev's API), or try again when the run is quiet", owner.split(':').next().unwrap_or("?")))),
+        }
+    }
+    /// `dev`: give back the lease of every run with no host call out.
+    fn lend_quiet(&mut self) {
+        if !self.lend {
+            return;
+        }
+        for run in self.leases.held() {
+            if self.host.out.borrow().get(&run).copied().unwrap_or(0) == 0 {
+                self.leases.give_back(&run);
+            }
+        }
+    }
+
+    /// Wait up to `ms` for something to come in, and take it. Never longer than a lease may go without renewing.
     fn wait(&mut self, ms: f64) {
+        self.leases.renew();
+        let ms = ms.min(sqlite::LEASE_MS / 4.0);
         match self.rx.recv_timeout(Duration::from_millis(ms.clamp(0.0, 3_600_000.0) as u64)) {
             Ok(msg) => self.take(msg),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
         }
     }
 
-    fn wake(&mut self, run: &str, at: f64) {
+    /// False: another process drives the run, and the wake is its to take (it stays in the file if that one dies).
+    fn wake(&mut self, run: &str, at: f64) -> bool {
+        if !matches!(self.leases.take(run), Ok(Ok(()))) {
+            return false;
+        }
         if let Err(e) = self.engine.wake(run) {
             eprintln!("buffaflow: waking {run}: {e}");
         }
         // The engine set its next wake, or cleared it. One it left as it was has been delivered.
         let _ = self.timer.delivered(run, at.ceil());
         self.flush();
+        self.lend_quiet();
+        true
     }
 
     /// Carry the run on in this process until it ends, waits on something outside, or its next wake is further than
@@ -366,7 +408,9 @@ impl App {
             let next = self.timer.next_at(run);
             let now = now_ms();
             if let Some(at) = next.filter(|at| *at <= now) {
-                self.wake(run, at);
+                if !self.wake(run, at) {
+                    self.wait(250.0); // another process has the run: look again shortly
+                }
                 continue;
             }
             if out == 0 {
@@ -387,6 +431,7 @@ impl App {
     /// Serve until the process is stopped: requests as they come, host answers, and every wake in the runs file
     /// when it is due (one set by another process too).
     pub fn serve(&mut self) -> ! {
+        self.lend = true;
         // A run left running by a process that died has its step re-sent now, rather than at its attempt's deadline.
         let mut q = ListRunsQuery { status: Some(vec!["running".into()]), limit: Some(500.0), ..Default::default() };
         loop {
@@ -402,11 +447,12 @@ impl App {
         loop {
             let now = now_ms();
             let (due, next) = self.timer.due(now).unwrap_or_default();
+            let mut woke = false;
             for (run, at) in &due {
-                self.wake(run, *at);
+                woke |= self.wake(run, *at);
             }
             // Another process may set a wake this one can't hear about: the file is looked at four times a second.
-            self.wait(if due.is_empty() { next.map_or(250.0, |at| (at - now).min(250.0)) } else { 0.0 });
+            self.wait(if woke { 0.0 } else { next.map_or(250.0, |at| (at - now).clamp(0.0, 250.0)).max(if due.is_empty() { 0.0 } else { 250.0 }) });
         }
     }
 
@@ -492,12 +538,15 @@ impl App {
             actor: body.get("actor").cloned(),
         };
         self.host.learn(&req.graph, Some(&req.scope), req.actor.as_ref());
-        Ok(self.engine.start(req)?)
+        let started = self.engine.start(req)?;
+        let _ = self.leases.take(&started.run);
+        Ok(started)
     }
     fn signal(&mut self, run: &str, body: &Value) -> Answered<String> {
         let signal = Signal { id: name_of(body.get("id"), "id")?, name: name_of(body.get("name"), "name")?, payload: body.get("payload").cloned() };
         self.must_exist(run)?;
         let id = signal.id.clone();
+        self.own(run)?;
         self.engine.signal(run, signal)?;
         Ok(id)
     }
@@ -509,6 +558,7 @@ impl App {
             Some(_) => return Err(invalid("reason: must be a string")),
         };
         self.must_exist(run)?;
+        self.own(run)?;
         Ok(self.engine.cancel(run, reason)?)
     }
 
@@ -632,6 +682,7 @@ impl App {
                 let body = body_object(&req.body, CHANGE_MAX)?;
                 let step = name_of(body.get("step"), "step")?;
                 self.must_exist(run)?;
+                self.own(run)?;
                 self.engine.retry_step(run, &step, body.get("actor").cloned())?;
                 ok(json!({ "ok": true }))
             }
@@ -639,6 +690,7 @@ impl App {
                 let body = body_object(&req.body, CHANGE_MAX)?;
                 let node = name_of(body.get("node"), "node")?;
                 self.must_exist(run)?;
+                self.own(run)?;
                 self.engine.reset_to_node(run, &node, body.get("actor").cloned())?;
                 ok(json!({ "ok": true }))
             }
@@ -721,6 +773,7 @@ impl App {
             }
             ("EngineService", "WakeRun") => {
                 self.must_exist(run)?;
+                self.own(run)?;
                 self.engine.wake(run)?;
                 ok(json!({}))
             }
@@ -729,6 +782,7 @@ impl App {
                 actor(&mut body);
                 let step = name_of(body.get("step"), "step")?;
                 self.must_exist(run)?;
+                self.own(run)?;
                 self.engine.retry_step(run, &step, body.get("actor").cloned())?;
                 ok(json!({}))
             }
@@ -737,6 +791,7 @@ impl App {
                 actor(&mut body);
                 let node = name_of(body.get("node"), "node")?;
                 self.must_exist(run)?;
+                self.own(run)?;
                 self.engine.reset_to_node(run, &node, body.get("actor").cloned())?;
                 ok(json!({}))
             }

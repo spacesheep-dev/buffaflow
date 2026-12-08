@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS shared_state (
 CREATE TABLE IF NOT EXISTS wakes (run TEXT PRIMARY KEY, at INTEGER NOT NULL, claim TEXT);
 CREATE INDEX IF NOT EXISTS wakes_by_at ON wakes (at);
 CREATE INDEX IF NOT EXISTS runs_stale ON runs (run) WHERE stale = 1;
+CREATE TABLE IF NOT EXISTS leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID;
 ";
 
 /// Open (or make) a runs file. ":memory:" works for tests.
@@ -400,5 +401,84 @@ impl Timer for SqliteTimer {
         self.here.borrow_mut().remove(run);
         self.db.change("DELETE FROM wakes WHERE run = ?", &[P::T(run)])?;
         Ok(())
+    }
+}
+
+// ---------- the lease: one process drives a run at a time ----------
+
+/// How long a lease outlives a holder that died. A live holder renews each of its leases every third of it.
+pub const LEASE_MS: f64 = 10_000.0;
+
+/// Which runs this process drives. A row of `leases` (the TS store's table) named `drive:<run>` says who may call
+/// the engine to change that run: `owner` until `expires`. A process takes it before it starts, wakes, signals or
+/// answers a run, renews it while the run has work out, and gives it back when the run goes quiet or the process
+/// ends; one whose holder died is free again `LEASE_MS` later. Times are the wall clock's: processes must agree.
+///
+/// The name is not the TS store's `run:<run>`: that one is held for one transaction, and a TS process waits for it
+/// without end, so a run this binary drives for minutes would hang a TS command instead of refusing it.
+pub struct Leases {
+    db: Rc<Db>,
+    /// `<pid>:<random>`: shown to whoever is refused.
+    pub owner: String,
+    /// The runs held, and when each was last renewed.
+    held: RefCell<HashMap<String, f64>>,
+}
+fn wall_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
+}
+impl Leases {
+    pub fn new(db: Rc<Db>) -> Leases {
+        Leases { db, owner: format!("{}:{}", std::process::id(), crate::util::ulid(wall_ms())), held: Default::default() }
+    }
+    /// Take the run's lease, or keep it. Err: who has it.
+    pub fn take(&self, run: &str) -> Result<std::result::Result<(), String>> {
+        let (name, now) = (format!("drive:{run}"), wall_ms());
+        if let Some(renewed) = self.held.borrow().get(run).copied() {
+            if now - renewed <= LEASE_MS / 3.0 {
+                return Ok(Ok(()));
+            }
+            if self.db.change("UPDATE leases SET expires = ? WHERE name = ? AND owner = ? AND expires > ?", &[num(now + LEASE_MS), P::T(&name), P::T(&self.owner), num(now)])? == 1 {
+                self.held.borrow_mut().insert(run.into(), now);
+                return Ok(Ok(()));
+            }
+            self.held.borrow_mut().remove(run); // it ran out (this process stood still): anyone may have it now
+        }
+        let took = self.db.change(
+            "INSERT INTO leases (name, owner, expires) VALUES (?, ?, ?)
+             ON CONFLICT (name) DO UPDATE SET owner = excluded.owner, expires = excluded.expires WHERE leases.expires <= ?",
+            &[P::T(&name), P::T(&self.owner), num(now + LEASE_MS), num(now)],
+        )?;
+        if took == 1 {
+            self.held.borrow_mut().insert(run.into(), now);
+            return Ok(Ok(()));
+        }
+        let owner = self.db.one("SELECT owner FROM leases WHERE name = ?", &[P::T(&name)], |r| r.text(0).to_string())?;
+        Ok(Err(owner.unwrap_or_default()))
+    }
+    /// Renew every lease that is a third of the way to running out. Call it at least that often.
+    pub fn renew(&self) {
+        let now = wall_ms();
+        let due: Vec<String> = self.held.borrow().iter().filter(|(_, at)| now - **at > LEASE_MS / 3.0).map(|(run, _)| run.clone()).collect();
+        for run in due {
+            let _ = self.take(&run);
+        }
+    }
+    pub fn holds(&self, run: &str) -> bool {
+        self.held.borrow().contains_key(run)
+    }
+    pub fn held(&self) -> Vec<String> {
+        self.held.borrow().keys().cloned().collect()
+    }
+    pub fn give_back(&self, run: &str) {
+        if self.held.borrow_mut().remove(run).is_some() {
+            let _ = self.db.change("DELETE FROM leases WHERE name = ? AND owner = ?", &[P::T(&format!("drive:{run}")), P::T(&self.owner)]);
+        }
+    }
+}
+impl Drop for Leases {
+    fn drop(&mut self) {
+        for run in self.held() {
+            self.give_back(&run);
+        }
     }
 }
