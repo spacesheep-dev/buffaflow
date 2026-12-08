@@ -139,6 +139,3 @@
 .ap-full > .state, .fr-pad > .state { padding: 0 28px; max-width: 560px; }
 .ge .errbox .k-btn { margin-top: 10px; min-height: 36px; }
 @container (max-width: 640px) { .ap-full > .state, .fr-pad > .state { padding: 0 16px; } }
-/* a node that takes focus near the canvas's edge made the browser scroll the canvas (overflow: hidden still scrolls),
-   moving its toolbar and map into the graph: clip never scrolls */
-.fr-graph > .gc { overflow: clip; }
