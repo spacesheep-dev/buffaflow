@@ -123,6 +123,18 @@ message ListRunsRequest {
   string cursor = 6;
   // Failed runs first, then the rest newest first.
   bool failed_first = 7;
+  // RUN_ORDER_WAITING: only waiting runs: questions, then events, jobs and timers (a row that doesn't say what it
+  // waits on comes last); in each the soonest deadline, then the ones with none by longest wait. status, before and
+  // failed_first are refused with it.
+  RunOrder order = 8;
+  // With RUN_ORDER_WAITING: only runs waiting on one of these.
+  repeated GraphWaitOn waiting_on = 9;
+}
+
+enum RunOrder {
+  // Newest started first.
+  RUN_ORDER_UNSPECIFIED = 0;
+  RUN_ORDER_WAITING = 1;
 }
 
 message ListRunsResponse {
@@ -148,6 +160,9 @@ message RunIndexRow {
   // While it waits: the soonest deadline among the steps it waits on. Unset: it isn't waiting, or none of those
   // steps has a deadline.
   google.protobuf.Timestamp deadline = 11;
+  // While it waits: what it waits on (of several steps: the first of answer, event, job, time). Unset: it isn't
+  // waiting.
+  GraphWaitOn waiting_on = 12;
 }
 
 message GetRunRequest {

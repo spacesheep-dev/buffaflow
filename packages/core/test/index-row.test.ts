@@ -35,3 +35,24 @@ describe("a run's row: deadline", () => {
     expect("deadline" in row(upTo("cancel_reaches_jobs", 14))).toBe(false);
   });
 });
+
+describe("a run's row: waitingOn", () => {
+  it("is what the waiting step waits on", () => {
+    expect(row(upTo("approval_times_out", 5)).waitingOn).toBe("answer");
+    expect(row(upTo("wait_time", 7)).waitingOn).toBe("time");
+    expect(row(upTo("cancel_reaches_jobs", 11)).waitingOn).toBe("job");
+  });
+
+  it("is the first of answer, event, job, time among the steps it waits on, whichever the summary names", () => {
+    const asks = (e: JournalEntry) => (e.type === "step_waiting" && e.step === "laptop" ? { ...e, wait: { ...e.wait, on: "answer" as const } } : e);
+    expect(row(upTo("cancel_reaches_jobs", 11, asks))).toMatchObject({ status: "waiting", summary: "box: waiting on job", waitingOn: "answer" });
+    const sleeps = (e: JournalEntry) => (e.type === "step_waiting" && e.step === "box" ? { ...e, wait: { ...e.wait, on: "time" as const } } : e);
+    expect(row(upTo("cancel_reaches_jobs", 11, sleeps))).toMatchObject({ summary: "box: waiting on time", waitingOn: "job" });
+  });
+
+  it("is unset while it runs and once it has ended", () => {
+    expect("waitingOn" in row(upTo("cancel_reaches_jobs", 9))).toBe(false);
+    expect("waitingOn" in row(upTo("approval_times_out", 6))).toBe(false);
+    expect("waitingOn" in row(upTo("cancel_reaches_jobs", 14))).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@
 // apply reads only the entry and the graph as pinned in run_started (never a node type): docs/semantics.md, 7.
 import type { BlobRef, Graph, JournalEntry, Json, NodeTypeInfo, RunId, RunIndexRow, RunStatus, Signal, StepId, TraceContext, WaitSpec } from "./contract.ts";
 import { JOURNAL_FORMAT } from "./contract.ts";
+import { waitRank } from "./listing.ts";
 import { compile, downstream, type NodePlan, type Plan } from "./plan.ts";
 import { EngineError, isBlobRef, roughChars } from "./util.ts";
 
@@ -550,6 +551,8 @@ export function indexRowOf(st: RunState): RunIndexRow {
     for (const step of st.waiting) {
       row.summary ??= `${step.id}: waiting on ${step.wait?.on ?? "answer"}`;
       if (step.deadline != null && (row.deadline === undefined || step.deadline < row.deadline)) row.deadline = step.deadline;
+      const on = step.wait?.on ?? "answer";
+      if (waitRank(on) < waitRank(row.waitingOn)) row.waitingOn = on;
     }
   }
   return row;

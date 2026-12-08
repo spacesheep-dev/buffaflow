@@ -291,8 +291,15 @@ export interface RunIndexRow {
    * those steps has a deadline. The list of waiting runs orders by it without reading each run.
    */
   deadline?: number;
+  /**
+   * While it waits: what it waits on. Of several waiting steps, the first of answer, event, job, time, so a run
+   * with a question open lists among the questions. Unset: it isn't waiting.
+   */
+  waitingOn?: WaitOn;
   steps: number; // step_done count
 }
+
+export type WaitOn = WaitSpec["on"];
 
 export interface ListRunsQuery {
   scope?: string;
@@ -305,6 +312,15 @@ export interface ListRunsQuery {
   cursor?: string;
   /** Failed runs first, then the rest newest first (the UI's default). */
   failedFirst?: boolean;
+  /**
+   * "waiting": only waiting runs, in the order a person works through them: questions, then events, jobs and
+   * timers (a row that doesn't say what it waits on comes last); in each the soonest deadline, then the ones with
+   * none by longest wait (oldest updatedAt). Paged with `cursor` as usual. `status`, `before` and `failedFirst` are
+   * refused with it.
+   */
+  order?: "waiting";
+  /** With order "waiting": only runs waiting on one of these. */
+  waitingOn?: WaitOn[];
 }
 
 export interface RunStore {

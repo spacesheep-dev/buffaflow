@@ -96,6 +96,8 @@ describe("wire: views and calls", () => {
     const q = { scope: "s", workflow: "w", status: ["failed" as const, "waiting" as const], before: 1767225600000, limit: 20, cursor: "c", failedFirst: true };
     expect(listRunsFromProto(listRunsToProto(q))).toEqual(q);
     expect(listRunsFromProto(listRunsToProto({}))).toEqual({});
+    const waiting = { scope: "s", order: "waiting" as const, waitingOn: ["answer" as const, "time" as const], limit: 20 };
+    expect(listRunsFromProto(listRunsToProto(waiting))).toEqual(waiting);
     const t = { name: "x.y", kind: "action" as const, inputs: [{ name: "run", execution: true }, { name: "n", type: "number", required: true, description: "how many" }], outputs: [{ name: "then", execution: true }], timeout: "30s", version: "2", title: "When x", mayWait: [{ on: "answer" as const, timeout: "1d" }, { on: "job" as const }] };
     expect(nodeTypeFromProto(nodeTypeToProto(t))).toEqual(t);
     for (const effect of ["reads", "changes"] as const) {

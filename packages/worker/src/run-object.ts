@@ -35,7 +35,7 @@ const INDEX_RETRY_MS = 1000;
 const INDEX_PUSH_EVERY_MS = 250;
 /** What of an index row a list shows or filters: a change to it goes at once; steps and updatedAt wait for the pause. */
 const shapeOf = (row: RunIndexRow | undefined): string =>
-  row ? JSON.stringify([row.status, row.summary ?? null, row.deadline ?? null, row.endedAt ?? null, row.workflow, row.startedAt]) : "";
+  row ? JSON.stringify([row.status, row.summary ?? null, row.deadline ?? null, row.waitingOn ?? null, row.endedAt ?? null, row.workflow, row.startedAt]) : "";
 const INDEX_RETRY_MAX_MS = 60_000;
 /**
  * A limiter slot a finished step gives back goes to this run's next step of its type, without asking the limiter, for

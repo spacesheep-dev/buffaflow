@@ -152,6 +152,11 @@ function listQuery(q: URLSearchParams): ListRunsQuery {
   if (cursor) out.cursor = cursor;
   const ff = q.get("failedFirst");
   if (ff === "1" || ff === "true") out.failedFirst = true;
+  // order=waiting and waitingOn=answer,event: what they may be is the engine's to say (checkListQuery)
+  const order = q.get("order");
+  if (order) out.order = order as "waiting";
+  const on = q.get("waitingOn");
+  if (on) out.waitingOn = on.split(",").filter(Boolean) as NonNullable<ListRunsQuery["waitingOn"]>;
   return out;
 }
 

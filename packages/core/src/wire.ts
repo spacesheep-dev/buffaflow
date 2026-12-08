@@ -423,6 +423,8 @@ export function listRunsToProto(q: ListRunsQuery): pb.ListRunsRequest {
     limit: q.limit ?? 0,
     cursor: q.cursor ?? "",
     failedFirst: q.failedFirst ?? false,
+    ...(q.order === "waiting" ? { order: pb.RunOrder.WAITING } : {}),
+    waitingOn: (q.waitingOn ?? []).map((on) => WAIT_ON.to(on)),
   });
 }
 export function listRunsFromProto(m: pb.ListRunsRequest): ListRunsQuery {
@@ -434,6 +436,8 @@ export function listRunsFromProto(m: pb.ListRunsRequest): ListRunsQuery {
   if (m.limit) q.limit = m.limit;
   if (m.cursor) q.cursor = m.cursor;
   if (m.failedFirst) q.failedFirst = true;
+  if (m.order === pb.RunOrder.WAITING) q.order = "waiting";
+  if (m.waitingOn.length) q.waitingOn = m.waitingOn.map((on) => WAIT_ON.from(on));
   return q;
 }
 
@@ -450,6 +454,7 @@ export function runIndexRowToProto(r: RunIndexRow): pb.RunIndexRow {
     summary: r.summary ?? "",
     steps: r.steps,
     ...(r.deadline !== undefined ? { deadline: timeToProto(r.deadline) } : {}),
+    ...(r.waitingOn !== undefined ? { waitingOn: WAIT_ON.to(r.waitingOn) } : {}),
   });
 }
 export function runIndexRowFromProto(m: pb.RunIndexRow | undefined): RunIndexRow {
@@ -467,6 +472,7 @@ export function runIndexRowFromProto(m: pb.RunIndexRow | undefined): RunIndexRow
   if (m.endedAt) r.endedAt = timeFromProto(m.endedAt);
   if (m.summary) r.summary = m.summary;
   if (m.deadline) r.deadline = timeFromProto(m.deadline);
+  if (m.waitingOn) r.waitingOn = WAIT_ON.from(m.waitingOn);
   return r;
 }
 

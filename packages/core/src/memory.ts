@@ -2,6 +2,7 @@
 // ids that count up. For unit tests, the golden journals, and as the reference the other stores are checked against.
 import type { BlobRef, Clock, Ids, JournalEntry, Json, Limiter, ListRunsQuery, Lock, NewEntry, RunId, RunIndexRow, RunStore, Timer } from "./contract.ts";
 import { ConflictError } from "./contract.ts";
+import { compareWaiting, waitingCursor, waitingKey } from "./listing.ts";
 import { platform, setOwn } from "./util.ts";
 
 /** 2026-01-01T00:00:00Z: where a fake clock starts unless told otherwise. */
@@ -125,6 +126,20 @@ export class MemoryStore implements RunStore {
 
   listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
     const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 50)), 500);
+    if (q.order === "waiting") {
+      const kinds = q.waitingOn?.length ? new Set<string | undefined>(q.waitingOn) : undefined;
+      const after = q.cursor ? waitingCursor(q.cursor) : undefined;
+      const keys = [...this.index.values()]
+        .filter((r) => r.status === "waiting" && (q.scope === undefined || r.scope === q.scope) && (q.workflow === undefined || r.workflow === q.workflow))
+        .filter((r) => !kinds || kinds.has(r.waitingOn))
+        .map(waitingKey)
+        .filter((k) => !after || compareWaiting(k, after) > 0)
+        .sort(compareWaiting);
+      const page = keys.slice(0, limit);
+      const out: { runs: RunIndexRow[]; cursor?: string } = { runs: page.map((k) => ({ ...this.index.get(k.r)! })) };
+      if (keys.length > limit) out.cursor = JSON.stringify(page[page.length - 1]);
+      return Promise.resolve(out);
+    }
     const statuses = q.status?.length ? new Set(q.status) : undefined;
     const rows: RunIndexRow[] = [];
     for (const row of this.index.values()) {
