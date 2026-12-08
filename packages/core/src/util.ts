@@ -97,6 +97,16 @@ export function jsonOver(v: Json, limit: number): boolean {
   return utf8(JSON.stringify(v)).length > limit;
 }
 
+/** The characters JSON writes for a number. A whole number from 0 up is its digits, counted without making the text. */
+function numberChars(v: number): number {
+  if (v >= 0 && v < 1e15 && Math.floor(v) === v) {
+    let n = 1;
+    for (let x = 10; v >= x; x *= 10) n++;
+    return n;
+  }
+  return Number.isFinite(v) ? String(v).length : 4;
+}
+
 /** A lower bound on JSON.stringify(v).length, cut short once it passes `stop`. */
 export function roughChars(v: Json, stop: number): number {
   if (v === null) return 4;
@@ -105,7 +115,7 @@ export function roughChars(v: Json, stop: number): number {
       return v.length + 2;
     case "number":
       // As JSON writes it: counted as 1, a list of long numbers (up to 24 characters each) passed the limit unseen.
-      return Number.isFinite(v) ? String(v).length : 4;
+      return numberChars(v);
     case "boolean":
       return 4;
   }
@@ -117,7 +127,9 @@ export function roughChars(v: Json, stop: number): number {
     }
     return n;
   }
-  for (const k of Object.keys(v)) {
+  // Own keys only, as Object.keys gives them, without its list: this runs for every step's input and outputs.
+  for (const k in v) {
+    if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
     n += k.length + 3 + roughChars(v[k]!, stop - n);
     if (n > stop) return n;
   }

@@ -731,16 +731,16 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   async function resolveInput(ctx: Ctx, plan: NodePlan, scope: string): Promise<Resolved> {
     const out: Resolved = { input: undefined, blocked: false, error: undefined };
-    // No prototype while it is built: a port is any name, and one called __proto__ keeps its value (as JSON.parse
-    // keeps it when the entry is read back) where {} would take it as the object's prototype; and a template's
-    // {{constructor}} reads only what was given. The host gets a plain copy (below).
-    const input: Record<string, Json> = Object.create(null);
+    // A port is any name, so the input is written with setOwn (one called __proto__ keeps its value, as JSON.parse
+    // keeps it when the entry is read back) and read with own (a template's {{constructor}}, or a required port of
+    // that name, reads only what was given). A plain object: Workers RPC refuses one with no prototype.
+    const input: Record<string, Json> = {};
     const values = plan.node.values;
     let templates: string[] | undefined;
     if (values) {
       for (const k of Object.keys(values)) {
         const v = values[k]!;
-        input[k] = v;
+        setOwn(input, k, v);
         if (hasTemplate(v)) (templates ??= []).push(k);
       }
     }
@@ -752,13 +752,13 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         found = true;
         if (r === BLOCKED) out.blocked = true;
         else if (r === FAILED) out.error ??= `input ${port}: ${readError}`;
-        else input[port] = readValue;
+        else setOwn(input, port, readValue);
         break;
       }
       if (!found) {
         for (const w of wires) {
           if (w.hasDefault) {
-            input[port] = w.default!;
+            setOwn(input, port, w.default!);
             break;
           }
         }
@@ -767,17 +767,18 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     if (out.blocked || out.error !== undefined) return out;
     if (templates) {
       for (const k of templates) {
-        if (input[k] !== values![k]) continue; // a wire gave this port its value
-        input[k] = fill(values![k]!, input, k);
+        if (own(input, k) !== values![k]) continue; // a wire gave this port its value
+        setOwn(input, k, fill(values![k]!, input, k));
       }
     }
     for (const r of plan.required) {
-      if (input[r] === undefined || input[r] === null) {
+      const v = own(input, r);
+      if (v === undefined || v === null) {
         out.error = `missing input ${r}`;
         return out;
       }
     }
-    out.input = { ...input }; // spread defines each key as its own, __proto__ too; Workers RPC refuses no prototype
+    out.input = input;
     return out;
   }
 
@@ -1627,10 +1628,15 @@ function template(text: string, input: Record<string, Json>, self: string): Json
  * node.port (the first dot after the node ends the port). Nothing when either isn't there.
  */
 function read(input: Record<string, Json>, name: string): Json | undefined {
-  const v = input[name];
+  const v = own(input, name);
   if (v !== undefined) return v;
   const m = /^([^.]+\.[^.]+)\.(.+)$/.exec(name);
-  return m ? dig(input[m[1]!], m[2]!) : undefined;
+  return m ? dig(own(input, m[1]!), m[2]!) : undefined;
+}
+
+/** The input's own value of that name: never one of Object.prototype's (constructor, toString, __proto__). */
+function own(input: Record<string, Json>, name: string): Json | undefined {
+  return Object.prototype.hasOwnProperty.call(input, name) ? input[name] : undefined;
 }
 
 function dig(value: Json | undefined, path: Json | undefined): Json | undefined {

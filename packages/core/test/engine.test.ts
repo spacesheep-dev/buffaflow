@@ -1,5 +1,6 @@
 // The engine's calls, one behaviour per test, on the memory backend with a fake clock.
 import { describe, expect, it } from "vitest";
+import { roughChars } from "../src/util.ts";
 import {
   ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, refsIn, replay, routeMatches, runFixture, testNodeTypes, withoutChoices,
   type Graph, type HostFile, type JournalEntry, type Json, type Limits, type RunStore, type StepRequest, type StepResult,
@@ -405,6 +406,15 @@ describe("payloads and views", () => {
     expect(await blobbed([...at.slice(0, -1), 100])).toBe(true);
   });
 
+  it("counts every number as long as JSON writes it, whole or not, and an object's own keys only", () => {
+    for (const n of [0, -0, 9, 10, 99, 100, 12345, 999_999_999_999_999, 1e15, 2 ** 53, 1e21, 1e300, -1, -10, 0.5, 1.25e-7, -1.2345678901234567e-300]) {
+      expect(roughChars(n, 100), String(n)).toBe(JSON.stringify(n).length);
+    }
+    const inherits = Object.create({ inherited: "x".repeat(50) }) as Record<string, Json>;
+    inherits.own = 1;
+    expect(roughChars(inherits, 100)).toBe('{"own":1}'.length);
+  });
+
   it("counts a character JSON escapes as 6 bytes: a text of control characters or half surrogate pairs is a blob", async () => {
     const t = setup({ steps: { a: { echo: true } } });
     const g = graph([EV, { id: "a" }], [...chain("ev", "a"), "ev.v -> a.v"]);
@@ -534,6 +544,14 @@ describe("names Object.prototype has: own keys only", () => {
     await t.engine.start({ scope: "s", graph: g });
     await t.engine.settled();
     expect({ ...t.host.calls[0]!.input }).toEqual({ part: "hi ", whole: null });
+  });
+
+  it("a required port is read by own key: one called constructor with no value is missing", async () => {
+    const t = setup({ nodeTypes: { "test.action": { inputs: [{ name: "run", execution: true }, { name: "constructor", required: true }] } } });
+    const { run } = await t.engine.start({ scope: "s", graph: graph([EV, { id: "a" }], chain("ev", "a")) });
+    await t.engine.settled();
+    expect(t.host.calls).toEqual([]);
+    expect(await line(t, run, "step_failed", "a")).toContain("missing input constructor");
   });
 
   it("a limit is looked up by own key: a node type called constructor has the * limit", async () => {
