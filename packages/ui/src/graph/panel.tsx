@@ -161,7 +161,8 @@ function RefField({ id, value, placeholder, choices, picks, only, json, multi, c
         class={picks?.length && !isRef(text) ? undefined : "mono"}
         placeholder={only && value && !known && !isRef(value) ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
         aria-autocomplete="list"
-        aria-controls={`${id}-list`}
+        // a combobox may name its list while closed; a plain box only while the list is there
+        aria-controls={multi && !shown ? undefined : `${id}-list`}
         aria-activedescendant={shown ? `${id}-${on}` : undefined}
         onInput={(e) => {
           const i = e.currentTarget as HTMLInputElement;
@@ -238,8 +239,8 @@ function RefField({ id, value, placeholder, choices, picks, only, json, multi, c
 
 const MULTI_LINES = 8;
 
-/** An object or list port: its value is JSON with room for lines. */
-const isMulti = (type: string | undefined) => ["object", "list", "array", "map", "record"].includes((type ?? "").split("<")[0]!.trim().toLowerCase());
+/** An object or list port: its value is JSON with room for lines. A port with choices keeps its picker, and a thing's port (a record) is never a JSON box. */
+const isMulti = (type: string | undefined) => ["object", "list", "array", "map"].includes((type ?? "").split("<")[0]!.trim().toLowerCase());
 
 /** A text that is a non-empty object or list, laid out on lines; any other text as it is. */
 function pretty(t: string): string {
@@ -448,7 +449,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 picks={choicesFor(p.choices, values)}
                 only={pickOnly(p.type, p.choices)}
                 json={p.type !== "string" && p.type !== "text"}
-                multi={isMulti(p.type)}
+                multi={isMulti(p.type) && !p.choices?.length}
                 commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
               />
             )}

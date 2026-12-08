@@ -430,9 +430,14 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   // the demo with Ask's `who` (an object) unwired, so it takes a typed value
   const g = demoGraph();
   g.wires = g.wires.filter((w) => !(w.to.node === "ok" && w.to.port === "who"));
+  // and a `record` port and an `object` port with choices: a port with choices keeps its picker, never a JSON box
+  const types = demoTypes.map((t) => {
+    const choices = t.inputs.find((p) => p.name === "reply_in")?.choices;
+    return t.name === "people.ask" ? { ...t, inputs: [...t.inputs, { name: "hold", type: "record", choices }, { name: "shape", type: "object", choices }] } : t;
+  });
   await page.route("http://engine.test/**", (route) => {
     const json = (body: unknown) => route.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
-    return new URL(route.request().url()).pathname === "/v1/node-types" ? json({ types: demoTypes }) : json({ id: "notes", graph: g, updatedAt: 1 });
+    return new URL(route.request().url()).pathname === "/v1/node-types" ? json({ types }) : json({ id: "notes", graph: g, updatedAt: 1 });
   });
   await open(page, "base=http://engine.test&workflow=notes&mode=edit&theme=light");
   await page.locator('.gn[data-node="ok"] .gn-h').click();
@@ -497,11 +502,20 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
     return { lines: t.value.split("\n").length, list: l ? l.getBoundingClientRect().top - t.getBoundingClientRect().top : -1, line3: parseFloat(getComputedStyle(t).paddingTop) + parseFloat(getComputedStyle(t).borderTopWidth) + 3 * lh, lh };
   });
   check("json box: Shift+Enter starts a line, and the list opens under the caret's line 3", at.lines === 3 && Math.abs(at.list - at.line3 - 4) <= 2, JSON.stringify(at));
+  check("json box: names its list while it's open", (await who.getAttribute("aria-controls")) === "ref-ok-who-list" && (await page.locator("#ref-ok-who-list").count()) === 1, String(await who.getAttribute("aria-controls")));
   await who.press("Enter");
   await page.waitForTimeout(50);
   check("json box: a pick on line 3 closes the JSON and writes it", JSON.stringify((await ok())?.values?.who) === '{"a":1,"b":"{{ owner.record }}"}', JSON.stringify((await ok())?.values?.who));
   check("json box: not laid out again while still in it", (await who.inputValue()).startsWith('{\n  "a": 1,\n  "b": "{{ owner.record }}"'), await who.inputValue());
   await who.press("Escape");
+  check("json box: closed, it names no list (axe aria-valid-attr-value)", (await who.getAttribute("aria-controls")) === null && (await page.locator("#ref-ok-who-list").count()) === 0, String(await who.getAttribute("aria-controls")));
+  for (const [name, type] of [["hold", "record"], ["shape", "object"]]) {
+    const f = page.locator(".gc-side label", { hasText: name });
+    await f.locator("input, textarea").first().click();
+    const rows = await page.locator(".gc-side .gc-refs li").count();
+    check(`choices: a ${type} port with choices is a picker, not a JSON box`, (await f.locator("textarea").count()) === 0 && (await f.locator('input[role="combobox"]').count()) === 1 && rows > 0, `${await f.locator("textarea").count()} textarea, ${rows} rows`);
+    await page.keyboard.press("Escape");
+  }
   check("json refs: no errors in the page", errors.length === 0, errors.join(" | "));
   await ctx.close();
 }
