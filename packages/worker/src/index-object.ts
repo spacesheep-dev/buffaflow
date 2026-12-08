@@ -45,6 +45,13 @@ export class IndexObject extends DurableObject<Env> {
     if (!cols.has("deadline")) this.sql.exec("ALTER TABLE runs ADD COLUMN deadline INTEGER");
     if (!cols.has("updated_at")) this.sql.exec("ALTER TABLE runs ADD COLUMN updated_at INTEGER");
     this.sql.exec(`CREATE INDEX IF NOT EXISTS runs_waiting ON runs (${WAITING_SQL_KEY}) WHERE status = 'waiting'`);
+    // A waiting row from before them still gets its deadline and updatedAt here (not what it waits on: it never said),
+    // so the columns match the row a page's cursor is made from. Without them a cursor on such a row compares with
+    // null and the rows after it never come.
+    this.sql.exec(
+      `UPDATE runs SET deadline = json_extract(row, '$.deadline'), updated_at = json_extract(row, '$.updatedAt')
+       WHERE status = 'waiting' AND updated_at IS NULL`,
+    );
   }
 
   /**

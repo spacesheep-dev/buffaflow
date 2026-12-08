@@ -49,6 +49,31 @@ describe("IndexObject", () => {
     expect((await ix.listRuns({ before: 103 })).runs.map((r) => r.run)).toEqual(["run_2", "run_1", "run_0"]);
   });
 
+  it("pages waiting rows written before the waiting columns once each, in order", async () => {
+    const stub = env.INDEX.getByName("legacy-waiting");
+    const ix = stub as unknown as Remote<IndexObject>;
+    // Four waiting rows from before the columns (two with a deadline) and one written since, waiting on a question.
+    for (let i = 0; i < 4; i++) await ix.putRow({ ...row(`run_old${i}`, 100 + i, "waiting"), ...(i % 2 ? { deadline: 900 + i } : {}) }, 1);
+    await runInDurableObject(stub, (_o, state) => {
+      state.storage.sql.exec("UPDATE runs SET waiting_on = NULL, deadline = NULL, updated_at = NULL");
+    });
+    await ix.putRow({ ...row("run_new", 200, "waiting"), waitingOn: "answer" }, 1);
+    // The object opens again on a deploy: as the constructor does then.
+    await runInDurableObject(stub, (o, state) => {
+      new (o.constructor as new (s: DurableObjectState, e: unknown) => unknown)(state, env);
+    });
+    const pages: string[] = [];
+    let cursor: string | undefined;
+    for (let n = 0; n < 10; n++) {
+      const p = await ix.listRuns({ order: "waiting", limit: 2, ...(cursor ? { cursor } : {}) });
+      pages.push(...p.runs.map((r) => r.run));
+      cursor = p.cursor;
+      if (!cursor) break;
+    }
+    // A row that doesn't say what it waits on comes last; among those, the soonest deadline, then the longest wait.
+    expect(pages).toEqual(["run_new", "run_old1", "run_old3", "run_old0", "run_old2"]);
+  });
+
   it("gives a start key to the first run that claims it", async () => {
     const ix = index("keys");
     expect(await ix.claimStartKey("pr-1", "run_x")).toBe("run_x");
