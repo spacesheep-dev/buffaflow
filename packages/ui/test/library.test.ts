@@ -254,6 +254,26 @@ it("the mock's catalogue has the flow types", () => {
   expect((nodeTypes as NodeTypeInfo[]).filter((t) => t.kind === "flow").length).toBeGreaterThanOrEqual(6);
 });
 
+describe("saveWorkflow", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  // the run's header calls a run by its workflow's name from the cached list: a workflow saved just now is in it
+  it("puts a new workflow's name in the cached list, and a renamed one's new name", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
+      return new URL(url).pathname.endsWith("/ListWorkflows") ? json({ workflows: [{ id: "old", name: "Old one", nodes: 1 }] }) : json({});
+    });
+    const c = new Client("http://e");
+    expect(await c.hasLibrary()).toBe(true);
+    const graph = { version: "v1", nodes: [{ id: "ev", type: "test.start" }], wires: [] } as never;
+    await c.saveWorkflow("e2e-20261208t1309", graph, "e2e 20261208T1309");
+    await c.saveWorkflow("old", graph, "Old one, renamed");
+    const names = new Map(c.cached<Array<{ id: string; name?: string }>>("workflows")!.data.map((w) => [w.id, w.name]));
+    expect(names.get("e2e-20261208t1309")).toBe("e2e 20261208T1309");
+    expect(names.get("old")).toBe("Old one, renamed");
+    expect(names.size).toBe(2);
+  });
+});
+
 describe("hasLibrary", () => {
   afterEach(() => vi.unstubAllGlobals());
   const answer = (status: number, body: unknown) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));

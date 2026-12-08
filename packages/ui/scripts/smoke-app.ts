@@ -321,6 +321,25 @@ await libCheck("the same start key opens the first run, not a second", async () 
   if (after !== before + 1) throw new Error(`${after - before} runs started with one key`);
 });
 
+await libCheck("a toast stays through Start's own move to its run, then goes by itself in about 4 s, or at the next move", async () => {
+  const startOne = async () => {
+    await go(`#/workflows/${encodeURIComponent(wf)}/start`);
+    await until("the form", async () => (await count(".st-form")) === 1);
+    await q(".st-form .st-key input").fill(`toast-${Date.now().toString(36)}`);
+    await q(".st-form button[type=submit]").click();
+    await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
+    await until("the toast on the run's page", async () => (await text(".toast")).includes("Started"), 3000);
+  };
+  await startOne();
+  const t0 = Date.now();
+  await until("the toast to go by itself", async () => (await count(".toast")) === 0, 6000);
+  if (Date.now() - t0 < 2500) throw new Error(`the toast went after ${Date.now() - t0} ms, before it could be read`);
+  await startOne();
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => void (location.hash = "#/waiting"));
+  await until("the toast to go at the move", async () => (await count(".toast")) === 0, 1000);
+});
+
 await check("a failed run opens on its graph, nodes coloured; a node click opens its step", async () => {
   // After smoke.ts the seed's failed runs are fixed; the release run Start began fails at its 7th item in a few seconds.
   let failed: { run: string } | undefined;
@@ -516,6 +535,9 @@ await check("an ask with no choices is answered in its text box, keyboard only, 
   await page.keyboard.press("Tab");
   if (!(await focusIs(".ap-answer .k-btn.primary", ".ap-ask", found.label))) throw new Error("Tab from the text box doesn't reach Send");
   await page.keyboard.press("Enter");
+  // the card says it went at once (Answered, nothing left on "Sending…"), then leaves the list once the run moves on
+  await until("the card to say Answered, or leave", async () => (await card.count()) === 0 || ((await card.locator(".pill-done", { hasText: "Answered" }).count()) === 1 && (await card.locator("button", { hasText: "Sending" }).count()) === 0), 3000);
+  await until("the card to leave the list", async () => (await card.count()) === 0, 6000);
   await until(`${found.step} to stop waiting`, async () => {
     const v = (await eng.run(found!.run)) as unknown as V;
     return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";

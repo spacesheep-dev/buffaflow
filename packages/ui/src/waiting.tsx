@@ -110,6 +110,12 @@ export function approvalTitle(w: Waiting, types: NodeTypeInfo[], input?: Json): 
   return key ? `${what} · ${key}` : what;
 }
 
+/** A sent answer as a few words for the card that says it went. */
+const shortAnswer = (s: string) => {
+  const one = s.trim().replace(/\s+/g, " ");
+  return one.length > 80 ? `${one.slice(0, 79)}…` : one;
+};
+
 /**
  * How a waiting step's card answers it. "choices": one button each. "text": a text box and Send, sent as {answer}
  * (Spacesheep's ask, and any ask whose answer isn't structured). "json": the JSON form, only for an ask whose type
@@ -247,17 +253,24 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
   const [payload, setPayload] = useState(JSON.stringify(form0.kind === "json" ? { ...(wait?.match?.where ?? {}), answer: {} } : (wait?.match?.where ?? {}), null, 2));
   const [bad, setBad] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  // What was sent, once the engine took it: the card says so at once, though the step may still read as waiting until
+  // the run moves on and the list drops it.
+  const [answered, setAnswered] = useState<string | undefined>();
   const title = stepTitle(w.view, w.step);
   const approval = on === "answer" ? approvalTitle(w, types, input) : undefined;
   const question = approval ?? (on === "answer" ? questionOf(w, input) : undefined);
 
-  const send = (sigName: string, body: Json | undefined, what: string) => {
+  const send = (sigName: string, body: Json | undefined, what: string, label: string) => {
     setBusy(true);
     setBad(undefined);
     client.signal(run, { id: `ui_${Date.now().toString(36)}`, name: sigName, ...(body !== undefined ? { payload: body } : {}) }).then(
       () => {
+        setBusy(false);
+        setAnswered(label);
         say(what);
         onDone();
+        // the run takes a moment to move on: look again, so the card leaves the list
+        setTimeout(onDone, 1500);
       },
       (e: Error) => {
         setBusy(false);
@@ -273,11 +286,11 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
     } catch (e) {
       return setBad(`Payload isn't JSON: ${(e as Error).message}`);
     }
-    send(name.trim(), body, `Sent “${name.trim()}” to ${title}`);
+    send(name.trim(), body, `Sent “${name.trim()}” to ${title}`, name.trim());
   };
   const sendText = () => {
     if (!text.trim()) return setBad("Write an answer first.");
-    send(wait?.match?.name ?? "answer", textAnswer(w, text.trim()), `Answered ${title}`);
+    send(wait?.match?.name ?? "answer", textAnswer(w, text.trim()), `Answered ${title}`, text.trim());
   };
 
   const left = w.step.deadline ? w.step.deadline - now : undefined;
@@ -306,7 +319,11 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
         <span class="fr-sep" aria-hidden="true">
           {" · "}
         </span>
-        <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
+        {answered !== undefined ? (
+          <span class="pill pill-done fr-kind">{on === "answer" ? "Answered" : "Sent"}</span>
+        ) : (
+          <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
+        )}
       </p>
       <h2>{question ?? title}</h2>
       {question && question !== title && <p class="ap-node">{title}</p>}
@@ -326,7 +343,15 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
       <p class="k-meta">
         {askedAt ? `${on === "answer" ? "Asked" : "Since"} ${askedAt} · ` : ""}waiting {fmtDur(now - (w.step.startedAt ?? now))} · <span class={`timer${soon ? " soon" : ""}`}>{when}</span>
       </p>
-      {choices.length > 0 && (
+      {answered !== undefined && (
+        <p class="ap-answered" role="status">
+          {on === "answer" ? "Answered" : "Sent"} <b>“{shortAnswer(answered)}”</b>. The run goes on from here.{" "}
+          <a class="ap-link" href={`#/runs/${encodeURIComponent(run)}`}>
+            Open the run
+          </a>
+        </p>
+      )}
+      {answered === undefined && choices.length > 0 && (
         <div class="btn-row choices">
           {choices.map((c, i) => (
             <button
@@ -334,14 +359,14 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
               type="button"
               class={`k-btn${/^(fail|reject|decline)$/i.test(c.label) ? " danger" : i === 0 ? " primary" : " line"}`}
               disabled={busy}
-              onClick={() => send("answer", c.payload, `Answered “${c.label}” on ${title}`)}
+              onClick={() => send("answer", c.payload, `Answered “${c.label}” on ${title}`, c.label)}
             >
               {c.label}
             </button>
           ))}
         </div>
       )}
-      {form0.kind === "text" && (
+      {answered === undefined && form0.kind === "text" && (
         <form
           class="ap-answer"
           onSubmit={(e) => {
@@ -370,14 +395,14 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
           </div>
         </form>
       )}
-      {(form0.kind === "json" || form0.kind === "signal") && !open && (
+      {answered === undefined && (form0.kind === "json" || form0.kind === "signal") && !open && (
         <div class="btn-row choices">
           <button type="button" class="k-btn line" onClick={openForm}>
             {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
           </button>
         </div>
       )}
-      {open && (
+      {answered === undefined && open && (
         <div
           class="sigform"
           onKeyDown={(e) => {

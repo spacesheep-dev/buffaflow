@@ -178,6 +178,13 @@ export class Client {
     const was = this.cache.get(`workflow:${id}`) as WorkflowDetail | undefined;
     const kept = name || was?.name;
     this.cache.set(`workflow:${id}`, { id, ...(kept ? { name: kept } : {}), graph, updatedAt: r.updatedAt, ...(was?.runsAs ? { runsAs: was.runsAs } : {}) } satisfies WorkflowDetail);
+    // and in the list, so a run of it is called by its name at once (the run's header), not its id until the next load
+    const list = this.cache.get<WorkflowSummary[]>("workflows")?.data;
+    if (list) {
+      const old = list.find((w) => w.id === id);
+      const row: WorkflowSummary = { ...old, id, ...(kept ? { name: kept } : {}), nodes: graph.nodes.length, updatedAt: r.updatedAt };
+      this.cache.set("workflows", old ? list.map((w) => (w.id === id ? row : w)) : [row, ...list]);
+    }
     return r.problems;
   }
 

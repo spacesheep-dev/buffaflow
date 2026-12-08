@@ -12,6 +12,8 @@
   /* the cards' hard offset shadow: the ink in light; in dark the ink is light, so a black shadow instead */
   --brand-shadow: var(--brand-ink);
   --wait: #93600c; --wait-tint: #fdf3d8; --line-soft: #ebebef; --line-strong: #c9c5bc;
+  /* a warning's words, darker than its marks: 6.5:1 on the tint (the marks' amber is 4.85:1) */
+  --wait-text: #7a4e08;
   --line: color-mix(in srgb, currentColor 16%, transparent);
   --radius: 8px; --rule: 1px; --ease: cubic-bezier(.2, .7, .2, 1); --dur: 240ms;
   --s1: 4px; --s2: 8px; --s3: 16px; --s4: 24px; --s6: 48px;
@@ -24,6 +26,7 @@
   --brand-surface: #252a34; --brand-on-surface: #f2f4f8; --brand-muted: #a2aab8; --brand-tint: #2b2352;
   --brand-shadow: #0b0d12;
   --wait: #ecbc63; --wait-tint: #3d341b; --line-soft: #2a303b; --line-strong: #79849a;
+  --wait-text: #ecbc63;
 }
 .ge {
   container-type: inline-size;
@@ -33,7 +36,7 @@
   --text: var(--brand-ink); --text-subtle: var(--brand-muted); --text-faint: var(--brand-muted);
   --border: var(--line-soft); --border-soft: var(--line-soft); --border-strong: var(--line-strong);
   --brand: var(--brand-accent); --brand-text: var(--brand-accent);
-  --ok-text: var(--ok); --warn: var(--wait); --warn-text: var(--wait); --warn-tint: var(--wait-tint);
+  --ok-text: var(--ok); --warn: var(--wait); --warn-text: var(--wait-text); --warn-tint: var(--wait-tint);
   --bad-text: var(--bad);
   --font: var(--font-body); --mono: var(--font-mono);
 }

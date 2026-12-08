@@ -9,6 +9,7 @@ import { useLoad } from "./library.tsx";
 import { BrandMark, useFavicon } from "./brand.tsx";
 import { Hosted } from "./hosted.tsx";
 import { workflowNames } from "./model.ts";
+import { useToast } from "./toast.ts";
 import { WaitingPage } from "./waiting.tsx";
 import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 
@@ -100,11 +101,7 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
       setRoute(parseRoute(hash));
     } else location.hash = hash;
   }, [navigate]);
-  const [toast, setToast] = useState<{ text: string; bad?: boolean } | undefined>();
-  const say = (text: string, bad = false) => {
-    setToast({ text, bad });
-    setTimeout(() => setToast((t) => (t?.text === text ? undefined : t)), 3500);
-  };
+  const [toast, say] = useToast(JSON.stringify(route));
   // shared by the workflow page, the run's graph tab, Waiting on you and the catalogue
   const types = useLoad(client, "node-types", () => client.nodeTypes(), 120_000);
   // no library (LibraryService unimplemented): Workflows, Node types and Settings go, and so does Start a run with them
@@ -218,7 +215,11 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
       </div>
       {/* always there, so what lands in it is spoken: "Answered “Yes” on …", "Started …" */}
       <div role="status" aria-live="polite">
-        {toast && <div class={`toast${toast.bad ? " bad" : ""}`}>{toast.text}</div>}
+        {toast && (
+          <div class={`toast${toast.bad ? " bad" : ""}`}>
+            {toast.text}
+          </div>
+        )}
       </div>
     </div>
   );

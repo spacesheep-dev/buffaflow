@@ -815,6 +815,14 @@ function RunScreen(p: RunScreenProps) {
         <p class="k-meta">
           Started {fmtClockS(ix.startedAt)}
           {trigger ? ` by ${trigger}` : ""} · {how} ·{" "}
+          {ix.workflow && p.label(ix.workflow) !== ix.workflow && (
+            <>
+              <span class="mono" title="The workflow's id">
+                {ix.workflow}
+              </span>
+              {" · "}
+            </>
+          )}
           <span class="mono" title={ix.run}>
             {ix.run.length > 14 ? `${ix.run.slice(0, 12)}…` : ix.run}
           </span>

@@ -145,3 +145,6 @@
 .ap-full > .state, .fr-pad > .state { padding: 0 28px; max-width: 560px; }
 .ge .errbox .k-btn { margin-top: 10px; min-height: 36px; }
 @container (max-width: 640px) { .ap-full > .state, .fr-pad > .state { padding: 0 16px; } }
+/* an answer the engine took (WaitCard): said at once, though the step reads as waiting until the run moves on */
+.ap-ask .ap-answered { padding: 8px 12px; border-radius: var(--radius); background: var(--ok-tint); color: var(--ok-text); font-weight: 500; }
+.ap-ask .ap-answered .ap-link { color: inherit; text-decoration: underline; }
