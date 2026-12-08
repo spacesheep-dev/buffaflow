@@ -8,9 +8,13 @@
     "test": "vitest run",
     "test:wasm": "vitest run -c vitest.wasm.config.ts",
     "typecheck": "tsc -p . --noEmit && tsc -p dev/ui --noEmit",
-    "dev": "wrangler dev",
-    "dev:local": "wrangler dev -c dev/wrangler.toml -c wrangler.toml --local",
-    "dev:ui": "wrangler dev -c dev/ui/wrangler.toml -c wrangler.toml --local"
+    "wasm": "pnpm -w -s wasm",
+    "deploy": "pnpm -s wasm && wrangler deploy",
+    "deploy:ts": "wrangler deploy --env ts",
+    "dev": "pnpm -s wasm && wrangler dev",
+    "dev:ts": "wrangler dev --env ts",
+    "dev:local": "pnpm -s wasm && wrangler dev -c dev/wrangler.toml -c wrangler.toml --local",
+    "dev:ui": "pnpm -s wasm && wrangler dev -c dev/ui/wrangler.toml -c wrangler.toml --local"
   },
   "dependencies": {
     "@buffaflow/connect": "workspace:*",

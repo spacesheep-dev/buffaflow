@@ -39,8 +39,8 @@ The Worker runs one core, chosen when it is built, never both:
 
 | Build | Entry | Core |
 |---|---|---|
-| `wrangler deploy` (default) | `src/index.ts` | the TypeScript core (`@buffaflow/core`) |
-| `wrangler deploy --env wasm` | `src/index-wasm.ts` | the Rust core as wasm (`crates/buffaflow-wasm`) |
+| `pnpm run deploy` (default: builds the module, then `wrangler deploy`) | `src/index-wasm.ts` | the Rust core as wasm (`crates/buffaflow-wasm`) |
+| `pnpm run deploy:ts` (`wrangler deploy --env ts`) | `src/index.ts` | the TypeScript core (`@buffaflow/core`) |
 
 Everything else (`src/worker.ts`, the run, index and limiter objects) reaches the engine only through
 `EngineCore` in `src/engine-core.ts`, which the entry sets. From `@buffaflow/core` the rest of the Worker takes only

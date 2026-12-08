@@ -1,5 +1,5 @@
 // The deployed bundle of each engine build, as `wrangler deploy --dry-run` makes it, and what of core is in it.
-//   node bench/bundle.ts            both builds: ENGINE = "ts" (default) and "wasm" (--env wasm)
+//   node bench/bundle.ts            both builds: ENGINE = "wasm" (default) and "ts" (--env ts)
 // Fails when the wasm build carries any of the TS engine: it must leave the Worker whole, or the build ships both cores.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -37,7 +37,7 @@ function build(name: string, env: string[]): Build {
   return { name, raw: m ? Number(m[1]) : raw / 1024, gz: m ? Number(m[2]) : gz / 1024, core, files };
 }
 
-const builds = [build("ts", []), build("wasm", ["--env", "wasm"])];
+const builds = [build("ts", ["--env", "ts"]), build("wasm", [])];
 const kib = (n: number) => (n / 1024).toFixed(1);
 for (const b of builds) {
   console.log(`${b.name.padEnd(4)}  ${b.raw.toFixed(2)} KiB  gzip ${b.gz.toFixed(2)} KiB  (wrangler's numbers; files: ${b.files.join(", ")})`);

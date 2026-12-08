@@ -5,7 +5,7 @@ import wasm from "../../../crates/target/wasm32-unknown-unknown/wasm/buffaflow_w
 import type { EngineCore, RunSide } from "./engine-core.ts";
 
 /**
- * The Rust core as wasm: `ENGINE = "wasm"` (`wrangler deploy --env wasm`). The module is crates/buffaflow-wasm (its
+ * The Rust core as wasm: `ENGINE = "wasm"`, the default (`wrangler deploy`). The module is crates/buffaflow-wasm (its
  * README is the API): one request, one answer, nothing inside it waits. What takes an await here (a host step, a
  * limiter slot, the run's shared state) comes back as a need, and this file answers it with another call.
  */
