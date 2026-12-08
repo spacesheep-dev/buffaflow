@@ -195,8 +195,11 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
       <p class="ap-src">
         <a class="ap-link" href={`#/runs/${encodeURIComponent(run)}`}>
           <b>{w.view.index.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span>
-        </a>{" "}
-        · <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
+        </a>
+        <span class="fr-sep" aria-hidden="true">
+          {" · "}
+        </span>
+        <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
       </p>
       <h2>{title}</h2>
       {on === "job" && wait?.job && (

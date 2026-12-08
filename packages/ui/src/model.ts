@@ -7,18 +7,20 @@ const S = 1000;
 const M = 60 * S;
 const H = 60 * M;
 const D = 24 * H;
+/** Joins a number to its unit, so "1 d 23 h" never leaves "h" alone on a line. */
+const NB = "\u00a0";
 
-/** "180 ms", "9.8 s", "60 s", "3 m 12 s", "2 h 4 m", "3 d 2 h". */
+/** "180 ms", "9.8 s" (each number joined to its unit by a non-breaking space), "60 s", "3 m 12 s", "2 h 4 m", "3 d 2 h". */
 export function fmtDur(ms: number): string {
   ms = Math.max(0, Math.round(ms));
-  if (ms < S) return `${ms} ms`;
-  if (ms < 10 * S) return `${(ms / S).toFixed(1).replace(/\.0$/, "")} s`;
-  if (ms < 100 * S) return `${Math.round(ms / S)} s`;
+  if (ms < S) return `${ms}${NB}ms`;
+  if (ms < 10 * S) return `${(ms / S).toFixed(1).replace(/\.0$/, "")}${NB}s`;
+  if (ms < 100 * S) return `${Math.round(ms / S)}${NB}s`;
   // round to the smaller unit first, then split, so 23 h 59 m 40 s says "1 d", not "23 h 60 m"
   const two = (n: number, per: number, big: string, small: string) => {
     const a = Math.floor(n / per);
     const b = n % per;
-    return b ? `${a} ${big} ${b} ${small}` : `${a} ${big}`;
+    return b ? `${a}${NB}${big} ${b}${NB}${small}` : `${a}${NB}${big}`;
   };
   const secs = Math.round(ms / S);
   if (secs < 3600) return two(secs, 60, "m", "s");
@@ -29,11 +31,11 @@ export function fmtDur(ms: number): string {
 
 /** An axis tick: time since the run started. "0 s", "30 s", "1 m", "1 m 30", "2 h", "3 d 4 h". */
 export function fmtOffset(ms: number): string {
-  if (ms < M) return ms < S && ms > 0 ? `${Math.round(ms)} ms` : `${Math.round(ms / S)} s`;
+  if (ms < M) return ms < S && ms > 0 ? `${Math.round(ms)}${NB}ms` : `${Math.round(ms / S)}${NB}s`;
   if (ms < H) {
     const m = Math.floor(ms / M);
     const s = Math.round((ms % M) / S);
-    return s ? `${m} m ${s}` : `${m} m`;
+    return s ? `${m}${NB}m ${s}` : `${m}${NB}m`;
   }
   return fmtDur(ms);
 }
@@ -58,9 +60,9 @@ export function fmtWhen(t: number, now: number): string {
 export function fmtAge(t: number, now: number): string {
   const ms = now - t;
   if (ms < M) return "now";
-  if (ms < H) return `${Math.floor(ms / M)} m`;
-  if (ms < D) return `${Math.floor(ms / H)} h`;
-  return `${Math.floor(ms / D)} d`;
+  if (ms < H) return `${Math.floor(ms / M)}${NB}m`;
+  if (ms < D) return `${Math.floor(ms / H)}${NB}h`;
+  return `${Math.floor(ms / D)}${NB}d`;
 }
 
 /** The list's right-hand column: when it failed or finished, how long it has waited, "now" while it runs. */

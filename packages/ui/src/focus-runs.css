@@ -32,7 +32,7 @@
 /* ---------- 2 · Run ---------- */
 .fr-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .fr-bar .k-chip[aria-selected="true"] { background: var(--brand-accent); border-color: var(--brand-accent); color: var(--brand-on-accent); }
-.fr-run { --drawer-h: 280px; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.fr-run { --drawer-h: clamp(180px, 24vh, 280px); flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .fr-run > * { flex: none; }
 .fo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 16px 24px; border-bottom: 1px solid var(--line-soft); }
 .fo-head h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
@@ -45,7 +45,8 @@
 .fr-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line-soft); }
 .fr-actions .k-btn { min-height: 40px; font-size: 15px; }
 
-.fo-stage { flex: 1 1 auto !important; min-height: 260px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 24px; }
+/* the graph takes what the head, bar and step panel leave (the panel scrolls), so a short screen keeps it readable */
+.fo-stage { flex: 1 1 auto !important; min-height: 260px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 20px; padding: 16px 24px; }
 .fo-stage.has-call { grid-template-columns: minmax(0, 1fr) 340px; }
 .fr-graph, .fr-tl { grid-row: 1; grid-column: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; background: var(--brand-ground); }
 .fr-graph > :not(.sr) { flex: 1 1 auto; min-height: 0; }
@@ -122,6 +123,9 @@
   .fr-actions .k-btn { flex: 0 1 auto; min-height: 44px; }
   .fo-stage, .fo-stage.has-call { display: flex; flex-direction: column; padding: 16px; gap: 16px; min-height: 0; }
   .fo-call { order: -1; }
+  .fr-callfirst { padding: 16px 16px 4px; }
+  .ap-src .fr-sep { display: none; }
+  .ap-src .fr-kind { display: flex; width: max-content; margin-top: 6px; }
   .fr-graph { height: 58vh; }
   .fr-tl { max-height: 70vh; }
   .ge.fr .drawer { height: auto; display: block; }

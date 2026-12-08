@@ -30,15 +30,15 @@ const byWorkflow = (w: string) => runs.find((r) => r.workflow === w)!;
 
 describe("formatting", () => {
   it("says durations the way the design does", () => {
-    expect(fmtDur(180)).toBe("180 ms");
-    expect(fmtDur(9800)).toBe("9.8 s");
-    expect(fmtDur(60 * S)).toBe("60 s");
-    expect(fmtDur(3 * M + 12 * S)).toBe("3 m 12 s");
-    expect(fmtDur(3 * D + 2 * 3_600_000)).toBe("3 d 2 h");
-    expect(fmtDur(D - 20 * S)).toBe("1 d"); // not "23 h 60 m"
-    expect(fmtDur(59 * M + 50 * S)).toBe("59 m 50 s");
-    expect(fmtOffset(90 * S)).toBe("1 m 30");
-    expect(fmtOffset(0)).toBe("0 s");
+    expect(fmtDur(180)).toBe("180\u00a0ms");
+    expect(fmtDur(9800)).toBe("9.8\u00a0s");
+    expect(fmtDur(60 * S)).toBe("60\u00a0s");
+    expect(fmtDur(3 * M + 12 * S)).toBe("3\u00a0m 12\u00a0s");
+    expect(fmtDur(3 * D + 2 * 3_600_000)).toBe("3\u00a0d 2\u00a0h");
+    expect(fmtDur(D - 20 * S)).toBe("1\u00a0d"); // not "23 h 60 m"
+    expect(fmtDur(59 * M + 50 * S)).toBe("59\u00a0m 50\u00a0s");
+    expect(fmtOffset(90 * S)).toBe("1\u00a0m 30");
+    expect(fmtOffset(0)).toBe("0\u00a0s");
   });
   it("writes item numbers as ranges", () => {
     expect(itemRanges([1, 2, 3, 4])).toBe("1–4");
@@ -146,7 +146,7 @@ describe("the timeline", () => {
     const v = deriveView(run);
     const s = buildScale(segs, v.index.startedAt, v.index.endedAt!);
     expect(s.breaks).toEqual([]);
-    expect(s.ticks.map((t) => t.label)).toEqual(["0 s", "30 s", "1 m", "1 m 30", "2 m", "2 m 30", "3 m"]);
+    expect(s.ticks.map((t) => t.label)).toEqual(["0\u00a0s", "30\u00a0s", "1\u00a0m", "1\u00a0m 30", "2\u00a0m", "2\u00a0m 30", "3\u00a0m"]);
     const mid = (v.index.startedAt + v.index.endedAt!) / 2;
     expect(s.x(mid)).toBeCloseTo(0.5, 2);
   });
@@ -157,7 +157,7 @@ describe("the timeline", () => {
     const v = deriveView(run);
     const s = buildScale(segs, v.index.startedAt, NOW);
     // the 3-day wait for the intro, and the day it has waited since
-    expect(s.breaks.map((b) => b.label)).toEqual(["3 d 2 h", "1 d"]);
+    expect(s.breaks.map((b) => b.label)).toEqual(["3\u00a0d 2\u00a0h", "1\u00a0d"]);
     // the seconds of work either side of the first break get most of the width
     const firstWork = segs.filter((g) => g.kind === "done").map((g) => s.x(g.to));
     expect(Math.max(...firstWork) - s.x(v.index.startedAt)).toBeGreaterThan(0.5);

@@ -452,7 +452,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
           onRetry={loadList}
         />
       ) : (
-        <section class="fr-run" style={{ "--drawer-h": expanded ? "62%" : "280px" }}>
+        <section class="fr-run" style={expanded ? { "--drawer-h": "62%" } : undefined}>
           <RunScreen
             client={client}
             detail={detail}
@@ -783,6 +783,12 @@ function RunScreen(p: RunScreenProps) {
   const how =
     ix.status === "failed" ? `failed after ${took}` : ix.status === "waiting" ? `waiting ${fmtDur(p.now - ix.updatedAt)}` : ix.status === "running" ? `running ${took}` : ix.status === "done" ? `took ${took}` : `stopped after ${took}`;
   const call = callStep(view, step);
+  // One primary action: a failed step's callout has Retry and Reset, so the bar doesn't repeat them for that step
+  const callFailed = !!call && (call.status === "failed" || call.status === "timed_out");
+  const showRetry = !callFailed && (a.canRetry || !p.phone);
+  const showReset = !(callFailed && call === step) && (a.canReset || !p.phone);
+  // on a phone the step that needs you comes first, and the bar shows only what works now
+  const callCard = call && <Call view={view} step={call} types={p.types ?? []} actions={a} onAnswer={p.onAnswer} onPick={(node) => selectNode(p, node)} />;
   const first = d.events[0];
   const lastE = d.events.at(-1);
 
@@ -802,6 +808,7 @@ function RunScreen(p: RunScreenProps) {
           </span>
         </p>
       </div>
+      {p.phone && callCard && <div class="fr-callfirst">{callCard}</div>}
       <div class="fr-bar">
         <div class="k-chips" role="tablist" aria-label="Show the run as">
           {(["graph", "timeline"] as const).map((t) => (
@@ -811,15 +818,21 @@ function RunScreen(p: RunScreenProps) {
           ))}
         </div>
         <div class="btn-row fr-actions">
-          <button class="k-btn" disabled={!a.canRetry} onClick={() => a.retry()} title="Run the selected failed step again (R)" aria-keyshortcuts="r">
-            Retry step
-          </button>
-          <button class="k-btn line" disabled={!a.canReset} onClick={() => a.openReset()} title="Run again from the selected step's node (⇧R)" aria-keyshortcuts="Shift+R">
-            Reset from here
-          </button>
-          <button class="k-btn line" disabled={!a.canEvent} onClick={() => a.openEvent()} title="Send the run an event (E)" aria-keyshortcuts="e">
-            Send event
-          </button>
+          {showRetry && (
+            <button class={`k-btn${a.canRetry ? "" : " line"}`} disabled={!a.canRetry} onClick={() => a.retry()} title="Run the selected failed step again (R)" aria-keyshortcuts="r">
+              Retry step
+            </button>
+          )}
+          {showReset && (
+            <button class="k-btn line" disabled={!a.canReset} onClick={() => a.openReset()} title="Run again from the selected step's node (⇧R)" aria-keyshortcuts="Shift+R">
+              Reset from here
+            </button>
+          )}
+          {(a.canEvent || !p.phone) && (
+            <button class="k-btn line" disabled={!a.canEvent} onClick={() => a.openEvent()} title="Send the run an event (E)" aria-keyshortcuts="e">
+              Send event
+            </button>
+          )}
           {a.canCancel && (
             <button class="k-btn danger" onClick={a.openCancel} title="Cancel the run (C)" aria-keyshortcuts="c">
               Cancel run
@@ -837,8 +850,8 @@ function RunScreen(p: RunScreenProps) {
           <InlineError error={detail.error} onRetry={p.onRetry} />
         </div>
       )}
-      <div class={`fo-stage${call ? " has-call" : ""}`}>
-        {call && <Call view={view} step={call} types={p.types ?? []} actions={a} onAnswer={p.onAnswer} onPick={(node) => selectNode(p, node)} />}
+      <div class={`fo-stage${call && !p.phone ? " has-call" : ""}`}>
+        {!p.phone && callCard}
         {p.tab === "graph" ? (
           <div class="fr-graph run-graph">
             {/* the graph's colours in words, for screen readers */}
@@ -867,7 +880,7 @@ function RunScreen(p: RunScreenProps) {
       <p class="fo-foot">
         <span>
           {view.lastSeq.toLocaleString("en-GB")} journal entries
-          {first ? ` · ${fmtClockS(first.at)}${ix.endedAt && lastE ? ` to ${fmtClockS(lastE.at)}` : " on"}` : ""}
+          {first ? ` · ${ix.endedAt && lastE ? `${fmtClockS(first.at)} to ${fmtClockS(lastE.at)}` : `since ${fmtClockS(first.at)}`}` : ""}
         </span>
         <span>{p.status}</span>
       </p>
@@ -896,7 +909,7 @@ function Call({ view, step, types, actions: a, onAnswer, onPick }: { view: RunVi
         </h2>
         <p class="fo-err">
           {step.error ?? (step.status === "timed_out" ? "Timed out" : "Failed")}
-          {step.attempts > 1 ? `, ${step.attempts} attempts` : ""}
+          {step.attempts > 1 ? `, ${step.attempts} tries` : ""}
         </p>
         {names.length > 0 && <p>{names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ").replace(/, ([^,]*)$/, " and $1")} didn't run.</p>}
         <div class="btn-row">
