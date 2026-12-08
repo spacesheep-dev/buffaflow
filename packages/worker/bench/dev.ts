@@ -2,8 +2,8 @@
 // each engine build. The clock runs from the POST that starts a run to the GET that first sees it ended.
 //   node bench/dev.ts [--engine ts|wasm] [--reps 5]
 //   node bench/dev.ts --engine ts|wasm --cold 5      cold start: a new wrangler dev each time
-// Scenarios: a 1,000-step chain, and a For each over 10,000 items (concurrency 20), against a host that answers at
-// once (bench-host.ts). Prints a line a scenario and a `DEVBENCH {json}` line for each.
+// Scenarios: a 1,000-step chain, a For each over 10,000 items (concurrency 20), and a For each over 1,000 at its
+// limiter's cap (4 at once), against a host that answers at once (bench-host.ts). Prints a line a scenario and a `DEVBENCH {json}` line for each.
 // Cold start, on a new wrangler dev (so a new workerd, isolate and objects) each rep: the time from spawning it to
 // "Ready on" (wrangler's bundling plus workerd loading and compiling the script and any wasm), and the first run on
 // it, a 10-step chain, end to end; beside it the same chain once warm. Local only: Cloudflare's own cold start needs
@@ -28,18 +28,20 @@ const linear = (n: number) => ({
   nodes: [{ id: "ev", type: "bench.start" }, ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "bench.step" }))],
   wires: Array.from({ length: n }, (_, i) => wire(i ? `s${i - 1}` : "ev", "then", `s${i}`)),
 });
-const forEach = (n: number, concurrency: number) => ({
+const forEach = (n: number, concurrency: number, step = "bench.step") => ({
   version: "v1",
   nodes: [
     { id: "ev", type: "bench.start" },
     { id: "each", type: "flow.for_each", values: { items: Array.from({ length: n }, (_, i) => i), concurrency } },
-    { id: "s", type: "bench.step" },
+    { id: "s", type: step },
   ],
   wires: [wire("ev", "then", "each"), wire("each", "each", "s")],
 });
 const SCENARIOS = [
   { name: "linear 1,000", graph: linear(1000) },
   { name: "for_each 10,000, concurrency 20", graph: forEach(10_000, 20) },
+  // At its limit: 20 asked at once, the limiter gives 4, so most asks are refused and wait for a slot.
+  { name: "for_each 1,000, limit 4", graph: forEach(1000, 20, "bench.capped") },
 ];
 
 const freePort = () =>

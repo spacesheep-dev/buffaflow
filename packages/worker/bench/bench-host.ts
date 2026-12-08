@@ -10,6 +10,8 @@ const TYPES: Record<string, NodeTypeInfo> = {
   "bench.park": { name: "bench.park", kind: "action", version: "1", inputs: [exec("run")], outputs: [exec("then"), exec("failed"), exec("timeout")] },
   "bench.big": { name: "bench.big", kind: "action", version: "1", inputs: [exec("run"), { name: "in" }], outputs: [exec("then"), exec("failed"), { name: "value" }] },
   "bench.step": { name: "bench.step", kind: "action", version: "1", inputs: [exec("run")], outputs: [exec("then"), exec("failed")] },
+  // The same step under its own limit (bench/wrangler.toml: 4 at once), so a For each is refused slots on most asks.
+  "bench.capped": { name: "bench.capped", kind: "action", version: "1", inputs: [exec("run")], outputs: [exec("then"), exec("failed")] },
 };
 
 export class BenchSteps extends WorkerEntrypoint {
