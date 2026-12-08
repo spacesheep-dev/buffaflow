@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["buffaflow-core", "buffaflow-wasm"]
+members = ["buffaflow-core", "buffaflow-wasm", "buffaflow"]
 
 [profile.release]
 opt-level = 3
