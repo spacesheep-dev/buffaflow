@@ -17,6 +17,7 @@ commit it was measured on.
 | Tried, not kept: warming the module at the Worker's top level | Worker Startup Time 23 to 31 ms (TypeScript) | 34 to 44 ms; the first run's gain is inside the 100 to 150 ms spread | 1efea88 (not merged); note 693bfb8 |
 | Tried, no gain, kept: `pending` only when it changes | answers 18.1 MB (30.0 with the limiter) | 7.4 MB (9.1); no speed change on Cloudflare | 26c27cf, e517865; pass ce65a92 |
 | Tried, not kept: `wasm-opt -Oz`; core at opt-level "s" | 226,771 bytes gzipped, first run's end 11.07 ms | 223,451, 12.35 ms; 209,808, 9.91 ms, warm 8% to 45% slower | on 3923c0e (table under "the first run") |
+| Local, not Cloudflare: index rows pushed to the index object in a For each 10,000 | 46 / 450 | 16 / 17 | 969c9c8 |
 
 Written by hand on 2026-12-08 07:46 UTC (branch `bfrust`, after the speed pass) from three programs run one after the
 other, three rounds, on the same machine:
