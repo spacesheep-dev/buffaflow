@@ -1,6 +1,6 @@
 // The engine's benchmarks, on each store: `pnpm bench` (node bench/run.ts), or `node bench/run.ts --quick`.
 //
-//   linear      a graph of 1,000 steps in a row: steps per second
+//   linear      a graph of 1,000 steps in a row: steps per second; again with a 4 KiB text in and out of each step
 //   for_each    one For each over 10,000 items: steps per second
 //   resume      a run with a 10,000-entry journal, parked on a wait: a new engine's wake() (replay), and on SQLite
 //               also after reopening the file, as a new process would
@@ -33,6 +33,8 @@ const ONLY = onlyIdx > 0 ? process.argv[onlyIdx + 1] : undefined;
 
 const SIZE = {
   linear: 1_000,
+  /** Over a sixth of the 16 KiB inline limit and under a third: a size jsonOver serialises to measure. */
+  payloadBytes: 4 * 1024,
   forEach: 10_000,
   resumeEntries: 10_000,
   waitingRuns: QUICK ? 200 : 1_000,
@@ -383,7 +385,7 @@ function report(rows: Row[], missing: string[], corePath: string, failures: stri
     lines.push("");
   }
   lines.push("## How it measures", "");
-  lines.push(`- **linear**: start → ${SIZE.linear.toLocaleString("en")} \`bench.step\` actions in a row. **for_each**: one \`flow.for_each\` over ${SIZE.forEach.toLocaleString("en")} items, one host step each, at the default concurrency (1) and at 100. Each item is two \`step_done\` entries (its iteration and its host step), so host steps/s is the per-item rate. Each sample is a whole run on a fresh store; steps/s counts \`step_done\` entries.`);
+  lines.push(`- **linear**: start → ${SIZE.linear.toLocaleString("en")} \`bench.step\` actions in a row; once more with a ${SIZE.payloadBytes / 1024} KiB text given to each step and given back, so each input and output is a size the engine serialises once to see if it fits inline (over a sixth of the 16 KiB limit). **for_each**: one \`flow.for_each\` over ${SIZE.forEach.toLocaleString("en")} items, one host step each, at the default concurrency (1) and at 100. Each item is two \`step_done\` entries (its iteration and its host step), so host steps/s is the per-item rate. Each sample is a whole run on a fresh store; steps/s counts \`step_done\` entries.`);
   lines.push(`- **resume**: a run of ~${SIZE.resumeEntries.toLocaleString("en")} journal entries parked on a year-long wait. A new engine over the same store calls \`wake()\`, which must replay the journal and write nothing. On SQLite, also after reopening the file.`);
   lines.push(`- **bytes**: journal bytes are the \`exportJournal\` JSONL. Heap is \`heapUsed\` growth after GC across ${SIZE.waitingRuns.toLocaleString("en")} parked runs, divided by their count. It includes the memory store's copy of each journal, and the engine's in-memory state for the runs it caches (\`maxCachedRuns\`, default 256; the rest are replayed when next touched).`);
   lines.push("- Timers fire only when the bench says (a recorded `wakeAt`, then `wake()`); the clock moves only then. Ids are a counter.", "");
@@ -415,6 +417,7 @@ async function main() {
         }
       };
       await step("linear", () => throughput(rows, createEngine, t, `linear ${SIZE.linear.toLocaleString("en")}`, linearGraph(SIZE.linear), {}, SAMPLES.linear));
+      await step("linear 4 KiB", () => throughput(rows, createEngine, t, `linear ${SIZE.linear.toLocaleString("en")}, 4 KiB in and out a step`, linearGraph(SIZE.linear, { payloadBytes: SIZE.payloadBytes }), {}, SAMPLES.linear));
       await step("for_each", () => throughput(rows, createEngine, t, `for_each ${SIZE.forEach.toLocaleString("en")}`, forEachGraph(SIZE.forEach), { items: items(SIZE.forEach) }, SAMPLES.forEach));
       await step("for_each x100", () => throughput(rows, createEngine, t, `for_each ${SIZE.forEach.toLocaleString("en")}, concurrency 100`, forEachGraph(SIZE.forEach, 100), { items: items(SIZE.forEach) }, SAMPLES.forEach));
       await step("resume", () => resume(rows, createEngine, t, SAMPLES.resume));
