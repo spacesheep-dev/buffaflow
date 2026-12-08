@@ -112,13 +112,20 @@ the caller can't work it out (below).
   sends them in order after the answer (the queue is the Worker's).
 - The isolate dies while a call is `open` (`ctx.abort`, eviction): nothing was written, so the next `wake` on a new
   handle replays the journal and asks again. Slots granted to the dead call run out with their leases.
-- `pending`: all needs not yet answered, and the limiter slots held by steps at the host. Empty: the run is settled
-  as far as this handle knows (`settled()`, `testBusy()`, the lease). It is left out when its `needs` are what the
-  caller already knows: the needs waiting after the last answer, less those this call's `answers` named, plus this
-  answer's `needs`. So it comes only when a need went without its answer (its step timed out, was cancelled or reset,
-  or an open op was worked out again), or when an answered need still waits. A step need answered by an `answer`
-  that is left `open` counts as answered: it is not listed again. `held` comes with it and is as of that
-  answer. `{"op": "pending", "handle": h}` is a read whose answer always has it (result `null`).
+- `pending`: all needs not yet answered (`needs`, their ids), and the limiter slots held by steps at the host
+  (`held`). Empty: the run is settled as far as this handle knows (`settled()`, `testBusy()`, the lease). The rule:
+  - **It is left out when the caller can work it out.** Then the waiting needs are the ones waiting after the
+    handle's answer before, less those this call's `answers` named, plus this answer's own `needs`. A caller keeps
+    that set and changes it so on every answer without `pending`; on an answer with `pending` it replaces the set.
+  - **It is there on a handle's first answer, whatever the op**, so a caller that made a new handle (the isolate
+    died and the run was reloaded) starts from the module's view and never from one it kept.
+  - **It is there whenever that sum would be wrong:** a need went without its answer (its step timed out, was
+    cancelled or reset, or an open op was worked out again and asks for other needs), or an answered need still
+    waits.
+  - A step need answered by an `answer` that is left `open` counts as answered: it is not listed again.
+  - **`held` comes only with `pending`**, and is as of that answer. An answer without `pending` says nothing of the
+    slots held: a caller that needs them asks.
+  - `{"op": "pending", "handle": h}` is a read whose answer always has it (result `null`).
 - `effects`: for JS to do after the call and **before it answers the call's needs**, in this order (a slot given
   back here is one the limiter can give to the `limiter` need beside it). `timer`: `{at}` to set, `{clear: true}` to
   clear, absent: no change. `sharedState` writes and `releases` are best effort, as the TS engine's. A release names

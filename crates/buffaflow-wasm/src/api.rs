@@ -22,6 +22,8 @@ struct Handle {
     owed: Vec<String>,
     /// This call's answer says `pending` whatever it is (the `pending` op).
     say_pending: bool,
+    /// No answer yet: the first one says `pending`, so a caller that reloads the run never works from an old view.
+    fresh: bool,
 }
 /// A change op that stopped inside its transaction: nothing of it is written.
 struct Open {
@@ -137,7 +139,7 @@ fn new(req: &Value) -> Result<String> {
     let limited: Vec<String> = o["limited"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
     let out = Rc::new(RefCell::new(Out::default()));
     let io = Io { run: run.into(), out: out.clone(), limited: limited.into() };
-    let handle = Handle { run: run.to_string(), engine: Engine::new(io.deps(), options), out, trace: o["trace"] == true, open: None, known: Vec::new(), answered: Vec::new(), owed: Vec::new(), say_pending: false };
+    let handle = Handle { run: run.to_string(), engine: Engine::new(io.deps(), options), out, trace: o["trace"] == true, open: None, known: Vec::new(), answered: Vec::new(), owed: Vec::new(), say_pending: false, fresh: true };
     HANDLES.with_borrow_mut(|all| {
         let at = all.iter().position(Option::is_none).unwrap_or_else(|| {
             all.push(None);
@@ -355,7 +357,8 @@ impl Handle {
             text.push(']');
         }
         // `pending` only when the caller can't work it out: a need it knew of is gone without its answer (a step
-        // timed out, cancelled or reset), or is still waiting after its answer; or it asked (the `pending` op).
+        // timed out, cancelled or reset), or is still waiting after its answer; or it asked (the `pending` op); or
+        // this is the handle's first answer.
         let waiting: Vec<String> = self.open.iter().flat_map(|o| o.shared.iter().chain(o.limiter.iter().map(|l| &l.0))).cloned().chain(out.steps.iter().map(|s| format!("n{}", s.0))).collect();
         if self.open.is_none() {
             self.owed.clear();
@@ -363,7 +366,8 @@ impl Handle {
         let waiting: Vec<String> = waiting.into_iter().filter(|id| !self.owed.contains(id)).collect();
         let answered = std::mem::take(&mut self.answered);
         let as_expected = self.known.iter().all(|id| waiting.contains(id) != answered.contains(id));
-        if !as_expected || std::mem::take(&mut self.say_pending) {
+        let asked = std::mem::take(&mut self.say_pending) | std::mem::take(&mut self.fresh);
+        if !as_expected || asked {
             text.push_str(",\"pending\":{\"needs\":[");
             for (i, id) in waiting.iter().enumerate() {
                 text.push_str(if i == 0 { "\"" } else { ",\"" });

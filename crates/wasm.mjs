@@ -133,7 +133,7 @@ function runFixture(name, graph, file, { dropOpen = false, shared, trace, rootTr
   const host = cannedHost(file);
   const limiter = file.limits ? memoryLimiter(file.limits, clock) : undefined;
   let timer;
-  const seen = { opens: 0, refused: 0, sharedReads: 0, cancels: [], stepTraces: [], failures: [], calls: 0, pendingSaid: 0, pendingWrong: [] };
+  const seen = { opens: 0, refused: 0, sharedReads: 0, cancels: [], stepTraces: [], failures: [], calls: 0, pendingSaid: 0, pendingFirst: 0, pendingWrong: [] };
   let seed = 1;
   const io = {
     now: () => clock.now,
@@ -156,12 +156,18 @@ function runFixture(name, graph, file, { dropOpen = false, shared, trace, rootTr
   // What a caller knows of the handle's waiting needs with `pending` said only when it must be: the last one said,
   // less the needs it answered since, plus the needs it was given. After every call it is what the `pending` op says.
   let waiting = new Set();
+  let first = false; // the next answer is a new handle's first: it always says `pending`
   const call = (request) => {
     const answer = wasm.call(io, request);
-    if (request.op === "new" || request.op === "drop") waiting = new Set();
+    if (request.op === "new" || request.op === "drop") [waiting, first] = [new Set(), request.op === "new"];
     else {
       seen.calls++;
-      if (answer.pending) (seen.pendingSaid++, (waiting = new Set(answer.pending.needs)));
+      if (first) {
+        seen.pendingFirst++;
+        if (!answer.pending) seen.pendingWrong.push(`${request.op}: a new handle's first answer has no pending`);
+        else waiting = new Set(answer.pending.needs);
+        first = false;
+      } else if (answer.pending) (seen.pendingSaid++, (waiting = new Set(answer.pending.needs)));
       else {
         for (const a of request.answers ?? []) waiting.delete(a.id);
         for (const n of answer.needs ?? []) waiting.add(n.id);
@@ -288,12 +294,13 @@ const tried = (name, f) => {
 };
 
 let same = 0;
-const pending = { calls: 0, said: 0, by: [] };
+const pending = { calls: 0, said: 0, first: 0, by: [] };
 for (const name of names) {
   same += tried(name, () => {
     const got = runFixture(name, load(`${name}.json`), load(`${name}.host.json`));
     pending.calls += got.seen.calls;
     pending.said += got.seen.pendingSaid;
+    pending.first += got.seen.pendingFirst;
     if (got.seen.pendingSaid) pending.by.push(name);
     if (got.journal !== golden(name)) return (console.log(`${name}: its journal through the API differs`), false);
     // The stored index row is the one the journal alone gives, and the view's.
@@ -302,9 +309,10 @@ for (const name of names) {
   });
 }
 report("goldens through the API, byte for byte", same, names.length, 37);
-// `pending` is said only when a need went without its answer: a few fixtures (a step timed out, cancelled, reset).
-console.log(`pending said in ${pending.said} of ${pending.calls} answers (${pending.by.join(", ")})`);
-if (pending.said === 0 || pending.said * 4 > pending.calls) failed = true;
+// `pending` is said on a handle's first answer, and after it only when a need went without its answer: a few
+// fixtures (a step timed out, cancelled, reset).
+console.log(`pending said in ${pending.first} first answers (one a handle) and ${pending.said} of the ${pending.calls - pending.first} after them (${pending.by.join(", ")})`);
+if (pending.first < names.length || pending.said === 0 || pending.said * 4 > pending.calls) failed = true;
 
 if (core.job) {
   same = 0;
