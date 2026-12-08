@@ -1,7 +1,7 @@
 //! Everything an engine needs, in memory: a store, a timer, a limiter, a clock you move by hand and run ids that
 //! count up. For tests, the golden journals, and as the reference other stores are checked against.
 use crate::contract::*;
-use crate::util::{to_json, Error, Obj, Result};
+use crate::util::{Error, Obj, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -51,7 +51,7 @@ impl Store for MemoryStore {
             return Err(Error::JournalConflict { run: run.into(), expected: expect_seq, actual: at });
         }
         if !entries.is_empty() {
-            journals.entry(run.to_string()).or_default().extend(entries.iter().map(to_json));
+            journals.entry(run.to_string()).or_default().extend(entries.iter().map(Entry::line));
         }
         Ok(at + entries.len() as u64)
     }

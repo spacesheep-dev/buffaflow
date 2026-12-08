@@ -1,6 +1,7 @@
 //! Small pure helpers: JSON written the way JavaScript writes it, durations, equality, secrets.
 //! The journal is compared with the TypeScript core's byte for byte, so numbers and key order follow JS here.
 use serde::Serialize;
+use serde_json::ser::CompactFormatter;
 use serde_json::{Map, Value};
 use std::io;
 
@@ -61,10 +62,11 @@ pub fn js_num(x: f64) -> String {
 }
 
 struct JsFmt;
-impl serde_json::ser::Formatter for JsFmt {
+use serde_json::ser::Formatter;
+impl Formatter for JsFmt {
     fn write_f64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: f64) -> io::Result<()> {
         if v.fract() == 0.0 && v.abs() < 9e15 {
-            return write!(w, "{}", v as i64); // every entry's `at`: no float formatting, nothing allocated
+            return CompactFormatter.write_i64(w, v as i64); // every entry's `at`: no float formatting, nothing allocated
         }
         w.write_all(js_num(v).as_bytes())
     }
@@ -72,24 +74,71 @@ impl serde_json::ser::Formatter for JsFmt {
         if v > 1 << 53 {
             w.write_all(js_num(v as f64).as_bytes())
         } else {
-            w.write_all(v.to_string().as_bytes())
+            CompactFormatter.write_u64(w, v)
         }
     }
     fn write_i64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: i64) -> io::Result<()> {
         if v.unsigned_abs() > 1 << 53 {
             w.write_all(js_num(v as f64).as_bytes())
         } else {
-            w.write_all(v.to_string().as_bytes())
+            CompactFormatter.write_i64(w, v)
         }
     }
+}
+
+pub(crate) fn write_json<T: Serialize + ?Sized>(v: &T, out: &mut Vec<u8>) {
+    v.serialize(&mut serde_json::Serializer::with_formatter(out, JsFmt)).expect("JSON");
 }
 
 /// JSON.stringify.
 pub fn to_json<T: Serialize + ?Sized>(v: &T) -> String {
     let mut out = Vec::with_capacity(128);
-    v.serialize(&mut serde_json::Serializer::with_formatter(&mut out, JsFmt)).expect("JSON");
+    write_json(v, &mut out);
     String::from_utf8(out).expect("utf8")
 }
+
+// ---------- maps the engine keeps for itself ----------
+
+/// FxHash (rustc's): a few instructions a word, where SipHash is the cost of every lookup. Not proof against chosen
+/// keys; the keys here are step ids, node ids and step numbers, all the run's own.
+#[derive(Clone, Copy, Default)]
+pub struct Fx(u64);
+impl Fx {
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+impl std::hash::Hasher for Fx {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            self.add(u64::from_le_bytes(c.try_into().expect("8 bytes")));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(last));
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.add(n as u64);
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.add(n as u64);
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.add(n);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
+pub type FastSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<Fx>>;
 
 /// String(v), for messages: `undefined` for a missing value, lists joined with commas.
 pub fn js_string(v: Option<&Value>) -> String {

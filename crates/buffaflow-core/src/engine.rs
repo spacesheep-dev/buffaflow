@@ -6,7 +6,7 @@ use crate::plan::{DataWire, Flow, WireKind, MAX_ITEMS, MAX_ITEMS_BYTES};
 use crate::state::*;
 use crate::util::*;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -44,13 +44,13 @@ impl Default for Options {
 
 /// The last `cap` values put in, by key.
 struct Lately<K, V> {
-    map: HashMap<K, V>,
+    map: FastMap<K, V>,
     order: VecDeque<K>,
     cap: usize,
 }
 impl<K: Hash + Eq + Clone, V: Clone> Lately<K, V> {
     fn new(cap: usize) -> Self {
-        Lately { map: HashMap::new(), order: VecDeque::new(), cap }
+        Lately { map: FastMap::default(), order: VecDeque::new(), cap }
     }
     fn put(&mut self, k: K, v: V) {
         if self.map.insert(k.clone(), v).is_none() {
@@ -78,9 +78,9 @@ struct Cancel {
 
 #[derive(Default)]
 struct Runtime {
-    st: Option<RunState>,
+    st: Option<Box<RunState>>,
     /// Host calls out from this engine, by step: the run_seq they were made for and the call's id.
-    inflight: HashMap<String, (u64, u64)>,
+    inflight: FastMap<String, (u64, u64)>,
     /// Limiter slots held by calls the host hasn't answered: step, run_seq, node type.
     held: Vec<(String, u64, String)>,
     /// What the run's timer is set to; None: not known (set it again).
@@ -94,7 +94,7 @@ struct Runtime {
 struct Ctx {
     run: String,
     rt: Runtime,
-    st: RunState,
+    st: Box<RunState>,
     now: f64,
     out: Vec<Entry>,
     calls: Vec<Call>,
@@ -102,8 +102,8 @@ struct Ctx {
     shared: Vec<(String, Value)>,
     cancels: Vec<Cancel>,
     acquired: Vec<String>,
-    refused: HashSet<String>,
-    finished: HashSet<String>,
+    refused: FastSet<String>,
+    finished: FastSet<String>,
     progress: bool,
     due_now: bool,
 }
@@ -165,6 +165,14 @@ impl Engine {
             Ok(v.clone())
         }
     }
+    /// What the journal holds for a step's input or outputs: the value itself, or the blob it was put in.
+    fn stored_rc(&mut self, v: &Rc<Value>) -> Result<Rc<Value>> {
+        if needs_blob(v) {
+            self.put_json(v).map(Rc::new)
+        } else {
+            Ok(v.clone())
+        }
+    }
     fn get_json(&mut self, r: &BlobRef) -> Result<Rc<Value>> {
         if let Some(v) = self.blobs.map.get(&r.blob) {
             return Ok(v.clone());
@@ -189,7 +197,7 @@ impl Engine {
                     Some(Entry { seq: s, body: Body::StepDone { outputs: out, .. }, .. }) if s == *seq && *outputs => out,
                     _ => return Err(Error::Invalid(format!("run {run}: entry {seq} has no {}", if *outputs { "outputs" } else { "input" }))),
                 };
-                let value = if is_blob_ref(&got) { self.get_json(&blob_ref(&got))? } else { Rc::new(got) };
+                let value = if is_blob_ref(&got) { self.get_json(&blob_ref(&got))? } else { got };
                 self.lately.put(key, value.clone());
                 Ok(value)
             }
@@ -199,7 +207,7 @@ impl Engine {
     // ---------- loading ----------
 
     /// Apply the journal after `after` to `st`, a page at a time: a long journal is never held whole.
-    fn apply_from(&self, run: &str, st: &mut Option<RunState>, after: u64, last: u64) -> Result<()> {
+    fn apply_from(&self, run: &str, st: &mut Option<Box<RunState>>, after: u64, last: u64) -> Result<()> {
         let host = &self.d.host;
         let mut seq = after;
         while seq < last {
@@ -219,6 +227,9 @@ impl Engine {
             return Ok(());
         }
         let last = self.d.store.last_seq(run)?;
+        if rt.st.as_ref().is_some_and(|st| st.seq == last) {
+            return Ok(());
+        }
         if let Some(st) = rt.st.take() {
             let had = st.seq;
             let mut st = Some(st);
@@ -263,7 +274,7 @@ impl Engine {
         // What the state leaves in the journal is likely read next (the following step's input): keep it at hand.
         if let Body::StepDone { outputs: v, .. } | Body::StepStarted { input: v, .. } = &e.body {
             if stays_in_journal(v) {
-                self.lately.put((ctx.run.clone(), e.seq), Rc::new(v.clone()));
+                self.lately.put((ctx.run.clone(), e.seq), v.clone());
             }
         }
         ctx.out.push(e);
@@ -335,7 +346,7 @@ impl Engine {
         self.end_run(ctx, "failed", Some(reason), Some("journal_full"))
     }
 
-    fn new_ctx(&self, run: &str, rt: Runtime, mut st: RunState) -> Ctx {
+    fn new_ctx(&self, run: &str, rt: Runtime, mut st: Box<RunState>) -> Ctx {
         (st.ready.compact(), st.open_steps.compact(), st.waiting.compact(), st.timed.compact(), st.joins.compact(), st.signals.compact());
         Ctx {
             run: run.to_string(),
@@ -348,8 +359,8 @@ impl Engine {
             shared: vec![],
             cancels: vec![],
             acquired: vec![],
-            refused: HashSet::new(),
-            finished: HashSet::new(),
+            refused: FastSet::default(),
+            finished: FastSet::default(),
             progress: false,
             due_now: false,
         }
@@ -508,7 +519,7 @@ impl Engine {
         for i in 0..ctx.st.timed.slots() {
             let Some(&(step, _)) = ctx.st.timed.slot(i) else { continue };
             let s = ctx.st.step(step);
-            if s.phase == Phase::Running && ctx.rt.inflight.get(&s.id).map(|f| f.0) != Some(s.run_seq) {
+            if s.phase == Phase::Running && ctx.rt.inflight.get(&*s.id).map(|f| f.0) != Some(s.run_seq) {
                 let input = self.record(&ctx.run, s.input.clone().as_ref())?;
                 self.push_call(ctx, step, &input, None);
             }
@@ -531,7 +542,7 @@ impl Engine {
             i += 1;
             let s = ctx.st.step(step).clone();
             let p = &plan.nodes[s.plan];
-            let timed_out = |port: Option<&str>, next: Vec<String>| Body::StepTimedOut { step: s.id.clone(), port: port.map(String::from), next };
+            let timed_out = |port: Option<&str>, next: Vec<String>| Body::StepTimedOut { step: s.id.to_string(), port: port.map(String::from), next };
             if s.phase == Phase::Retry {
                 if s.retry_at.is_some_and(|at| at <= now) {
                     self.start_attempt(ctx, step)?;
@@ -541,14 +552,14 @@ impl Engine {
                     continue;
                 }
                 let message = format!("timed out after {}", p.timeout_text);
-                if ctx.rt.inflight.get(&s.id).is_some_and(|f| f.0 == s.run_seq) {
-                    ctx.rt.inflight.remove(&s.id);
+                if ctx.rt.inflight.get(&*s.id).is_some_and(|f| f.0 == s.run_seq) {
+                    ctx.rt.inflight.remove(&*s.id);
                     self.fail_attempt(ctx, step, &message, true, false, "timed_out")?;
                 } else if ((s.attempt - s.budget_base) as f64) < p.retry.as_ref().map_or(1.0, |r| r.max) + INTERRUPTED_EXTRA {
                     // Nobody here is waiting for this call: it was lost with its process (a crash, a deploy). That is
                     // not the step's failure. It runs again (same key), a few times more than its retries allow.
                     (ctx.progress, ctx.due_now) = (true, true);
-                    self.emit(ctx, Body::StepFailed { step: s.id, attempt: s.attempt, message: INTERRUPTED.into(), then: Then::Retry { retry_at: now } })?;
+                    self.emit(ctx, Body::StepFailed { step: s.id.to_string(), attempt: s.attempt, message: INTERRUPTED.into(), then: Then::Retry { retry_at: now } })?;
                 } else {
                     self.fail_attempt(ctx, step, &message, false, false, "timed_out")?;
                 }
@@ -586,17 +597,17 @@ impl Engine {
         if p.flow.is_some() && s.iter {
             return Ok(()); // an iteration is started by its For each, never from the ready list
         }
-        let collect_result = p.flow == Some(Flow::Collect) && depth_of(&s.scope) < p.chain.len();
-        let mut input = json!({});
+        let collect_result = p.flow == Some(Flow::Collect) && depth_of(s.scope()) < p.chain.len();
+        let mut input = Rc::new(json!({}));
         if !(collect_result || matches!(p.flow, Some(Flow::Join | Flow::Parallel))) {
-            let r = self.resolve_input(ctx, s.plan, &s.scope)?;
+            let r = self.resolve_input(ctx, s.plan, s.scope())?;
             if r.blocked {
                 return Ok(());
             }
             if let Some(error) = r.error {
                 return self.fail_final(ctx, step, &error, Some(0), STEP_FAILED);
             }
-            input = r.input;
+            input = Rc::new(r.input);
         }
         let mut slot = None;
         if p.flow.is_none() {
@@ -606,13 +617,13 @@ impl Engine {
             }
         }
         ctx.progress = true;
-        let stored = self.stored(&input)?;
-        self.emit(ctx, Body::StepStarted { step: s.id.clone(), node: p.id.clone(), input: stored, key: s.key(&ctx.run), attempt: s.attempt + 1 })?;
+        let stored = self.stored_rc(&input)?;
+        self.emit(ctx, Body::StepStarted { step: s.id.to_string(), node: p.id.clone(), input: stored, key: s.key(&ctx.run), attempt: s.attempt + 1 })?;
         if p.flow.is_none() {
             self.push_call(ctx, step, &input, slot);
             return Ok(());
         }
-        self.run_flow(ctx, step, input, collect_result)
+        self.run_flow(ctx, step, &input, collect_result)
     }
 
     /// A new attempt of a step that has run before: same key, same input.
@@ -624,10 +635,10 @@ impl Engine {
         ctx.progress = true;
         // The same input again: a blob stays a blob, a value the state left in the journal is written out again.
         let stored = match &s.input {
-            Some(Stored::Blob(r)) => json!({ "blob": r.blob, "bytes": r.bytes }),
-            _ => (*input).clone(),
+            Some(Stored::Blob(r)) => Rc::new(json!({ "blob": r.blob, "bytes": r.bytes })),
+            _ => input.clone(),
         };
-        self.emit(ctx, Body::StepStarted { step: s.id.clone(), node: p.id.clone(), input: stored, key: s.key(&ctx.run), attempt: s.attempt + 1 })?;
+        self.emit(ctx, Body::StepStarted { step: s.id.to_string(), node: p.id.clone(), input: stored, key: s.key(&ctx.run), attempt: s.attempt + 1 })?;
         self.push_call(ctx, step, &input, slot);
         Ok(true)
     }
@@ -656,19 +667,19 @@ impl Engine {
         let p = &ctx.st.plan.nodes[s.plan];
         let req = StepRequest {
             run: ctx.run.clone(),
-            step: s.id.clone(),
-            node: p.node.clone(),
+            step: s.id.to_string(),
+            node: ctx.st.plan.node_value(s.plan, &ctx.st.graph),
             input: input.as_object().cloned().unwrap_or_default(),
             key: s.key(&ctx.run),
             attempt: s.attempt,
             deadline: s.started_at + p.timeout_ms,
             scope: ctx.st.scope.clone(),
             actor: ctx.st.actor.clone(),
-            resume: s.resume.clone(),
+            resume: s.resume.as_deref().cloned(),
         };
         self.calls_made += 1;
-        ctx.rt.inflight.insert(s.id.clone(), (s.run_seq, self.calls_made));
-        ctx.calls.push(Call { id: self.calls_made, step: s.id.clone(), run_seq: s.run_seq, req, slot });
+        ctx.rt.inflight.insert(s.id.to_string(), (s.run_seq, self.calls_made));
+        ctx.calls.push(Call { id: self.calls_made, step: s.id.to_string(), run_seq: s.run_seq, req, slot });
     }
 
     // ---------- data inputs ----------
@@ -677,7 +688,8 @@ impl Engine {
         let plan = ctx.st.plan.clone();
         let p = &plan.nodes[node];
         let mut out = Resolved::default();
-        let values = p.node.get("values").and_then(Value::as_object);
+        let graph = ctx.st.graph.clone();
+        let values = graph["nodes"][node].get("values").and_then(Value::as_object);
         let mut input = values.cloned().unwrap_or_default();
         for (port, wires) in &p.data_in {
             let mut found = false;
@@ -763,10 +775,11 @@ impl Engine {
         }
         let Some(slot) = self.acquire(ctx, &plan.nodes[node].type_name) else { return Ok(()) };
         ctx.progress = true;
-        let stored = self.stored(&r.input)?;
+        let input = Rc::new(r.input);
+        let stored = self.stored_rc(&input)?;
         let (key, attempt) = fresh_key(&ctx.st, id);
         self.emit(ctx, Body::StepStarted { step: id.into(), node: plan.nodes[node].id.clone(), input: stored, key, attempt })?;
-        self.push_call(ctx, ctx.st.by_id[id], &r.input, slot);
+        self.push_call(ctx, ctx.st.by_id[id], &input, slot);
         Ok(())
     }
 
@@ -775,10 +788,11 @@ impl Engine {
     /// Close a step as done: its entry, then a state_set for each state field wired to one of its outputs.
     fn close_done(&mut self, ctx: &mut Ctx, step: usize, outputs: Value, port: &str, next: Option<Vec<String>>) -> Result<()> {
         let s = ctx.st.step(step);
-        let id = s.id.clone();
+        let id = s.id.to_string();
         let sets = if port.is_empty() { vec![] } else { ctx.st.plan.nodes[s.plan].state_sets.clone() };
         let next = next.unwrap_or_else(|| next_of(&ctx.st, step, port));
-        let stored = self.stored(&outputs)?;
+        let outputs = Rc::new(outputs);
+        let stored = self.stored_rc(&outputs)?;
         self.emit(ctx, Body::StepDone { step: id, outputs: stored, port: port.into(), next })?;
         ctx.closers.push(step);
         ctx.progress = true;
@@ -798,12 +812,12 @@ impl Engine {
         let now = ctx.now;
         let s = ctx.st.step(step);
         let (id, attempt, used) = (s.id.clone(), s.attempt, (s.attempt - s.budget_base) as f64);
-        let failed = |then| Body::StepFailed { step: id.clone(), attempt, message: message.into(), then };
+        let failed = |then| Body::StepFailed { step: id.to_string(), attempt, message: message.into(), then };
         ctx.progress = true;
         if unknown_outcome {
             self.emit(ctx, failed(Then::Ask { ask: true }))?;
             let wait = WaitSpec { on: "answer".into(), matching: Some(json!({ "name": "answer", "where": { "step": id } })), timeout: Some(ASK_TIMEOUT.into()), until: None, job: None };
-            self.emit(ctx, Body::StepWaiting { step: id.clone(), wait, deadline: Some(now + ASK_MS) })?;
+            self.emit(ctx, Body::StepWaiting { step: id.to_string(), wait, deadline: Some(now + ASK_MS) })?;
             return self.offer_pending(ctx, step);
         }
         if let Some(retry) = ctx.st.plan.nodes[s.plan].retry.as_ref().filter(|r| retryable && used < r.max) {
@@ -822,7 +836,7 @@ impl Engine {
         let then = if wired || s.side.is_some() || s.pulled { Then::Port { port: "failed".into(), next: next_of(&ctx.st, step, "failed") } } else { Then::RunFails { run_fails: true } };
         let run_fails = matches!(then, Then::RunFails { .. });
         ctx.progress = true;
-        self.emit(ctx, Body::StepFailed { step: id.clone(), attempt: attempt.unwrap_or(s.attempt), message: message.into(), then })?;
+        self.emit(ctx, Body::StepFailed { step: id.to_string(), attempt: attempt.unwrap_or(s.attempt), message: message.into(), then })?;
         if run_fails {
             return self.end_run(ctx, "failed", Some(format!("{id}: {message}")), Some(code));
         }
@@ -837,7 +851,7 @@ impl Engine {
             .keys()
             .filter_map(|i| {
                 let step = ctx.st.step(*i);
-                step.wait.as_ref()?.job.clone().map(|job| Cancel { step: step.id.clone(), job, key: step.key(&ctx.run) })
+                step.wait.as_ref()?.job.clone().map(|job| Cancel { step: step.id.to_string(), job, key: step.key(&ctx.run) })
             })
             .collect();
         for c in jobs {
@@ -872,8 +886,8 @@ impl Engine {
                     if !rec.ports.is_empty() && (p.join_any || ready()) {
                         let jid = jid.clone();
                         let (key, attempt) = fresh_key(&ctx.st, &jid);
-                        self.emit(ctx, Body::StepStarted { step: jid.clone(), node: p.id.clone(), input: json!({}), key, attempt })?;
-                        let step = ctx.st.by_id[&jid];
+                        self.emit(ctx, Body::StepStarted { step: jid.clone(), node: p.id.clone(), input: Rc::new(json!({})), key, attempt })?;
+                        let step = ctx.st.by_id[&*jid];
                         self.close_done(ctx, step, json!({ "arrived": ctx.st.step(step).arrived.clone().unwrap_or_default() }), "then", None)?;
                     }
                 }
@@ -930,15 +944,15 @@ impl Engine {
         let id = format!("{}[{i}]", s.id);
         let key = step_key(&ctx.run, &id, ctx.st.reset_counts.get(&id).copied().unwrap_or(0));
         let node = ctx.st.plan.nodes[s.plan].id.clone();
-        self.emit(ctx, Body::StepStarted { step: id.clone(), node, input: json!({ "index": i }), key, attempt: 1 })?;
-        self.close_done(ctx, ctx.st.by_id[&id], json!({ "item": items.get(i), "index": i }), "each", None)
+        self.emit(ctx, Body::StepStarted { step: id.clone(), node, input: Rc::new(json!({ "index": i })), key, attempt: 1 })?;
+        self.close_done(ctx, ctx.st.by_id[&*id], json!({ "item": items.get(i), "index": i }), "each", None)
     }
 
     fn finish_for_each(&mut self, ctx: &mut Ctx, fe: usize, count: usize) -> Result<()> {
         let s = ctx.st.step(fe);
         let plan = &ctx.st.plan;
-        let collects = plan.nodes[s.plan].collects.iter().map(|c| if s.scope.is_empty() { plan.nodes[*c].id.clone() } else { format!("{}.{}", s.scope, plan.nodes[*c].id) });
-        let mut next: Vec<String> = collects.filter(|id| !ctx.st.by_id.contains_key(id)).collect();
+        let collects = plan.nodes[s.plan].collects.iter().map(|c| if s.scope().is_empty() { plan.nodes[*c].id.clone() } else { format!("{}.{}", s.scope(), plan.nodes[*c].id) });
+        let mut next: Vec<String> = collects.filter(|id| !ctx.st.by_id.contains_key(id.as_str())).collect();
         for id in next_of(&ctx.st, fe, "done") {
             if !next.contains(&id) {
                 next.push(id);
@@ -949,7 +963,7 @@ impl Engine {
 
     // ---------- flow nodes ----------
 
-    fn run_flow(&mut self, ctx: &mut Ctx, step: usize, input: Value, collect_result: bool) -> Result<()> {
+    fn run_flow(&mut self, ctx: &mut Ctx, step: usize, input: &Value, collect_result: bool) -> Result<()> {
         let now = ctx.now;
         let plan = ctx.st.plan.clone();
         let s = ctx.st.step(step).clone();
@@ -984,7 +998,7 @@ impl Engine {
             Some(Flow::Collect) if !collect_result => self.close_done(ctx, step, json!({ "value": input.get("value") }), "", None),
             Some(Flow::Collect) => {
                 let around = p.chain.last().map_or("", String::as_str);
-                let inst = if s.scope.is_empty() { around.to_string() } else { format!("{}.{around}", s.scope) };
+                let inst = if s.scope().is_empty() { around.to_string() } else { format!("{}.{around}", s.scope()) };
                 let mut list = Vec::new();
                 for i in 0..ctx.st.find(&inst).map_or(0, |fe| fe.iter_started) {
                     let Some(outputs) = ctx.st.find(&format!("{inst}[{i}].{}", p.id)).filter(|a| a.phase == Phase::Done).and_then(|a| a.outputs.clone()) else { continue };
@@ -1014,7 +1028,7 @@ impl Engine {
                     wait = WaitSpec { on: "time".into(), matching: None, timeout: None, until: Some(deadline), job: None };
                 }
                 let on_event = wait.on == "event";
-                self.emit(ctx, Body::StepWaiting { step: s.id, wait, deadline: Some(deadline) })?;
+                self.emit(ctx, Body::StepWaiting { step: s.id.to_string(), wait, deadline: Some(deadline) })?;
                 if deadline <= now {
                     ctx.due_now = true;
                 } else if on_event {
@@ -1109,14 +1123,14 @@ impl Engine {
     fn take(&mut self, ctx: &mut Ctx, step: usize, signal: Signal) -> Result<()> {
         let s = ctx.st.step(step).clone();
         ctx.progress = true;
-        self.emit(ctx, Body::SignalTaken { signal_id: signal.id.clone(), step: s.id.clone() })?;
+        self.emit(ctx, Body::SignalTaken { signal_id: signal.id.clone(), step: s.id.to_string() })?;
         let payload = signal.payload.unwrap_or(Value::Null);
         if s.phase == Phase::Asking {
             match payload["decision"].as_str() {
                 Some("retry") => {
                     if !self.start_attempt(ctx, step)? {
                         let retry_at = ctx.rt.limiter_at.unwrap_or(ctx.now);
-                        self.emit(ctx, Body::StepFailed { step: s.id, attempt: s.attempt, message: s.error.unwrap_or_default(), then: Then::Retry { retry_at } })?;
+                        self.emit(ctx, Body::StepFailed { step: s.id.to_string(), attempt: s.attempt, message: s.error.unwrap_or_default(), then: Then::Retry { retry_at } })?;
                     }
                     Ok(())
                 }
@@ -1164,7 +1178,7 @@ impl Engine {
                     scope: req.scope.clone(),
                     workflow: req.workflow.clone().filter(|w| !w.is_empty()),
                     trace: None,
-                    graph: req.graph,
+                    graph: Rc::new(req.graph),
                     input: stored,
                     start_key: req.start_key,
                     actor: req.actor,
@@ -1214,9 +1228,9 @@ impl Engine {
             }
         }
         let event = &plan.nodes[plan.event.expect("a plan with no error has its event")].id;
-        self.emit(ctx, Body::StepStarted { step: event.clone(), node: event.clone(), input: json!({}), key: format!("{}/{event}", ctx.run), attempt: 1 })?;
+        self.emit(ctx, Body::StepStarted { step: event.clone(), node: event.clone(), input: Rc::new(json!({})), key: format!("{}/{event}", ctx.run), attempt: 1 })?;
         let outputs = if input.is_object() { input.clone() } else { json!({ "value": input }) };
-        self.close_done(ctx, ctx.st.by_id[event], outputs, "then", None)?;
+        self.close_done(ctx, ctx.st.by_id[event.as_str()], outputs, "then", None)?;
         Ok(true)
     }
 
@@ -1308,7 +1322,7 @@ impl Engine {
 
     fn view(&mut self, run: &str, st: &mut RunState) -> Result<RunView> {
         let mut steps = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         let unstarted = (0..st.steps.len()).filter(|i| st.steps[*i].as_ref().is_some_and(|s| s.first_seq.is_none()));
         for i in st.order.clone().into_iter().chain(unstarted.collect::<Vec<_>>()) {
             let step = st.step(i);
@@ -1322,7 +1336,7 @@ impl Engine {
                 _ => "running",
             };
             let mut v = StepView {
-                step: step.id.clone(),
+                step: step.id.to_string(),
                 node: st.plan.nodes[step.plan].id.clone(),
                 status: status.into(),
                 attempts: step.attempt,
@@ -1330,7 +1344,7 @@ impl Engine {
                 ended_at: step.ended_at,
                 first_seq: step.first_seq,
                 last_seq: step.last_seq,
-                waiting_on: step.wait.clone(),
+                waiting_on: step.wait.as_deref().cloned(),
                 deadline: step.wait.as_ref().map(|_| step.deadline),
                 error: step.error.clone().filter(|_| step.phase != Phase::Done),
                 items: None,
@@ -1367,7 +1381,7 @@ impl Engine {
         let input = if is_blob_ref(&st.input) { (*self.get_json(&blob_ref(&st.input))?).clone() } else { st.input.clone() };
         Ok(RunView {
             index: self.d.store.get_index(run)?.unwrap_or_else(|| st.index_row()),
-            graph: st.graph.clone(),
+            graph: (*st.graph).clone(),
             input,
             steps,
             outputs: st.ended.as_ref().and_then(|e| e.outputs.clone()),
@@ -1384,12 +1398,13 @@ impl Engine {
     pub fn get_payload(&mut self, run: &str, seq: u64) -> Result<Value> {
         let e = self.d.store.read(run, seq.saturating_sub(1), Some(1))?.pop().filter(|e| e.seq == seq).ok_or_else(|| Error::NotFound(format!("run {run} has no entry {seq}")))?;
         let v = match e.body {
-            Body::RunStarted { input: v, .. } | Body::StepStarted { input: v, .. } | Body::StepDone { outputs: v, .. } | Body::StateSet { value: v, .. } => v,
-            Body::SignalReceived { signal } => signal.payload.unwrap_or(Value::Null),
-            Body::RunEnded { outputs, .. } => outputs.map_or(Value::Null, Value::Object),
-            _ => Value::Null,
+            Body::RunStarted { input: v, .. } | Body::StateSet { value: v, .. } => Rc::new(v),
+            Body::StepStarted { input: v, .. } | Body::StepDone { outputs: v, .. } => v,
+            Body::SignalReceived { signal } => Rc::new(signal.payload.unwrap_or(Value::Null)),
+            Body::RunEnded { outputs, .. } => Rc::new(outputs.map_or(Value::Null, Value::Object)),
+            _ => Rc::new(Value::Null),
         };
-        Ok(redact(if is_blob_ref(&v) { self.get_json(&blob_ref(&v))? } else { Rc::new(v) }.as_ref()))
+        Ok(redact(if is_blob_ref(&v) { self.get_json(&blob_ref(&v))? } else { v }.as_ref()))
     }
 
     /// JSONL: line 1 is `{"format":1,"run":"…"}`, then one entry per line, keys in the contract's order.
@@ -1404,7 +1419,7 @@ impl Engine {
             let page = self.d.store.read(run, seq, Some(2000))?;
             let Some(end) = page.last() else { break };
             seq = end.seq;
-            page.iter().for_each(|e| text += &(to_json(e) + "\n"));
+            page.iter().for_each(|e| text += &(e.line() + "\n"));
         }
         Ok(text)
     }
@@ -1425,7 +1440,7 @@ fn next_of(st: &RunState, step: usize, port: &str) -> Vec<String> {
     for t in st.plan.nodes[s.plan].targets(port) {
         let node = &st.plan.nodes[t.node];
         let id = if prefix.is_empty() { node.id.clone() } else { format!("{prefix}.{}", node.id) };
-        if node.flow != Some(Flow::Join) && !st.by_id.contains_key(&id) && !next.contains(&id) {
+        if node.flow != Some(Flow::Join) && !st.by_id.contains_key(id.as_str()) && !next.contains(&id) {
             next.push(id);
         }
     }

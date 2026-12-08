@@ -2,9 +2,8 @@
 //! replay applies the same entries from the store. apply reads only the entry and the graph pinned in run_started.
 use crate::contract::*;
 use crate::plan::{compile, downstream, Flow, NodeTypes, Plan};
-use crate::util::{is_blob_ref, rough_chars, Error, Obj, Result};
+use crate::util::{is_blob_ref, rough_chars, Error, FastMap, FastSet, Obj, Result};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -13,11 +12,11 @@ use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub struct Ordered<K, V> {
     slots: Vec<Option<(K, V)>>,
-    at: HashMap<K, usize>,
+    at: FastMap<K, usize>,
 }
 impl<K, V> Default for Ordered<K, V> {
     fn default() -> Self {
-        Ordered { slots: Vec::new(), at: HashMap::new() }
+        Ordered { slots: Vec::new(), at: FastMap::default() }
     }
 }
 impl<K: Hash + Eq + Clone, V> Ordered<K, V> {
@@ -107,25 +106,23 @@ pub enum Stored {
     InJournal { seq: u64, outputs: bool },
 }
 impl Stored {
-    fn of(v: &Value, seq: u64, outputs: bool) -> Stored {
+    fn of(v: &Rc<Value>, seq: u64, outputs: bool) -> Stored {
         if is_blob_ref(v) {
             Stored::Blob(BlobRef { blob: v["blob"].as_str().unwrap_or("").into(), bytes: v["bytes"].as_f64().unwrap_or(0.0) as u64 })
         } else if stays_in_journal(v) {
             Stored::InJournal { seq, outputs }
         } else {
-            Stored::Inline(Rc::new(v.clone()))
+            Stored::Inline(v.clone())
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Step {
-    pub id: String,
+    pub id: Rc<str>,
     /// Its node, as an index into the plan's nodes.
     pub plan: usize,
     pub flow: Option<Flow>,
-    /// The iteration it is in: "" or "send[3]" or "send[3].files[0]".
-    pub scope: String,
     /// An iteration step ("send[3]").
     pub iter: bool,
     /// Started without being listed in a `next`: a value node pulled by a reader (or the event).
@@ -148,10 +145,10 @@ pub struct Step {
     pub ended_at: Option<f64>,
     pub first_seq: Option<u64>,
     pub last_seq: Option<u64>,
-    pub wait: Option<WaitSpec>,
+    pub wait: Option<Box<WaitSpec>>,
     pub deadline: Option<f64>,
     pub retry_at: Option<f64>,
-    pub resume: Option<Resume>,
+    pub resume: Option<Box<Resume>>,
     pub error: Option<String>,
     pub skipped: bool,
     /// Join: the input ports that arrived.
@@ -164,12 +161,16 @@ pub struct Step {
     pub item_count: Option<i64>,
 }
 impl Step {
+    /// The iteration it is in: "" or "send[3]" or "send[3].files[0]".
+    pub fn scope(&self) -> &str {
+        scope_of(&self.id)
+    }
     /// Where a closing step's execution targets live: an iteration's are in the iteration, the rest beside the step.
     pub fn target_scope(&self) -> &str {
         if self.iter {
             &self.id
         } else {
-            &self.scope
+            self.scope()
         }
     }
     pub fn key(&self, run: &str) -> String {
@@ -211,7 +212,7 @@ pub struct RunState {
     pub scope: String,
     /// The start call's workflow ("" when none).
     pub workflow: String,
-    pub graph: Value,
+    pub graph: Rc<Value>,
     pub input: Value,
     pub start_key: Option<String>,
     pub actor: Option<Value>,
@@ -223,7 +224,7 @@ pub struct RunState {
     pub ended: Option<Ended>,
     /// Every step, in the order it was made; a reset leaves a hole.
     pub steps: Vec<Option<Step>>,
-    pub by_id: HashMap<String, usize>,
+    pub by_id: FastMap<Rc<str>, usize>,
     /// In the order they first started.
     pub order: Vec<usize>,
     pub ready: OrderedSet,
@@ -233,14 +234,14 @@ pub struct RunState {
     /// Steps a clock can change: waiting, asking, waiting to retry, running at the host.
     pub timed: OrderedSet,
     /// Non-side open steps per iteration ("send[3]") and per For each ("send").
-    pub open_main: HashMap<String, i64>,
+    pub open_main: FastMap<String, i64>,
     pub n_for_each_open: i64,
     pub signals: Ordered<String, Signal>,
-    pub seen: HashSet<String>,
-    pub fields: HashMap<String, Value>,
+    pub seen: FastSet<String>,
+    pub fields: FastMap<String, Value>,
     pub joins: Ordered<String, JoinRec>,
-    pub attempts: HashMap<String, u32>,
-    pub reset_counts: HashMap<String, u32>,
+    pub attempts: FastMap<String, u32>,
+    pub reset_counts: FastMap<String, u32>,
     pub steps_done: u64,
     /// Every job the journal says it asked to cancel.
     pub job_cancels: Vec<(String, String)>,
@@ -259,7 +260,7 @@ pub fn permissive(name: &str) -> Option<NodeTypeInfo> {
 }
 
 /// Rebuild a run's state from its journal alone. `node_types` only matters to an engine that will carry the run on.
-pub fn replay<'a>(entries: impl IntoIterator<Item = &'a Entry>, node_types: NodeTypes) -> Result<Option<RunState>> {
+pub fn replay<'a>(entries: impl IntoIterator<Item = &'a Entry>, node_types: NodeTypes) -> Result<Option<Box<RunState>>> {
     let mut st = None;
     for e in entries {
         apply(&mut st, e, node_types)?;
@@ -318,14 +319,14 @@ impl RunState {
             return;
         }
         // Its own iteration, that iteration's For each, the iteration around that, … up to (not including) the top.
-        let mut a = if step.iter { before_bracket(&step.id) } else { &step.scope };
+        let mut a = if step.iter { before_bracket(&step.id) } else { step.scope() };
         let floor = step.side.as_ref().map_or(0, String::len);
         while a.len() > floor && !a.is_empty() {
-            let n = self.open_main.get(a).copied().unwrap_or(0) + by;
-            if n == 0 {
-                self.open_main.remove(a);
-            } else {
-                self.open_main.insert(a.to_string(), n);
+            match self.open_main.get_mut(a) {
+                Some(n) if *n + by == 0 => _ = self.open_main.remove(a),
+                Some(n) => *n += by,
+                None if by == 0 => {}
+                None => _ = self.open_main.insert(a.to_string(), by),
             }
             a = if a.ends_with(']') { before_bracket(a) } else { scope_of(a) };
         }
@@ -367,12 +368,12 @@ impl RunState {
 
     fn mk_step(&mut self, id: &str, phase: Phase, side: Option<String>, pulled: bool) -> Result<usize> {
         let (plan, iter) = self.node_of(id)?;
-        let attempt = self.attempts.get(id).copied().unwrap_or(0);
+        let attempt = if self.attempts.is_empty() { 0 } else { self.attempts.get(id).copied().unwrap_or(0) };
+        let id: Rc<str> = id.into();
         let step = Step {
-            id: id.to_string(),
+            id: id.clone(),
             plan,
             flow: self.plan.nodes[plan].flow,
-            scope: scope_of(id).to_string(),
             iter,
             pulled,
             side,
@@ -380,7 +381,7 @@ impl RunState {
             open: false,
             attempt,
             budget_base: attempt,
-            resets: self.reset_counts.get(id).copied().unwrap_or(0),
+            resets: if self.reset_counts.is_empty() { 0 } else { self.reset_counts.get(&*id).copied().unwrap_or(0) },
             input: None,
             outputs: None,
             port: None,
@@ -403,7 +404,7 @@ impl RunState {
         };
         let i = self.steps.len();
         self.steps.push(Some(step));
-        self.by_id.insert(id.to_string(), i);
+        self.by_id.insert(id, i);
         self.set_phase(i, phase);
         Ok(i)
     }
@@ -427,7 +428,7 @@ impl RunState {
                 continue;
             }
             let jid = at_prefix(&w.to);
-            if self.by_id.contains_key(&jid) {
+            if self.by_id.contains_key(jid.as_str()) {
                 continue;
             }
             if !self.joins.has(&jid) {
@@ -436,7 +437,7 @@ impl RunState {
             self.joins.get_mut(&jid).expect("just set").ports.push(w.to_port.clone());
         }
         for id in next {
-            if self.by_id.contains_key(id) {
+            if self.by_id.contains_key(id.as_str()) {
                 continue;
             }
             let mut step_side = side.clone();
@@ -458,9 +459,9 @@ impl RunState {
         let old_side = self.find(id).and_then(|s| s.side.clone());
         for i in 0..self.steps.len() {
             let Some(step) = self.steps[i].take_if(|s| gone.contains(&plan.nodes[s.plan].id)) else { continue };
-            self.attempts.insert(step.id.clone(), step.attempt);
-            self.reset_counts.insert(step.id.clone(), step.resets + 1);
-            self.by_id.remove(&step.id);
+            self.attempts.insert(step.id.to_string(), step.attempt);
+            self.reset_counts.insert(step.id.to_string(), step.resets + 1);
+            self.by_id.remove(&*step.id);
         }
         for jid in self.joins.keys().cloned().collect::<Vec<_>>() {
             if gone.contains(&plan.nodes[self.node_of(&jid)?.0].id) {
@@ -544,12 +545,12 @@ impl RunState {
     }
 }
 
-pub fn apply(state: &mut Option<RunState>, e: &Entry, node_types: NodeTypes) -> Result<()> {
+pub fn apply(state: &mut Option<Box<RunState>>, e: &Entry, node_types: NodeTypes) -> Result<()> {
     if let Body::RunStarted { format, run, scope, workflow, graph, input, start_key, actor, node_types: seen, .. } = &e.body {
         if *format > JOURNAL_FORMAT {
             return Err(Error::Invalid(format!("journal of {run} is format {format}; this engine reads up to {JOURNAL_FORMAT}")));
         }
-        *state = Some(RunState {
+        *state = Some(Box::new(RunState {
             run: run.clone(),
             scope: scope.clone(),
             workflow: workflow.clone().unwrap_or_default(),
@@ -564,23 +565,23 @@ pub fn apply(state: &mut Option<RunState>, e: &Entry, node_types: NodeTypes) -> 
             updated_at: e.at,
             ended: None,
             steps: vec![],
-            by_id: HashMap::new(),
+            by_id: FastMap::default(),
             order: vec![],
             ready: Default::default(),
             open_steps: Default::default(),
             waiting: Default::default(),
             timed: Default::default(),
-            open_main: HashMap::new(),
+            open_main: FastMap::default(),
             n_for_each_open: 0,
             signals: Default::default(),
-            seen: HashSet::new(),
-            fields: HashMap::new(),
+            seen: FastSet::default(),
+            fields: FastMap::default(),
             joins: Default::default(),
-            attempts: HashMap::new(),
-            reset_counts: HashMap::new(),
+            attempts: FastMap::default(),
+            reset_counts: FastMap::default(),
             steps_done: 0,
             job_cancels: vec![],
-        });
+        }));
         return Ok(());
     }
     state.as_mut().ok_or_else(|| Error::Invalid("a journal must begin with run_started".into()))?.apply(e)
@@ -596,12 +597,12 @@ impl RunState {
         let resumed = |st: &mut RunState, i: usize, resume: Resume| {
             st.set_phase(i, Phase::Running);
             let s = st.step_mut(i);
-            (s.resume, s.run_seq, s.started_at, s.wait, s.deadline) = (Some(resume), e.seq, e.at, None, None);
+            (s.resume, s.run_seq, s.started_at, s.wait, s.deadline) = (Some(Box::new(resume)), e.seq, e.at, None, None);
         };
         match &e.body {
             Body::RunStarted { .. } => {}
             Body::StepStarted { step: id, input, attempt, .. } => {
-                let i = match st.by_id.get(id).copied() {
+                let i = match st.by_id.get(id.as_str()).copied() {
                     Some(i) => {
                         st.set_phase(i, Phase::Running);
                         i
@@ -652,7 +653,7 @@ impl RunState {
                 let i = st.need(step)?;
                 st.set_phase(i, if st.step(i).phase == Phase::Asking { Phase::Asking } else { Phase::Waiting });
                 let s = st.step_mut(i);
-                (s.wait, s.deadline, s.resume, s.last_seq) = (Some(wait.clone()), *deadline, None, Some(e.seq));
+                (s.wait, s.deadline, s.resume, s.last_seq) = (Some(Box::new(wait.clone())), *deadline, None, Some(e.seq));
             }
             Body::StepFailed { step, message, then, .. } => {
                 let i = st.need(step)?;
@@ -682,7 +683,7 @@ impl RunState {
             }
             Body::SignalTaken { signal_id, step } => {
                 let signal = st.signals.remove(signal_id);
-                if let Some(i) = st.by_id.get(step).copied() {
+                if let Some(i) = st.by_id.get(step.as_str()).copied() {
                     st.step_mut(i).last_seq = Some(e.seq);
                     if let (Phase::Waiting, None, Some(signal)) = (st.step(i).phase, st.step(i).flow, signal) {
                         resumed(st, i, Resume::Signal { signal });

@@ -73,22 +73,32 @@ fn row(metric: &str, mut ms: Vec<f64>, note: String) {
 }
 
 fn main() {
+    // `bench <part of a metric's name> <times>`: only those scenarios, their samples taken `times` over (for a profiler).
+    let only = std::env::args().nth(1).unwrap_or_default();
+    let times: usize = std::env::args().nth(2).and_then(|n| n.parse().ok()).unwrap_or(1);
     let items = |n: usize| json!({ "items": (0..n).collect::<Vec<_>>() });
     for (label, graph, input, samples) in [
         ("linear 1,000", linear(1000, false), json!({}), 30),
         ("for_each 10,000", for_each(10_000, 1), items(10_000), 15),
         ("for_each 10,000, concurrency 100", for_each(10_000, 100), items(10_000), 15),
     ] {
+        if !label.contains(&only) {
+            continue;
+        }
+        let samples = samples * times;
         run(&graph, input.clone(), "done"); // a warm-up
         let (_, backend, id) = run(&graph, input.clone(), "done");
         let journal = Engine::new(backend.deps(host()), Options::default()).export_journal(&id).expect("the journal");
         let note = format!("{} entries, {} step_done, {} B exported", journal.lines().count() - 1, journal.matches("\"type\":\"step_done\"").count(), journal.len());
         row(&format!("{label}: run time"), (0..samples).map(|_| run(&graph, input.clone(), "done").0).collect(), note);
     }
+    if !"resume".contains(&only) {
+        return;
+    }
     // resume: a run of 10,001 entries parked on a year's wait; a new engine over the same store wakes it (a replay).
     let (_, backend, id) = run(&linear(4998, true), json!({}), "waiting");
     let entries = backend.store.last_seq(&id).expect("the store");
-    let ms = (0..31).map(|_| {
+    let ms = (0..30 * times + 1).map(|_| {
         let mut engine = Engine::new(backend.deps(host()), Options::default());
         let t = Instant::now();
         engine.wake(&id).expect("wake");
