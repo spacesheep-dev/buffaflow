@@ -63,6 +63,9 @@ pub fn js_num(x: f64) -> String {
 struct JsFmt;
 impl serde_json::ser::Formatter for JsFmt {
     fn write_f64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: f64) -> io::Result<()> {
+        if v.fract() == 0.0 && v.abs() < 9e15 {
+            return write!(w, "{}", v as i64); // every entry's `at`: no float formatting, nothing allocated
+        }
         w.write_all(js_num(v).as_bytes())
     }
     fn write_u64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: u64) -> io::Result<()> {
