@@ -72,6 +72,23 @@ describe("a run in its Durable Object", () => {
     expect(types.filter((t) => t === "step_waiting")).toHaveLength(2);
   });
 
+  it("an alarm set before the object is evicted fires on the object rebuilt from storage", async () => {
+    const { run } = await start(sleepy(0, "1500ms"));
+    const before = await until(async () => {
+      const s = await runObject(run).status();
+      return s.timerAt !== undefined ? s : undefined;
+    }, 5000, "the wait's timer");
+    expect(before.alarmAt).not.toBeNull();
+
+    await abortAllDurableObjects(); // a new instance reads its meta (timer, lease, alarm) from SQL
+    const after = await runObject(run).status();
+    expect({ timerAt: after.timerAt, alarmAt: after.alarmAt }).toEqual({ timerAt: before.timerAt, alarmAt: before.alarmAt });
+
+    const view = await untilStatus(run, ["done", "failed"], 15_000);
+    expect(view.index.status).toBe("done");
+    expect(view.steps.find((s) => s.step === "done")?.status).toBe("done");
+  });
+
   it("parks on a wait until a signal comes, then carries on", async () => {
     const { run } = await start(asking);
     const waiting = await untilStatus(run, ["waiting"]);

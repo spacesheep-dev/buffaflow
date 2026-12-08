@@ -22,10 +22,32 @@ export class RunSql {
    */
   made: boolean;
 
+  /**
+   * The meta table, read once when the object wakes and written through: SQL stays the source, so a new instance
+   * (after an eviction) starts from what was stored. A step reads its alarm times several times, so this saves a
+   * SELECT each, and a set or del that changes nothing writes nothing.
+   */
+  private meta = new Map<string, string>();
+
   constructor(storage: DurableObjectStorage) {
     this.storage = storage;
     this.sql = storage.sql;
     this.made = this.tables() > 0;
+    if (this.made) this.readMeta();
+  }
+
+  private readMeta(): void {
+    this.meta = new Map(this.sql.exec<{ k: string; v: string }>("SELECT k, v FROM meta").toArray().map((r) => [r.k, r.v]));
+  }
+
+  /** A transaction that throws is rolled back, and the meta it set with it: read meta again from SQL. */
+  private transaction<T>(f: () => T): T {
+    try {
+      return this.storage.transactionSync(f);
+    } catch (err) {
+      this.readMeta();
+      throw err;
+    }
   }
 
   /** How many tables this object's database has (0: nothing was ever stored here). */
@@ -53,8 +75,7 @@ export class RunSql {
   // ---------- meta ----------
 
   get(k: string): string | undefined {
-    if (!this.made) return undefined;
-    return this.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v;
+    return this.meta.get(k);
   }
 
   getNum(k: string): number | undefined {
@@ -64,12 +85,16 @@ export class RunSql {
 
   set(k: string, v: string | number): void {
     this.need();
-    this.sql.exec("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, String(v));
+    const text = String(v);
+    if (this.meta.get(k) === text) return;
+    this.sql.exec("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, text);
+    this.meta.set(k, text);
   }
 
   del(k: string): void {
-    if (!this.made) return;
+    if (!this.made || !this.meta.has(k)) return;
     this.sql.exec("DELETE FROM meta WHERE k = ?", k);
+    this.meta.delete(k);
   }
 
   // ---------- journal ----------
@@ -86,7 +111,7 @@ export class RunSql {
    */
   append(run: RunId, entries: NewEntry[], expectSeq: number, retryAt?: number): JournalEntry[] {
     this.need();
-    return this.storage.transactionSync(() => {
+    return this.transaction(() => {
       const actual = this.lastSeq();
       if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
       const written: JournalEntry[] = [];
@@ -111,7 +136,7 @@ export class RunSql {
    */
   appendLines(lines: string, expectSeq: number, retryAt?: number): JournalEntry[] | { conflict: number } {
     this.need();
-    return this.storage.transactionSync(() => {
+    return this.transaction(() => {
       const actual = this.lastSeq();
       if (actual !== expectSeq) return { conflict: actual };
       const written: JournalEntry[] = [];
