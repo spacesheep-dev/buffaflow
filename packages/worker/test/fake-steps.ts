@@ -34,6 +34,7 @@ export class Ledger extends DurableObject {
       CREATE TABLE IF NOT EXISTS gates (key TEXT PRIMARY KEY, open INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS cancels (key TEXT PRIMARY KEY, job TEXT);
       CREATE TABLE IF NOT EXISTS type_asks (n INTEGER PRIMARY KEY AUTOINCREMENT, names TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS type_calls (n INTEGER PRIMARY KEY AUTOINCREMENT, names TEXT NOT NULL, actor TEXT, scope TEXT);
     `);
   }
   call(c: Call): void {
@@ -74,6 +75,14 @@ export class Ledger extends DurableObject {
   typesAsked(names: string[]): void {
     this.sql.exec("INSERT INTO type_asks (names) VALUES (?)", JSON.stringify(names));
   }
+  /** One nodeTypes call over the binding, with the actor and scope the engine sent. */
+  typesCalled(names: string[], actor: Json | undefined, scope: string | undefined): void {
+    this.sql.exec("INSERT INTO type_calls (names, actor, scope) VALUES (?, ?, ?)", JSON.stringify(names), actor === undefined ? null : JSON.stringify(actor), scope ?? null);
+  }
+  typeCalls(scope: string): { names: string[]; actor?: Json; scope: string }[] {
+    return this.sql.exec<{ names: string; actor: string | null; scope: string }>("SELECT names, actor, scope FROM type_calls WHERE scope = ? ORDER BY n", scope).toArray()
+      .map((r) => ({ names: JSON.parse(r.names) as string[], ...(r.actor === null ? {} : { actor: JSON.parse(r.actor) as Json }), scope: r.scope }));
+  }
   typeAsks(): string[][] {
     return this.sql.exec<{ names: string }>("SELECT names FROM type_asks ORDER BY n").toArray().map((r) => JSON.parse(r.names) as string[]);
   }
@@ -106,6 +115,7 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
     return this.env.LEDGER.getByName("ledger") as unknown as {
       call(c: Call): Promise<void>; effect(k: string): Promise<number>; isOpen(k: string): Promise<boolean>;
       cancelled(k: string, j: string): Promise<void>; typesAsked(names: string[]): Promise<void>;
+      typesCalled(names: string[], actor: Json | undefined, scope: string | undefined): Promise<void>;
     };
   }
 
@@ -118,10 +128,25 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
   /** ListNodeTypes: the names asked for go in the ledger; no names lists every type. */
   private async listed(names: string[]): Promise<NodeTypeInfo[]> {
     await this.ledger().typesAsked(names);
-    return names.length === 0 ? Object.values(FAKE_TYPES) : this.nodeTypes(names);
+    return names.length === 0 ? Object.values(FAKE_TYPES) : this.oldNodeTypes(names);
   }
 
-  async nodeTypes(names: string[]): Promise<NodeTypeInfo[]> {
+  /**
+   * In a "makers_" scope, a registry per maker (the actor's `maker`): each has its own "test.made", and only ada has
+   * "test.ada_only". Anywhere else, the old one-argument registry, which never looks at the actor or scope.
+   */
+  async nodeTypes(names: string[], actor?: Json, scope?: string): Promise<NodeTypeInfo[]> {
+    await this.ledger().typesCalled(names, actor, scope);
+    if (!scope?.startsWith("makers_")) return this.oldNodeTypes(names);
+    const maker = actor !== null && typeof actor === "object" && !Array.isArray(actor) ? actor.maker : undefined;
+    if (typeof maker !== "string") return [];
+    const theirs: Record<string, NodeTypeInfo> = { ...FAKE_TYPES, "test.made": { ...FAKE_TYPES["test.echo"]!, name: "test.made", version: `${maker}-1` } };
+    if (maker === "ada") theirs["test.ada_only"] = { ...FAKE_TYPES["test.echo"]!, name: "test.ada_only", version: "1" };
+    return names.map((n) => theirs[n]).filter((t): t is NodeTypeInfo => t !== undefined);
+  }
+
+  /** A host from before nodeTypes had an actor and scope. */
+  async oldNodeTypes(names: string[]): Promise<NodeTypeInfo[]> {
     return names.map((n) => FAKE_TYPES[n]).filter((t): t is NodeTypeInfo => t !== undefined);
   }
 
@@ -138,6 +163,8 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
     const input = req.input;
     switch (req.node.type) {
       case "test.echo":
+      case "test.made":
+      case "test.ada_only":
       case "test.limited":
         await ledger.effect(req.key);
         return { done: { outputs: { value: input.value ?? null } } };
