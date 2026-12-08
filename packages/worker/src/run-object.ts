@@ -33,6 +33,9 @@ const NODE_TYPE_TTL_MS = 5 * 60_000;
 /** Index rows that didn't reach the IndexObject are pushed again after this long (then longer, up to a minute). */
 const INDEX_RETRY_MS = 1000;
 const INDEX_PUSH_EVERY_MS = 250;
+/** What of an index row a list shows or filters: a change to it goes at once; steps and updatedAt wait for the pause. */
+const shapeOf = (row: RunIndexRow | undefined): string =>
+  row ? JSON.stringify([row.status, row.summary ?? null, row.endedAt ?? null, row.workflow, row.startedAt]) : "";
 const INDEX_RETRY_MAX_MS = 60_000;
 /**
  * A limiter slot a finished step gives back goes to this run's next step of its type, without asking the limiter, for
@@ -119,6 +122,8 @@ export class RunObject extends DurableObject<Env> {
   /** The index row as last sent for, and a send waiting for its turn. */
   private pushedShape: string | undefined;
   private pushSoon = false;
+  /** When the last index push went out: rows that differ only in steps and updatedAt go at most one a pause. */
+  private pushedAt = 0;
   /** Where this instance's time went, for status(): calls out of the object, and ms waited for their answers. */
   private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, limiterKept: 0, index: 0, indexCalls: 0 };
 
@@ -952,12 +957,23 @@ export class RunObject extends DurableObject<Env> {
       void this.schedule();
     }
     const row = this.run ? this.db.getIndex(this.run) : undefined;
-    const shape = row ? JSON.stringify([row.status, row.summary ?? null, row.endedAt ?? null, row.workflow, row.startedAt]) : "";
+    const shape = shapeOf(row);
     if (this.testClock || shape !== this.pushedShape) {
       this.pushedShape = shape;
       this.ctx.waitUntil(this.pushIndex());
       return;
     }
+    // Paced by the rows themselves: a busy run's timers don't fire until it's idle (workerd), so the pause's timer
+    // alone would hold every row back to the end.
+    if (!this.pushing && this.now() - this.pushedAt >= INDEX_PUSH_EVERY_MS) {
+      this.ctx.waitUntil(this.pushIndex());
+      return;
+    }
+    this.pushAfterPause();
+  }
+
+  /** A push in INDEX_PUSH_EVERY_MS, unless one is already coming: for the last rows, once the run goes quiet. */
+  private pushAfterPause(): void {
     if (this.pushSoon) return;
     this.pushSoon = true;
     this.ctx.waitUntil(
@@ -987,11 +1003,22 @@ export class RunObject extends DurableObject<Env> {
           throw new Error("test: the index object is away");
         }
         const t0 = Date.now();
+        this.pushedAt = this.now();
         await (this.env.INDEX.getByName(pending.row.scope) as unknown as Remote<IndexObject>).putRow(pending.row, pending.rev);
         this.spent.index += Date.now() - t0;
         this.spent.indexCalls++;
         this.db.markPushed(pending.row.run, pending.rev);
         this.db.del("index_tries");
+        // A row written while that one was on its way, different only in steps and updatedAt: it waits for the pause,
+        // as it would have if it had come after. (Else a run writing a row every step pushes back to back, one a call.)
+        const next = this.db.unpushed();
+        if (next && !this.testClock && shapeOf(next.row) === shapeOf(pending.row)) {
+          const retryAt = this.db.getNum("index_retry_at");
+          if (retryAt === undefined || retryAt <= this.now()) this.db.set("index_retry_at", this.now() + INDEX_RETRY_MS);
+          await this.schedule();
+          this.pushAfterPause();
+          return;
+        }
       } catch (err) {
         console.error(`index row for ${pending.row.run} not written`, err);
         const tries = (this.db.getNum("index_tries") ?? 0) + 1;

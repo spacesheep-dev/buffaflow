@@ -120,6 +120,40 @@ describe("a run in its Durable Object", () => {
   });
 });
 
+describe("the index row while a run steps", () => {
+  it("goes out a few times a second while the run steps, not once a step, and not only at the end", async () => {
+    const n = 4000;
+    const graph = {
+      version: "v1",
+      nodes: [
+        { id: "ev", type: "test.start" },
+        { id: "each", type: "flow.for_each", values: { items: Array.from({ length: n }, (_, i) => i), concurrency: 20 } },
+        { id: "s", type: "test.echo", values: { value: 1 } },
+      ],
+      wires: [
+        { from: { node: "ev", port: "then" }, to: { node: "each", port: "run" } },
+        { from: { node: "each", port: "each" }, to: { node: "s", port: "run" } },
+      ],
+    } as never;
+    const scope = "space_index_pace";
+    // No per-minute limit (the tests' "*" has 300), so the run goes as fast as it can.
+    const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string | null): Promise<void> };
+    await limiter.testSetLimits(JSON.stringify({ "*": { concurrent: 20 } }));
+    const { run } = await start(graph, {}, scope);
+    const view = await untilStatus(run, ["done", "failed"], 50_000);
+    expect(view.index.status).toBe("done");
+    const took = view.index.endedAt! - view.index.startedAt;
+    expect(took).toBeGreaterThan(1000); // long enough to need pushes on the way
+    // At most one a pause (250 ms) of rows that only count steps, and a few that change what the list shows.
+    const { indexCalls } = (await runObject(run).status()).spent;
+    expect(indexCalls).toBeLessThanOrEqual(Math.ceil(took / 250) + 4);
+    // and not held back to the end (a busy run's timers wait until it's idle): rows went out on the way, not just its
+    // first and its last
+    expect(indexCalls).toBeGreaterThan(2);
+    await limiter.testSetLimits(null);
+  }, 60_000);
+});
+
 describe("the index row after a cut", () => {
   it("between the append and the index row: the alarm rebuilds the row from the journal", async () => {
     const { run } = await start(asking, {}, "space_cut_a");
