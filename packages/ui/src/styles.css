@@ -193,7 +193,12 @@ select.chip.on{background-image:linear-gradient(45deg,transparent 50%,var(--bg) 
 .r.skel-row:hover{background:none}
 
 /* dialogs and toasts */
-.scrim{position:absolute;inset:0;background:rgba(10,10,20,.28);display:grid;place-items:center;z-index:20}
+/* a dialog is a native <dialog> in the top layer (modal.tsx): it fills the window, whatever box the element has, and
+   its ::backdrop dims everything behind it, a host's own header and rail too */
+dialog.scrim{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:16px;border:0;background:transparent;color:var(--text);font:inherit;display:grid;place-items:center;overflow:auto}
+dialog.scrim:not([open]){display:none}
+dialog.scrim::backdrop{background:rgba(10,10,20,.4)}
+:host([data-theme="dark"]) dialog.scrim::backdrop,.ge[data-theme="dark"] dialog.scrim::backdrop{background:rgba(0,0,0,.66)}
 .dialog{width:min(440px,calc(100% - 32px));background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:18px;display:flex;flex-direction:column;gap:12px}
 .dialog h2{margin:0;font-size:15px}
 .dialog p{margin:0;color:var(--text-muted)}
@@ -417,7 +422,7 @@ a.more{display:block;text-decoration:none;color:var(--brand-text);font-weight:60
 .timer.soon{color:var(--bad-text)}
 .choices{display:flex;gap:8px;flex-wrap:wrap}
 .ge.phone .dialog .hint{display:none}
-.ge.phone .scrim{place-items:stretch;position:fixed;inset:0;z-index:40}
+.ge.phone dialog.scrim{place-items:stretch;padding:0}
 .ge.phone .dialog.wide{width:100%;max-height:none;height:100%;border-radius:0;border:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
 .ge.phone .dialog.wide .row{margin-top:auto;position:sticky;bottom:0;background:var(--surface);padding-top:8px}
 .ge.page.phone .crumbs .crumb.up{display:inline}

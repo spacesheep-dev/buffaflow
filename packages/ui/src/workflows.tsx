@@ -9,6 +9,7 @@ import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./
 import { fmtWhen } from "./model.ts";
 import { trapTab, useFocusTrap } from "./focus.ts";
 import { ScreenTitle } from "./hosted.tsx";
+import { Modal } from "./modal.tsx";
 
 export interface PageProps {
   client: Client;
@@ -119,8 +120,8 @@ function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; o
     }
   };
   return (
-    <div class="scrim" onClick={onClose} onKeyDown={onKey}>
-      <div class="dialog ink fr-dialog" role="dialog" aria-modal="true" aria-labelledby="new-wf-title" ref={box} onClick={(e) => e.stopPropagation()}>
+    <Modal labelledBy="new-wf-title" onClose={onClose} onKeyDown={onKey}>
+      <div class="dialog ink fr-dialog" ref={box}>
         <h2 id="new-wf-title">New workflow</h2>
         <p>It opens on one trigger. Nothing is saved until you save it.</p>
         <label>
@@ -142,7 +143,7 @@ function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; o
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 

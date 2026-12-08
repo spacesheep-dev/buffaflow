@@ -36,6 +36,7 @@ import { Panel } from "./panel.tsx";
 import { Legend, Timeline, type Selection } from "./timeline.tsx";
 import { choicesFor, type Choice } from "./waiting.tsx";
 import { ScreenTitle } from "./hosted.tsx";
+import { Modal } from "./modal.tsx";
 
 export interface AppProps {
   client: Client;
@@ -1092,8 +1093,8 @@ function DialogView({
   const later = dialog.kind === "reset" ? view.steps.filter((s) => s.status !== "not_run" && view.graph.nodes.findIndex((n) => n.id === s.node) >= view.graph.nodes.findIndex((n) => n.id === dialog.step.node)).length : 0;
 
   return (
-    <div class="scrim" onClick={onClose} onKeyDown={onKey}>
-      <div class="dialog ink fr-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" ref={box} onClick={(e) => e.stopPropagation()}>
+    <Modal labelledBy="dlg-title" onClose={onClose} onKeyDown={onKey}>
+      <div class="dialog ink fr-dialog" ref={box}>
         {dialog.kind === "cancel" && (
           <>
             <h2 id="dlg-title">Cancel this run?</h2>
@@ -1141,6 +1142,6 @@ function DialogView({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

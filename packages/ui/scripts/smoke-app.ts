@@ -565,7 +565,21 @@ await libCheck("embedded: screen titles are h2 under the host's h1; New workflow
   if (!(await q(".ap-head h2.ap-title").first().textContent())?.trim()) throw new Error("the section's hidden title is empty");
   if (await count(".foot .live")) throw new Error("the foot shows Updated inside the host");
   await q(".ap-head .k-btn").filter({ hasText: "New workflow" }).click();
-  await until("the New workflow dialog", async () => (await count(".dialog[role=dialog]")) > 0);
+  await until("the New workflow dialog", async () => (await count("dialog[open] .dialog")) > 0);
+  // a top-layer modal: it covers the whole window (a host's header and rail too), not only the element's box
+  const modal = await page.evaluate(() => {
+    const d = document.querySelector("buffaflow-app")!.shadowRoot!.querySelector("dialog")!;
+    const r = d.getBoundingClientRect();
+    return { modal: d.matches(":modal"), w: r.width, h: r.height, vw: innerWidth, vh: innerHeight };
+  });
+  if (!modal.modal || modal.w < modal.vw || modal.h < modal.vh) throw new Error(`the dialog isn't a window-wide modal: ${JSON.stringify(modal)}`);
+  // Esc closes it and gives focus back to New workflow; open it again for the rest
+  await page.keyboard.press("Escape");
+  await until("Esc closes the dialog", async () => !(await count("dialog[open]")));
+  const back = await page.evaluate(() => document.querySelector("buffaflow-app")!.shadowRoot!.activeElement?.textContent?.trim());
+  if (back !== "New workflow") throw new Error(`focus went to ${back ?? "nothing"} after Esc, not New workflow`);
+  await q(".ap-head .k-btn").filter({ hasText: "New workflow" }).click();
+  await until("the New workflow dialog again", async () => (await count("dialog[open] .dialog")) > 0);
   const v = await axe(page);
   if (v.length) throw new Error(`axe on the dialog: ${describeFindings(v).join("; ")}`);
   // the library refuses a name past 200 characters, so the field stops there
