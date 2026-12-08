@@ -73,3 +73,15 @@ fn refs_in_reads_node_port_refs_from_text_values_each_once() {
     assert_eq!(found.iter().map(|r| r.name).collect::<Vec<_>>(), ["a.out", "ev.who"]);
     assert_eq!((found[0].node, found[0].port), ("a", "out"));
 }
+
+#[test]
+fn refs_with_a_path_share_the_ports_ref_input_and_are_not_a_ref_inputs_name() {
+    let node = json!({ "id": "b", "type": "t", "values": { "text": "{{ a.out.title }} by {{ a.out.who.name }}", "whole": "{{ a.out }}" } });
+    let found = refs_in(&node);
+    assert_eq!(found.iter().map(|r| (r.name, r.node, r.port)).collect::<Vec<_>>(), [("a.out", "a", "out")]);
+    let wires = vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out")];
+    let b = json!({ "values": { "text": "{{ a.out.title }}", "more": "{{ a.out.who }}" }, "refInputs": [{ "name": "a.out" }] });
+    assert_eq!(both(&g(vec![a("a"), n("b", "test.action", b)], wires.clone())), (vec![], None));
+    let b = n("b", "test.action", json!({ "refInputs": [{ "name": "a.out.title" }] }));
+    assert_eq!(both(&g(vec![a("a"), b], wires[..2].to_vec())), error("a.out.title", "b: ref input \"a.out.title\" must be node.port"));
+}

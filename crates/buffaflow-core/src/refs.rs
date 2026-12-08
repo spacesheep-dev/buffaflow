@@ -9,7 +9,7 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ref<'a> {
-    /// "find.record": the ref input's name, and what the text says between the braces.
+    /// "find.record": the ref input's name. A ref in text may go on with a path into its value: `{{ find.record.title }}`.
     pub name: &'a str,
     pub node: &'a str,
     pub port: &'a str,
@@ -20,13 +20,20 @@ fn js_space(c: char) -> bool {
     matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
-/// A ref input's name split into node and port; None when it isn't node.port.
-pub fn parse_ref(name: &str) -> Option<Ref<'_>> {
-    let (node, port) = name.split_once('.')?;
-    (valid_id(node) && !port.is_empty() && !port.chars().any(js_space)).then_some(Ref { name, node, port })
+/// node.port, then a path: the first dot after the node ends the port (a port name has no dot).
+fn node_port_path(text: &str) -> Option<(Ref<'_>, Option<&str>)> {
+    let (node, rest) = text.split_once('.')?;
+    let (port, path) = rest.split_once('.').map_or((rest, None), |(port, path)| (port, Some(path)));
+    let ok = valid_id(node) && !port.is_empty() && path != Some("") && !rest.chars().any(js_space);
+    ok.then(|| (Ref { name: &text[..node.len() + 1 + port.len()], node, port }, path))
 }
 
-/// The node.port refs in a node's text values (the engine fills only top-level text), each once, in order.
+/// A ref input's name split into node and port; None when it isn't node.port (no path: that stays in the text).
+pub fn parse_ref(name: &str) -> Option<Ref<'_>> {
+    node_port_path(name).filter(|r| r.1.is_none()).map(|r| r.0)
+}
+
+/// The node.port refs in a node's text values (the engine fills only top-level text), each port once, in order.
 pub fn refs_in(node: &Value) -> Vec<Ref<'_>> {
     let mut out: Vec<Ref> = Vec::new();
     let values: Box<dyn Iterator<Item = &Value> + '_> = match node.get("values") {
@@ -42,7 +49,7 @@ pub fn refs_in(node: &Value) -> Vec<Ref<'_>> {
                 rest = &rest[1..];
                 continue;
             };
-            if let Some(r) = parse_ref(name).filter(|r| !out.iter().any(|o| o.name == r.name)) {
+            if let Some((r, _)) = node_port_path(name).filter(|(r, _)| !out.iter().any(|o| o.name == r.name)) {
                 out.push(r);
             }
             rest = &rest[len..];

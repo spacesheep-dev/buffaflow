@@ -1480,7 +1480,7 @@ pub(crate) fn placeholder(text: &str) -> Option<(&str, usize)> {
 /// A typed text value with its `{{ port }}`s filled in. A text that is exactly one becomes the value itself.
 fn template(text: &str, input: &Obj, own: &str) -> Value {
     if let Some((name, _)) = placeholder(text).filter(|p| p.1 == text.len()) {
-        return if name == own { text.into() } else { input.get(name).cloned().unwrap_or(Value::Null) };
+        return if name == own { text.into() } else { read(input, name).cloned().unwrap_or(Value::Null) };
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -1489,7 +1489,7 @@ fn template(text: &str, input: &Obj, own: &str) -> Value {
         rest = &rest[at..];
         match placeholder(rest) {
             Some((name, len)) => {
-                match input.get(name).filter(|_| name != own) {
+                match read(input, name).filter(|_| name != own) {
                     _ if name == own => out += &rest[..len],
                     None | Some(Value::Null) => {}
                     Some(Value::String(s)) => out += s,
@@ -1506,8 +1506,30 @@ fn template(text: &str, input: &Obj, own: &str) -> Value {
     (out + rest).into()
 }
 
+/// A template's `{{ name }}`: the input of that name; else, for node.port.path, the path dug out of the ref input
+/// node.port (the first dot after the node ends the port). Nothing when either isn't there.
+fn read<'a>(input: &'a Obj, name: &str) -> Option<&'a Value> {
+    if let Some(v) = input.get(name) {
+        return Some(v);
+    }
+    // TS's /^([^.]+\.[^.]+)\.(.+)$/: its last dot-all stops at a line end.
+    let mut dots = name.match_indices('.').map(|d| d.0);
+    let (first, second) = (dots.next()?, dots.next()?);
+    let path = &name[second + 1..];
+    if first == 0 || second == first + 1 || path.is_empty() || path.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        return None;
+    }
+    dig_path(input.get(&name[..second]), path)
+}
+
 fn dig<'a>(value: Option<&'a Value>, path: Option<&Value>) -> Option<&'a Value> {
-    let Some(path) = path.and_then(Value::as_str).filter(|p| !p.is_empty()) else { return value };
+    match path.and_then(Value::as_str) {
+        Some(path) if !path.is_empty() => dig_path(value, path),
+        _ => value,
+    }
+}
+
+fn dig_path<'a>(value: Option<&'a Value>, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(value?, |v, part| match v {
         Value::Array(a) => {
             let n = if part.trim().is_empty() { Some(0.0) } else { part.trim().parse::<f64>().ok() };
