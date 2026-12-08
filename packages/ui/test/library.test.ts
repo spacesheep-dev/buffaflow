@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { create, toJson } from "@bufbuild/protobuf";
 import { journalEntryToProto, runIndexRowToProto, runViewToProto, type Json, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
 import { GetRunResponseSchema, ListRunEventsResponseSchema, ListRunsResponseSchema } from "@buffaflow/proto";
-import { Client, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/api.ts";
+import { Client, errorText, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
 import { answerFormFor, approvalTitle, choicesFor, isApproval, questionOf, shortValue, textAnswer, waitingSteps } from "../src/waiting.tsx";
@@ -422,5 +422,24 @@ describe("hasLibrary", () => {
   it("throws on any other failure, so the last answer stands", async () => {
     answer(500, { code: "internal", message: "internal error" });
     await expect(new Client("http://e").hasLibrary()).rejects.toThrow();
+  });
+});
+
+describe("errorText", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  it("shows only the server's message, and logs the call, status and code", async () => {
+    const said = "Fix 1 problem first: unknown node type: e2e.no.such.type";
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ code: "failed_precondition", message: said }), { status: 400, headers: { "content-type": "application/json" } }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const e = await new Client("http://e").startRun({ workflow: "e2e-broken", graph: { nodes: [], wires: [] } as never, input: {} }).catch((x: unknown) => x);
+    expect(errorText(e)).toBe(said);
+    expect(warn).toHaveBeenCalledWith(`buffaflow.v1.EngineService/StartRun → 400 FailedPrecondition: ${said}`);
+  });
+  it("takes any other error's message as it is", () => {
+    expect(errorText(new Error("plain"))).toBe("plain");
+    expect(errorText("odd")).toBe("odd");
   });
 });

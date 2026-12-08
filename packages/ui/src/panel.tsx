@@ -1,7 +1,7 @@
 // The step panel under the timeline: the selected step, its input and its output (GetPayload), its attempts.
 import type { JournalEntry, Json, RunView, StepView } from "@buffaflow/core";
 import { useEffect, useState } from "preact/hooks";
-import { ApiError, OfflineError, type Client } from "./api.ts";
+import { errorText, OfflineError, type Client } from "./api.ts";
 import { fmtClockS, fmtDur, itemRanges, stepTitle, type Seg } from "./model.ts";
 
 interface Props {
@@ -179,7 +179,7 @@ function Payload({ client, run, seq }: { client: Client; run: string; seq: numbe
     <div class="errbox">
       <b>{e instanceof OfflineError ? "Offline: can't load this payload" : "Couldn't load this payload"}</b>
       <span class="mono">
-        {e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e instanceof OfflineError ? e.where : String(e)}
+        {errorText(e)}
       </span>
       <div>
         <button class="btn" onClick={() => setTick((t) => t + 1)}>

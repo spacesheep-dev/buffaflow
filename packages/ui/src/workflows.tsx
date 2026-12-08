@@ -1,7 +1,7 @@
 // Workflows (every-view screens 4, 5, 6): the list as cards, one workflow in the editor, and the screen that starts a run of it.
 import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphNode, type Json, type NodeTypeInfo, type PortSpec, type RunIndexRow, type RunStatus, type WorkflowSummary } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
+import { ApiError, errorText, type Client, type WorkflowDetail } from "./api.ts";
 import { GraphCanvas, NODE_TYPE_DRAG, seenPaths } from "./graph-view.ts";
 import { EffectMark } from "./graph/effect.tsx";
 import { typeTitle } from "./graph/model.ts";
@@ -659,7 +659,7 @@ function StartScreen({ client, wf, name, types, runs, now, onClose, onStarted }:
       (r) => onStarted(r.run, r.existing),
       (err: Error) => {
         setBusy(false);
-        setBad(err instanceof ApiError ? `${err.where} → ${err.status} ${err.code}: ${err.message}` : err.message);
+        setBad(errorText(err));
       },
     );
   };

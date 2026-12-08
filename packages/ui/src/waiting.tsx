@@ -3,7 +3,7 @@
 // or times out.
 import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@buffaflow/core";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, WAITING_PAGE, waitKind, type Client, type WaitingList, type WaitKind } from "./api.ts";
+import { errorText, WAITING_PAGE, waitKind, type Client, type WaitingList, type WaitKind } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
 import { fmtClock, fmtDur, isAsking, prettySummary, shortRun, stepTitle, workflowLabel, type WorkflowNames } from "./model.ts";
 import type { PageProps } from "./workflows.tsx";
@@ -327,7 +327,7 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
       },
       (e: Error) => {
         setBusy(false);
-        setBad(e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e.message);
+        setBad(errorText(e));
       },
     );
   };

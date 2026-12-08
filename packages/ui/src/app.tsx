@@ -4,7 +4,7 @@
 import type { JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, StepView } from "@buffaflow/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { deepActive, trapTab, useFocusTrap } from "./focus.ts";
-import { ApiError, OfflineError, type Client, type RunDetail } from "./api.ts";
+import { ApiError, errorText, OfflineError, type Client, type RunDetail } from "./api.ts";
 import {
   buildRows,
   buildSegments,
@@ -299,7 +299,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
   const act = (what: string, p: Promise<unknown>) =>
     guard(p).then(
       () => say(what),
-      (e: Error) => say(e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e.message, true),
+      (e: Error) => say(errorText(e), true),
     );
 
   const canRetry = !!step && (step.status === "failed" || step.status === "timed_out" || isAsking(step));
@@ -1013,7 +1013,7 @@ function Call({ view, step, types, actions: a, onAnswer, onPick }: { view: RunVi
 // ---------- states ----------
 
 export function describe(e: Error): string {
-  return e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e instanceof OfflineError ? `${e.where}: no answer` : e.message;
+  return errorText(e);
 }
 
 export function ErrorState({ title, error, onRetry }: { title: string; error: Error; onRetry: () => void }) {

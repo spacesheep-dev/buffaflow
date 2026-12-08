@@ -27,6 +27,20 @@ export class OfflineError extends Error {
   }
 }
 
+/**
+ * An error as the page shows it: the server's own message, never the call, status or code in front of it
+ * ("Fix 1 problem first: …", not "buffaflow.v1.EngineService/StartRun → 400 FailedPrecondition: Fix 1 …"). The full
+ * text goes to the console for whoever debugs it.
+ */
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    console.warn(`${e.where} → ${e.status} ${e.code}: ${e.message}`);
+    return e.message || `${e.status} ${e.code}`;
+  }
+  if (e instanceof OfflineError) return e.message;
+  return e instanceof Error ? e.message : String(e);
+}
+
 export interface Cached<T> {
   at: number; // when it was fetched
   data: T;
