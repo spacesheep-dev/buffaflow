@@ -13,7 +13,8 @@
 #    a run object: its first new answer is the front door's own cold start, and the run object stays unstarted. Then
 #    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm
 #    (in new scopes, then in the first run's), each with the run object's waits on the limiter, the host and the index.
-#    A rep whose first POST still came from the old deploy is shown and left out of the medians.
+#    A rep whose first POST, or any of whose run objects, still came from the old deploy is shown and left out of the
+#    medians (a run object can lag the front door, and with LIMITS=default the old deploy has the other LIMITS).
 # 3. For each 10,000 (concurrency 20): one warm-up each, then REPS reps, the engines alternating (ts first on odd reps,
 #    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
 #    kept slot, how long it waited for the limiter, and what is left of the run's time.
@@ -245,5 +246,5 @@ jq -rs '
     row("  calls to the limiter"; "foreach"; "limiterCalls"; false; "off"),
     row("  journal entries"; "foreach"; "entries"; false; "off")
   else empty end),
-  ["Cold reps left out (old deploy answered)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not) and (.limits // "on") == "on")] | length | tostring))
+  ["Cold reps left out (old deploy answered: the POST or a run object)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not) and (.limits // "on") == "on")] | length | tostring))
   | @tsv' "$RES" | column -t -s $'\t'

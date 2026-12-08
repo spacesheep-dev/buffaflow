@@ -38,15 +38,18 @@ if (mode === "cold") {
   for (let i = 0; i < 3; i++) warm.push(await once(base, `cold_${tag}_warm_${i}`, linear(10), 50));
   const same = [];
   for (let i = 0; i < 3; i++) same.push(await once(base, `cold_${tag}`, linear(10), 50));
-  type Spent = { limiter: number; limiterCalls: number; limiterGranted?: number; host: number; hostCalls: number; index: number; indexCalls: number; error?: string };
+  type Spent = { limiter: number; limiterCalls: number; limiterGranted?: number; host: number; hostCalls: number; index: number; indexCalls: number; rev?: string; error?: string };
   const spentOf = async (run: string) => {
     const s = await readJson<Spent>(await fetch(`${base}/bench/spent/${run}`), `GET /bench/spent/${run}`);
     if (s.error) throw new Error(`GET /bench/spent/${run}: ${s.error}`);
     return s;
   };
+  /** Run objects that answered from another deploy than `rev` (so with its LIMITS), across all of a rep's runs. */
+  let staleObjects = 0;
   /** A run's waits, its fields prefixed (firstLimiterMs, …); several runs give each field's median. */
   const waits = async (prefix: string, runs: { run: string; serverMs: number }[]) => {
     const all = await Promise.all(runs.map(async (t) => ({ t, s: await spentOf(t.run) })));
+    staleObjects += all.filter((x) => x.s.rev !== rev).length;
     const m = (f: (x: (typeof all)[number]) => number) => r(median(all.map(f)));
     return {
       [`${prefix}LimiterMs`]: m((x) => x.s.limiter), [`${prefix}LimiterCalls`]: m((x) => x.s.limiterCalls),
@@ -56,10 +59,12 @@ if (mode === "cold") {
       [`${prefix}RestMs`]: m((x) => x.t.serverMs - x.s.limiter - x.s.host),
     };
   };
-  // A first answer from the old deploy means the isolate wasn't new: the rep is marked, not counted.
+  // A first answer from the old deploy means the isolate wasn't new, and a run object on the old deploy ran with its
+  // LIMITS (12 limiter calls a run instead of 3, or the other way round): either way the rep is marked, not counted.
   const waited = { waitedS: num("waited-s"), doorMs: num("door-ms"), doorWarmMs: num("door-warm-ms") };
   const limits = process.argv.includes("--limits") ? arg("limits") : "on";
-  console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, limits, rev: first.rev, fresh: first.rev === rev, ...waited, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))), sameFirstByteMs: r(median(same.map((w) => w.firstByteMs))), sameRunServerMs: r(median(same.map((w) => w.serverMs))), ...(await waits("first", [first])), ...(await waits("warm", warm)), ...(await waits("same", same)) })}`);
+  const spent = { ...(await waits("first", [first])), ...(await waits("warm", warm)), ...(await waits("same", same)) };
+  console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, limits, rev: first.rev, fresh: first.rev === rev && staleObjects === 0, staleObjects, ...waited, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))), sameFirstByteMs: r(median(same.map((w) => w.firstByteMs))), sameRunServerMs: r(median(same.map((w) => w.serverMs))), ...spent })}`);
 } else if (mode === "foreach") {
   const t = await once(base, `foreach_${tag}`, forEach(10_000, 20), 50);
   const s = await readJson<{ entries: number; host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept?: number; pokes?: number; index: number; indexCalls: number; error?: string }>(
