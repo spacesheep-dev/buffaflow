@@ -1,9 +1,14 @@
 import { env } from "cloudflare:workers";
-import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
+import { abortAllDurableObjects, createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { JournalEntry, RunId, RunView } from "@buffaflow/core";
+import { startRequest, type Graph, type JournalEntry, type RunId, type RunView } from "@buffaflow/core";
+import type { Remote } from "../src/env.ts";
+import { newRunId } from "../src/ids.ts";
+import type { IndexObject } from "../src/index-object.ts";
+import { firstStepType, parseLimits, type LimiterObject } from "../src/limiter-object.ts";
+import { Engine } from "../src/worker.ts";
 import { RunSql } from "../src/run-store.ts";
-import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
+import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleep, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
 
 describe("a run in its Durable Object", () => {
   it("runs on the core this build was made with", async () => {
@@ -505,5 +510,163 @@ describe("limiter slots", () => {
     expect(await calls()).toBe(first + 1); // s3, 35 s on: asked again
     expect((await ledger().calls(run)).filter((c) => c.type === "test.limited")).toHaveLength(3);
     await limiter.testSetLimits(null);
+  });
+});
+
+describe("the Engine's slot for a run's first step", () => {
+  const limiterOf = (scope: string) => env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
+  const wire = (from: string, to: string) => ({ from: { node: from, port: "then" }, to: { node: to, port: "run" } });
+  /** ev -> a (echo) -> b (echo): two steps of one type */
+  const twoEchoes = {
+    version: "v1",
+    nodes: [
+      { id: "ev", type: "test.start" },
+      { id: "a", type: "test.echo", values: { value: 1 } },
+      { id: "b", type: "test.echo", values: { value: 2 } },
+    ],
+    wires: [wire("ev", "a"), wire("a", "b")],
+  } as Graph;
+  /** ev -> gate (blocks until the test opens it) */
+  const gated = {
+    version: "v1",
+    nodes: [
+      { id: "ev", type: "test.start" },
+      { id: "gate", type: "test.slow", values: { value: 0 }, timeout: "30s" },
+    ],
+    wires: [wire("ev", "gate")],
+  } as Graph;
+  const gateOf = (run: string) => until(async () => (await ledger().calls(run)).find((c) => c.step === "gate"), 5000, "the gate step");
+  /** A run id the next start with this key gets, so a test can reach its object before the Engine starts it. */
+  const claim = async (scope: string, key: string) => {
+    const run = newRunId();
+    await (env.INDEX.getByName(scope) as unknown as Remote<IndexObject>).claimStartKey(key, run);
+    return run;
+  };
+
+  it("serves step 1, and step 2 on it too where the type is counted only by concurrent slots", async () => {
+    const scope = "space_grant_kept";
+    const limiter = limiterOf(scope);
+    await limiter.testSetLimits(JSON.stringify({ "*": { concurrent: 20 } }));
+    const { run } = await start(twoEchoes, {}, scope);
+    expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
+    const spent = await until(async () => {
+      const s = (await runObject(run).status()).spent;
+      return s.limiterCalls >= 3 ? s : undefined;
+    }, 5000, "the slot given back");
+    expect(spent.limiterGranted).toBe(1);
+    expect(spent.limiterKept).toBe(1); // b on a's slot
+    // the Engine's ask, the run object's extend, and the give-back at the end: no acquire of the run's own
+    expect(spent.limiterCalls).toBe(3);
+    await until(async () => (await limiter.held("test.echo")) === 0, 5000, "no slot held");
+    await limiter.testSetLimits(null);
+  });
+
+  it("serves step 1 where every step is counted per minute (the default limits): step 2 asks, as before", async () => {
+    const scope = "space_grant_minute";
+    const limiter = limiterOf(scope);
+    await limiter.testSetLimits(null); // the test Worker's LIMITS: "*" has perMinute
+    const { run } = await start(twoEchoes, {}, scope);
+    expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
+    const spent = await until(async () => {
+      const s = (await runObject(run).status()).spent;
+      return s.limiterCalls >= 4 ? s : undefined;
+    }, 5000, "the slots given back");
+    expect(spent.limiterGranted).toBe(1);
+    expect(spent.limiterKept).toBe(0);
+    // the Engine's ask, the extend, b's acquire (giving a's back with it), and b's give-back
+    expect(spent.limiterCalls).toBe(4);
+    await until(async () => (await limiter.held("test.echo")) === 0, 5000, "no slot held");
+  });
+
+  it("holds the slot for step 1's hold time once extended; with the extend lost it runs out after the grace, under the running step", async () => {
+    const graceMs = 300;
+    const limits = JSON.stringify({ "test.slow": { concurrent: 1 }, graceMs });
+    const kept = "space_grant_extended";
+    const lost = "space_grant_lost";
+    for (const scope of [kept, lost]) await limiterOf(scope).testSetLimits(limits);
+    const a = (await start(gated, {}, kept)).run;
+    const b = await claim(lost, "lost-extend");
+    await runObject(b).testDropExtends(1);
+    expect((await start(gated, {}, lost, { startKey: "lost-extend" })).run).toBe(b);
+    const gates = [await gateOf(a), await gateOf(b)];
+    for (const run of [a, b]) expect((await runObject(run).status()).spent.limiterGranted).toBe(1);
+    await sleep(graceMs + 700);
+    // both gates still closed: step 1 runs in each
+    expect(await limiterOf(kept).held("test.slow")).toBe(1);
+    expect(await limiterOf(lost).held("test.slow")).toBe(0);
+    // the cost of a lost extend: one more step of the type gets in beside the limit of 1, once
+    const extra = (await start(gated, {}, lost)).run;
+    gates.push(await gateOf(extra));
+    for (const g of gates) await ledger().open(g.key);
+    for (const run of [a, b, extra]) expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
+    for (const scope of [kept, lost]) await limiterOf(scope).testSetLimits(null);
+  });
+
+  it("a refused ask hands nothing over: the run asks itself, and waits as before", async () => {
+    const scope = "space_grant_refused";
+    const limiter = limiterOf(scope);
+    await limiter.testSetLimits(JSON.stringify({ "test.slow": { concurrent: 1 } }));
+    const held = await limiter.acquire("test.slow", Date.now(), undefined, 30_000);
+    if (!held.ok) throw new Error("refused");
+    const { run } = await start(gated, {}, scope);
+    await sleep(300);
+    expect(await ledger().calls(run)).toHaveLength(0);
+    await limiter.release(held.lease);
+    await ledger().open((await until(async () => (await ledger().calls(run)).find((c) => c.step === "gate"), 5000, "the gate step")).key);
+    expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
+    expect((await runObject(run).status()).spent.limiterGranted).toBe(0);
+    await limiter.testSetLimits(null);
+  });
+
+  it("a slot the run doesn't use goes back at once: a start key's existing run, or a first step of another type", async () => {
+    const scope = "space_grant_unused";
+    const limiter = limiterOf(scope);
+    await limiter.testSetLimits(JSON.stringify({ "test.slow": { concurrent: 5 }, "test.limited": { concurrent: 5 } }));
+    const first = await start(gated, {}, scope, { startKey: "once" });
+    const gate = await gateOf(first.run);
+    expect(await limiter.held("test.slow")).toBe(1);
+    // the same key again: the Engine asks before it knows, and the run that was there gives the slot back
+    const again = await start(gated, {}, scope, { startKey: "once" });
+    expect(again).toEqual({ run: first.run, existing: true });
+    await until(async () => (await limiter.held("test.slow")) === 1, 5000, "the second slot given back"); // its grace is 30 s
+    await ledger().open(gate.key);
+    expect((await untilStatus(first.run, ["done", "failed"])).index.status).toBe("done");
+
+    // handed a slot for a type its first step isn't (the Engine's guess was wrong): given back, step 1 asks for its own
+    const run = newRunId();
+    const grant = await limiter.acquire("test.limited", Date.now(), undefined, 0, run);
+    if (!grant.ok) throw new Error("refused");
+    await runObject(run).start(run, startRequest({ scope, graph: twoEchoes, input: {}, workflow: "wf" }), { type: "test.limited", lease: grant.lease });
+    expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
+    await until(async () => (await limiter.held("test.limited")) === 0, 5000, "the wrong type's slot given back");
+    expect((await runObject(run).status()).spent.limiterGranted).toBe(0);
+    await limiter.testSetLimits(null);
+  });
+
+  it("no limit for the first step's type: the Engine makes no limiter call", async () => {
+    let calls = 0;
+    const counting = { getByName: (name: string) => (calls++, env.LIMITER.getByName(name)) };
+    const engineWith = (LIMITS: string) => new Engine(createExecutionContext(), { ...env, LIMITS, LIMITER: counting } as never);
+    const scope = "space_grant_none";
+    const { run } = await engineWith(JSON.stringify({ "test.limited": { concurrent: 1 } })).start({ scope, graph: twoEchoes, input: {}, workflow: "wf" });
+    expect(calls).toBe(0);
+    expect((await untilStatus(run, ["done", "failed"])).index.status).toBe("done");
+    // the same Engine with a limit on it asks once
+    const limited = await engineWith(JSON.stringify({ "test.echo": { concurrent: 1 } })).start({ scope, graph: twoEchoes, input: {}, workflow: "wf" });
+    expect(calls).toBe(1);
+    expect((await untilStatus(limited.run, ["done", "failed"])).index.status).toBe("done");
+  });
+
+  it("finds the first step's type only where the graph says it without node types", () => {
+    const limits = parseLimits(JSON.stringify({ "*": { concurrent: 20 } }));
+    expect(firstStepType(twoEchoes, limits)).toBe("test.echo");
+    expect(firstStepType(chain, limits)).toBe("test.echo"); // a data wire from the event to the same node
+    const value = { ...gated, nodes: [...gated.nodes, { id: "v", type: "test.value" }], wires: [...gated.wires, { from: { node: "v", port: "out" }, to: { node: "gate", port: "value" } }] } as Graph;
+    expect(firstStepType(value, limits)).toBe("test.slow"); // a value node into the first step
+    const two = { ...gated, nodes: [...gated.nodes, { id: "c", type: "test.echo" }], wires: [...gated.wires, wire("ev", "c")] } as Graph;
+    expect(firstStepType(two, limits)).toBeUndefined(); // two first steps
+    const each = { version: "v1", nodes: [{ id: "ev", type: "test.start" }, { id: "each", type: "flow.for_each" }, { id: "s", type: "test.echo" }], wires: [wire("ev", "each"), { from: { node: "each", port: "each" }, to: { node: "s", port: "run" } }] } as Graph;
+    expect(firstStepType(each, limits)).toBeUndefined(); // a flow node first
+    expect(firstStepType(twoEchoes, parseLimits(JSON.stringify({ "test.slow": { concurrent: 1 } })))).toBeUndefined(); // no limit
   });
 });

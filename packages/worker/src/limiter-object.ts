@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { setOwn } from "@buffaflow/core";
+import { setOwn, type Graph } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { RunObject } from "./run-object.ts";
 
@@ -44,6 +44,17 @@ export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
   (Object.hasOwn(limits.byType, nodeType) ? limits.byType[nodeType] : undefined) ?? limits.byType["*"];
 
 /**
+ * A run's first step's node type, when it has a limit and the graph says it without the host's node types: every node
+ * nothing wires into (the event, and value nodes) wires only into one node, which isn't a flow node.
+ */
+export function firstStepType(graph: Graph, limits: Limits): string | undefined {
+  const into = new Set(graph.wires.map((w) => w.to.node));
+  const next = new Set(graph.wires.filter((w) => !into.has(w.from.node)).map((w) => w.to.node));
+  const type = next.size === 1 ? graph.nodes.find((n) => next.has(n.id))?.type : undefined;
+  return type && !type.startsWith("flow.") && limitFor(limits, type) ? type : undefined;
+}
+
+/**
  * `keepUntil`: until then the run may hand the slot from a finished step to its next step of the type itself, without
  * asking again (its lease still covers that step's hold time). Absent for a type with a per-minute limit, whose every
  * start must be counted here. `contended`: another run waits for the type, so the run keeps the slot only a little (it
@@ -51,6 +62,8 @@ export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
  */
 export type Acquired = { ok: true; lease: string; keepUntil?: number; contended?: true; free?: true } | { ok: false; retryAt: number };
 /** `count` slots asked at once: the first `granted` were given, in order (their leases), then one was refused. */
+/** The Engine's slot for a run's first step, taken while the run object is made, and handed to it (RunObject.start). */
+export type Grant = { type: string; lease: string; keepUntil?: number; contended?: true };
 export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; contended?: true; free?: true };
 
 /**
@@ -185,6 +198,17 @@ export class LimiterObject extends DurableObject<Env> {
       contended ||= !!got.contended;
     }
     return { granted: count, leases, ...more() };
+  }
+
+  /**
+   * A slot taken without its hold time (the Engine's grant for a run's first step, Engine.start: holdMs 0, so it lasts
+   * only graceMs) now lasts `holdMs` plus graceMs from `now`, or leaseMs without a hold time, never less than it had.
+   * False when it's gone: it ran out or was given back.
+   */
+  extend(lease: string, now = Date.now(), holdMs?: number): boolean {
+    const limits = this.testLimits() ?? this.limits;
+    const expires = now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs);
+    return this.sql.exec("UPDATE leases SET expires = max(expires, ?) WHERE id = ? AND expires > ?", expires, lease, now).rowsWritten > 0;
   }
 
   /** Test only (ALLOW_TEST_CLOCK = "1"): this scope's limits in place of LIMITS, and a clean slate. */

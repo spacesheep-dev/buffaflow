@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest, StepId } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
+import { firstStepType, parseLimits, type LimiterObject } from "./limiter-object.ts";
 import type { RunObject } from "./run-object.ts";
 import { checkListQuery, signalRequest, startRequest, type Graph, type GraphProblem, type NodeTypeInfo } from "@buffaflow/core";
 import { core } from "./engine-core.ts";
@@ -89,7 +90,17 @@ export class Engine extends WorkerEntrypoint<Env> {
       // that died before writing). The engine's own claim there returns the same run.
       run = await this.index(req.scope).claimStartKey(req.startKey, run);
     }
-    return this.runObject(run).start(run, req);
+    const obj = this.runObject(run);
+    const type = firstStepType(req.graph, parseLimits(this.env.LIMITS));
+    if (type === undefined) return obj.start(run, req);
+    // On Cloudflare a caller's first call to an object costs ~250 ms: the run object's own first ask of the limiter
+    // paid it before step 1. Asked here instead, it overlaps making the run object, which getRun does (a read: it
+    // makes no tables for an id that was never started). holdMs 0: the hold time needs the host's node types, which
+    // only the run object loads, so the lease lasts the limiter's grace until the run object extends it.
+    const limiter = this.env.LIMITER.getByName(req.scope) as unknown as Remote<LimiterObject>;
+    // Refused or failed: the run asks itself. If start throws, the slot runs out after the grace.
+    const [got] = await Promise.all([limiter.acquire(type, Date.now(), undefined, 0, run).catch(() => undefined), obj.getRun(run).catch(() => undefined)]);
+    return obj.start(run, req, got?.ok && got.lease ? { ...got, type } : undefined);
   }
 
   async signal(run: RunId, signal: Signal): Promise<void> {

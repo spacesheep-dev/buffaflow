@@ -24,7 +24,7 @@ import type {
 } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import { limitFor, parseLimits, type LimiterObject } from "./limiter-object.ts";
+import { firstStepType, limitFor, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
 import { traceContextTelemetry } from "@buffaflow/otel/propagate";
 
@@ -133,6 +133,9 @@ export class RunObject extends DurableObject<Env> {
   /** Scope + type the limiter answered has no limit for, and when (this object's clock): not asked again for FREE_MS. */
   private free = new Map<string, number>();
   private testDropOwed = 0;
+  private dropExtends = 0;
+  /** The Engine's slot for this run's first step (start), until that step takes it or the run settles without it. */
+  private grant: { scope: string; type: string; slot: Slot } | undefined;
   /** Per node type: the longest timeout a step of that type has in this run's graph. */
   private holds: Map<string, number> | undefined;
   private limits = parseLimits(undefined);
@@ -142,7 +145,7 @@ export class RunObject extends DurableObject<Env> {
   /** When the last index push went out: rows that differ only in steps and updatedAt go at most one a pause. */
   private pushedAt = 0;
   /** Where this instance's time went, for status(): calls out of the object, and ms waited for their answers. */
-  private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, limiterKept: 0, pokes: 0, index: 0, indexCalls: 0 };
+  private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, limiterKept: 0, limiterGranted: 0, pokes: 0, index: 0, indexCalls: 0 };
   /** When the limiter last said another run waits for a type this run holds (yieldSlots), by type. */
   private poked = new Map<string, number>();
 
@@ -160,11 +163,13 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- the engine's calls, for the Engine entrypoint ----------
 
-  async start(run: RunId, req: StartRequest): Promise<{ run: RunId; existing: boolean }> {
+  /** `grant`: the Engine's limiter slot for the run's first step (Engine.start); an older Engine sends none. */
+  async start(run: RunId, req: StartRequest, grant?: Grant): Promise<{ run: RunId; existing: boolean }> {
     // The one call that makes this object's tables: every other finds none for an id nobody started, and leaves none.
     this.db.create();
     this.bind(run);
     await this.loadNodeTypes(req.graph, undefined, req.actor, req.scope);
+    if (grant) this.takeGrant(req, grant);
     return this.working_(() => this.engine.start(req));
   }
 
@@ -279,7 +284,7 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { engine: "ts" | "wasm"; run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept: number; pokes: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
+  status(): { engine: "ts" | "wasm"; run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept: number; limiterGranted: number; pokes: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
     return {
       engine: core().name,
       bytes: this.ctx.storage.sql.databaseSize,
@@ -365,6 +370,12 @@ export class RunObject extends DurableObject<Env> {
   testDropGiveBacks(n: number): void {
     if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
     this.testDropOwed = n;
+  }
+
+  /** The next `n` grants this object is handed (start) are never extended: their leases keep the limiter's grace only. */
+  testDropExtends(n: number): void {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test cuts are off");
+    this.dropExtends = n;
   }
 
   /** The next `n` pushes of the index row to the IndexObject fail before they are sent. */
@@ -516,6 +527,9 @@ export class RunObject extends DurableObject<Env> {
   }
 
   private async release(): Promise<void> {
+    // The run settled and its first step didn't take the Engine's slot (it failed at start).
+    if (this.grant) this.owe(this.grant.scope, [this.grant.slot.lease]);
+    this.grant = undefined;
     this.working--;
     if (this.working > 0) return;
     // Parked or ended: the engine's Timer holds any deadline. Otherwise (a retry or the limiter is due, or the
@@ -693,7 +707,7 @@ export class RunObject extends DurableObject<Env> {
       async acquire(scope, nodeType) {
         // No limit for this type, and none for "*": nothing to ask. (Tests set limits on the limiter object itself.)
         if (!self.limited(nodeType) || self.isFree(scope, nodeType)) return { ok: true, release: async () => {} };
-        const held = self.takeKept(scope, nodeType);
+        const held = self.useGrant(scope, nodeType) ?? self.takeKept(scope, nodeType);
         if (held) return { ok: true, release: async () => self.giveBack(scope, nodeType, held) };
         const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
         const owed = self.owed.get(scope);
@@ -818,6 +832,8 @@ export class RunObject extends DurableObject<Env> {
         if (!holding) byType.set(type, (holding = []));
         // Kept slots first: only what they don't cover is asked of the limiter.
         const mine: Slot[] = [];
+        const first = self.useGrant(scope, type);
+        if (first) mine.push(first);
         for (let slot; mine.length < count && (slot = self.takeKept(scope, type)); ) mine.push(slot);
         holding.push(...mine);
         const local = mine.length;
@@ -899,6 +915,41 @@ export class RunObject extends DurableObject<Env> {
       this.holds = core().holds(first.graph, (name) => this.types.get(name));
     }
     return this.holds.get(nodeType);
+  }
+
+  /**
+   * The Engine's slot for the first step (Engine.start), kept for a new run whose first step is of its type, else
+   * given back at once. Its lease lasts only the limiter's grace (30 s): `extend` gives it the step's hold time, sent
+   * now so this object's own first call to the limiter runs beside step 1. Lost (fails, or never lands): if step 1
+   * runs past the grace, the slot frees under it, so one more step of the type may run beside the limit, once.
+   */
+  private takeGrant(req: StartRequest, grant: Grant): void {
+    this.spent.limiterCalls++; // the Engine's ask, made for this run
+    // Already started (a start key's run): its first step is past. Or not this type.
+    if (this.db.lastSeq() > 0 || firstStepType(req.graph, this.limits) !== grant.type) return this.owe(req.scope, [grant.lease]);
+    const slot: Slot = { lease: grant.lease, ...(grant.keepUntil !== undefined ? { keepUntil: grant.keepUntil } : {}), contended: !!grant.contended, since: this.now(), uses: 1 };
+    this.grant = { scope: req.scope, type: grant.type, slot };
+    let holdMs: number | undefined;
+    try {
+      holdMs = core().holds(req.graph, (name) => this.types.get(name)).get(grant.type);
+    } catch {} // a graph that doesn't compile fails at start, and gives the slot back
+    if (this.dropExtends > 0) return void this.dropExtends--;
+    const stub = this.env.LIMITER.getByName(req.scope) as unknown as Remote<LimiterObject>;
+    const extended = stub.extend(grant.lease, this.now(), holdMs).catch(() => false);
+    this.ctx.waitUntil(extended.then((ok) => {
+      this.spent.limiterCalls++; // not in spent.limiter: no step waits for it
+      if (!ok) delete slot.keepUntil; // ran out or failed: not kept for a later step
+    }));
+  }
+
+  /** The Engine's slot, for this run's first ask of its type. */
+  private useGrant(scope: string, type: string): Slot | undefined {
+    const g = this.grant;
+    if (g?.scope !== scope || g.type !== type) return undefined;
+    this.grant = undefined;
+    g.slot.since = this.now();
+    this.spent.limiterGranted++;
+    return g.slot;
   }
 
   /**

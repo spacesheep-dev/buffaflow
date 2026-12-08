@@ -3,6 +3,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { fetchHandler, hostRoutes } from "@buffaflow/connect";
 import type { NodeTypeInfo, StepRequest, StepResult } from "@buffaflow/core";
+import { RunObject as Run } from "../src/run-object.ts";
 
 const exec = (name: string) => ({ name, execution: true });
 const TYPES: Record<string, NodeTypeInfo> = {
@@ -32,6 +33,15 @@ export class BenchSteps extends WorkerEntrypoint {
   }
 }
 
+/** The real run object, plus the BENCH_REV of the deploy it runs on. On Cloudflare a new run object can still start on
+ *  the previous deploy (its code and vars) for a while after the front door answers from the new one, so x-bench-rev
+ *  alone doesn't say which LIMITS a run had: /bench/spent gives each run object's own. */
+export class RunObject extends Run {
+  benchRev(): string {
+    return (this.env as { BENCH_REV?: string }).BENCH_REV ?? "";
+  }
+}
+
 /** The bench's front door: /v1 goes to the Engine over its service binding (the deployed Worker has no public route).
  *  /bench/spent/<run> is that run object's own account of its waits (RunObject.status), for bench/cloud.ts.
  *  BENCH_REV (bench/cloud.sh sets it on each deploy) comes back as x-bench-rev, so a cold rep knows the new deploy answered.
@@ -44,8 +54,9 @@ export default {
     if (path.startsWith("/bench/spent/")) {
       // A failure comes back as JSON with its message, not as Cloudflare's error page, so cloud.ts can say what it was.
       try {
-        const st = await (env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }> }).status();
-        return Response.json({ entries: st.lastSeq, ...st.spent });
+        const stub = env.RUN.getByName(path.slice("/bench/spent/".length)) as unknown as { status(): Promise<{ lastSeq: number; spent: Record<string, number> }>; benchRev(): Promise<string> };
+        const [st, rev] = await Promise.all([stub.status(), stub.benchRev()]);
+        return Response.json({ entries: st.lastSeq, rev, ...st.spent });
       } catch (err) {
         return Response.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, { status: 500 });
       }

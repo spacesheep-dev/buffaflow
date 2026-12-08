@@ -3,6 +3,8 @@
 #   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
 #   bench/cloud.sh split        only step 3 (no cold reps), then again with the limiter off: where a For each's time goes
 #   REPS=<n>                    For each reps per engine in step 3, each half (default 3)
+#   LIMITS=default              each cold rep also with the Worker's own LIMITS (wrangler.toml: "*" counted per minute,
+#                               so every step asks the limiter), first, then with the bench's; its rows are added
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
 # 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
 #    clock off), each binding only itself.
@@ -11,7 +13,8 @@
 #    a run object: its first new answer is the front door's own cold start, and the run object stays unstarted. Then
 #    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm
 #    (in new scopes, then in the first run's), each with the run object's waits on the limiter, the host and the index.
-#    A rep whose first POST still came from the old deploy is shown and left out of the medians.
+#    A rep whose first POST, or any of whose run objects, still came from the old deploy is shown and left out of the
+#    medians (a run object can lag the front door, and with LIMITS=default the old deploy has the other LIMITS).
 # 3. For each 10,000 (concurrency 20): one warm-up each, then REPS reps, the engines alternating (ts first on odd reps,
 #    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
 #    kept slot, how long it waited for the limiter, and what is left of the run's time.
@@ -26,6 +29,14 @@ cd "$(dirname "$0")/.."
 MODE="${1:-all}"
 [ "$MODE" = all ] || [ "$MODE" = split ] || { echo "bench/cloud.sh [split]"; exit 1; }
 REPS="${REPS:-3}"
+# The Worker's default limits, read from its wrangler.toml so they can't drift from it.
+DEFAULT_LIMITS="$(sed -n "s/^LIMITS = '\(.*\)'\$/\1/p" wrangler.toml | head -1)"
+COLD_LIMITS="on"
+case "${LIMITS:-}" in
+  "") ;;
+  default) [ -n "$DEFAULT_LIMITS" ] || { echo "No LIMITS in wrangler.toml"; exit 1; }; COLD_LIMITS="default on" ;;  # on last: step 3 runs on it
+  *) echo "LIMITS must be default or unset: $LIMITS"; exit 1 ;;
+esac
 [[ "$REPS" =~ ^[1-9][0-9]*$ ]] || { echo "REPS must be a whole number from 1: $REPS"; exit 1; }
 # The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.
 export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-${BUFFAFLOW_CLOUDFLARE:-}}"
@@ -132,11 +143,13 @@ echo "Deployed: $URL_ts $URL_wasm"
 
 [ "$MODE" = split ] || for rep in 1 2 3 4 5; do
   for e in ts wasm; do
-    deploy $e "$e-$rep"
-    # Not answering in 3 min isn't fatal here: the POST's own x-bench-rev then marks the rep, as before.
-    wait_rev $e "$e-$rep" || echo "cold $e $rep: $e-$rep didn't answer in ${WAITED} s"
-    node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$e-$rep" --waited-s "$WAITED" --door-ms "${DOOR:--1}" --door-warm-ms "${DOOR_WARM:--1}" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep"
-    echo "cold $e $rep: $(tail -1 "$RES") $STARTUP"
+    for lim in $COLD_LIMITS; do
+      if [ "$lim" = default ]; then rev="$e-$rep-default"; deploy $e "$rev" "LIMITS:$DEFAULT_LIMITS"; else rev="$e-$rep"; deploy $e "$rev"; fi
+      # Not answering in 3 min isn't fatal here: the POST's own x-bench-rev then marks the rep, as before.
+      wait_rev $e "$rev" || echo "cold $e $rep ($lim): $rev didn't answer in ${WAITED} s"
+      node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$rev" --limits $lim --waited-s "$WAITED" --door-ms "${DOOR:--1}" --door-warm-ms "${DOOR_WARM:--1}" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep ($lim)"
+      echo "cold $e $rep, limits $lim: $(tail -1 "$RES") $STARTUP"
+    done
   done
 done
 foreach_reps() { # foreach_reps on|off: a warm-up each, then REPS reps, the engines alternating
@@ -169,7 +182,7 @@ jq -rs '
   . as $in |
   def med: sort | .[(length / 2 | floor)];
   def row($label; $mode; $f; $fresh; $lim):
-    [$label] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == $mode and (($fresh | not) or .fresh) and ((.limits // "on") == $lim or .mode != "foreach"))] |
+    [$label] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == $mode and (($fresh | not) or .fresh) and (.limits // "on") == $lim)] |
       if length == 0 then "-" else "\(map(.[$f]) | med)  (\(map(.[$f] | tostring) | join(" ")))" end));
   def row($label; $mode; $f; $fresh): row($label; $mode; $f; $fresh; "on");
   ["", "ts", "wasm"],
@@ -186,15 +199,18 @@ jq -rs '
   row("Warm, same scope: 10-step run, on the Worker"; "cold"; "sameRunServerMs"; true),
   row("Cold run: waiting on the limiter"; "cold"; "firstLimiterMs"; true),
   row("  calls"; "cold"; "firstLimiterCalls"; true),
+  row("  step 1 on the Engine'"'"'s slot"; "cold"; "firstLimiterGranted"; true),
   row("Cold run: waiting on the host"; "cold"; "firstHostMs"; true),
   row("  calls"; "cold"; "firstHostCalls"; true),
   row("Cold run: index pushes (beside the run)"; "cold"; "firstIndexMs"; true),
   row("  calls"; "cold"; "firstIndexCalls"; true),
   row("Cold run: the rest (run less limiter and host)"; "cold"; "firstRestMs"; true),
   row("Warm, new scope: waiting on the limiter"; "cold"; "warmLimiterMs"; true),
+  row("  calls"; "cold"; "warmLimiterCalls"; true),
   row("  on the host"; "cold"; "warmHostMs"; true),
   row("  the rest"; "cold"; "warmRestMs"; true),
   row("Warm, same scope: waiting on the limiter"; "cold"; "sameLimiterMs"; true),
+  row("  calls"; "cold"; "sameLimiterCalls"; true),
   row("  on the host"; "cold"; "sameHostMs"; true),
   row("  the rest"; "cold"; "sameRestMs"; true),
   row("For each 10,000, end to end"; "foreach"; "ms"; false),
@@ -209,11 +225,26 @@ jq -rs '
   row("  how far apart they ended"; "pair"; "apartMs"; false),
   row("  calls to the limiter (both)"; "pair"; "limiterCalls"; false),
   row("  pokes (both)"; "pair"; "pokes"; false),
+  (if any($in[]; .mode == "cold" and .limits == "default") then
+    ["Default limits (every step counted per minute):", "", ""],
+    row("Cold: first POST to first byte"; "cold"; "firstByteMs"; true; "default"),
+    row("Cold: first 10-step run, on the Worker"; "cold"; "firstRunServerMs"; true; "default"),
+    row("  waiting on the limiter"; "cold"; "firstLimiterMs"; true; "default"),
+    row("  calls"; "cold"; "firstLimiterCalls"; true; "default"),
+    row("Warm, new scope: 10-step run, on the Worker"; "cold"; "warmRunServerMs"; true; "default"),
+    row("  waiting on the limiter"; "cold"; "warmLimiterMs"; true; "default"),
+    row("  calls"; "cold"; "warmLimiterCalls"; true; "default"),
+    row("Warm, same scope: POST to first byte"; "cold"; "sameFirstByteMs"; true; "default"),
+    row("Warm, same scope: 10-step run, on the Worker"; "cold"; "sameRunServerMs"; true; "default"),
+    row("  waiting on the limiter"; "cold"; "sameLimiterMs"; true; "default"),
+    row("  calls"; "cold"; "sameLimiterCalls"; true; "default"),
+    ["  cold reps left out"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not) and .limits == "default")] | length | tostring))
+  else empty end),
   (if any($in[]; .limits == "off") then
     row("For each 10,000, limiter off, end to end"; "foreach"; "ms"; false; "off"),
     row("  on the Worker"; "foreach"; "serverMs"; false; "off"),
     row("  calls to the limiter"; "foreach"; "limiterCalls"; false; "off"),
     row("  journal entries"; "foreach"; "entries"; false; "off")
   else empty end),
-  ["Cold reps left out (old deploy answered)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not))] | length | tostring))
+  ["Cold reps left out (old deploy answered: the POST or a run object)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not) and (.limits // "on") == "on")] | length | tostring))
   | @tsv' "$RES" | column -t -s $'\t'

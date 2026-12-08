@@ -5,7 +5,7 @@ import front from "../bench/bench-host.ts";
 import { readJson } from "../bench/runs.ts";
 
 const envWith = (status: () => Promise<unknown>) =>
-  ({ ENGINE: {} as Fetcher, RUN: { getByName: () => ({ status }) } as unknown as DurableObjectNamespace }) as Parameters<typeof front.fetch>[1];
+  ({ ENGINE: {} as Fetcher, RUN: { getByName: () => ({ status, benchRev: async () => "rev_1" }) } as unknown as DurableObjectNamespace }) as Parameters<typeof front.fetch>[1];
 
 describe("the bench's /bench/spent and readJson", () => {
   it("/bench/spent answers a run object's failure as JSON with its message", async () => {
@@ -18,10 +18,10 @@ describe("the bench's /bench/spent and readJson", () => {
     expect(await res.json()).toEqual({ error: "Error: Durable Object reset because its code was updated." });
   });
 
-  it("/bench/spent answers the run's entries and spent as JSON", async () => {
+  it("/bench/spent answers the run's entries, its deploy and spent as JSON", async () => {
     const env = envWith(async () => ({ lastSeq: 7, spent: { limiter: 3, limiterCalls: 2, limiterKept: 5 } }));
     const res = await front.fetch(new Request("https://bench.example/bench/spent/run_x"), env);
-    expect(await res.json()).toEqual({ entries: 7, limiter: 3, limiterCalls: 2, limiterKept: 5 });
+    expect(await res.json()).toEqual({ entries: 7, rev: "rev_1", limiter: 3, limiterCalls: 2, limiterKept: 5 });
   });
 
   it("readJson fails with the status and the first 200 characters of an answer that isn't JSON", async () => {
