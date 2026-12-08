@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     projects: [
       "packages/worker",
+      "packages/worker/vitest.connect-host.config.ts",
       {
         test: {
           name: "node",

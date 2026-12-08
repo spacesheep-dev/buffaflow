@@ -21,6 +21,11 @@ export interface Env {
   INDEX: DurableObjectNamespace<IndexObject>;
   LIMITER: DurableObjectNamespace<LimiterObject>;
   HOST: Fetcher & Steps;
+  /**
+   * "connect": the host serves HostService (host.proto) with Connect on its fetch, and the engine calls that through
+   * the binding. Unset: the Workers-RPC `Steps` methods, as before.
+   */
+  HOST_PROTOCOL?: string;
   /** JSON: {"*": {concurrent, perMinute}, "<node type>": {...}, "leaseMs"?: number}. */
   LIMITS?: string;
   /** A run that stops mid-step is woken again after this many ms without progress. Default 10000. */

@@ -10,5 +10,6 @@ export default defineConfig({
       additionalExports: { Engine: "WorkerEntrypoint", FakeSteps: "WorkerEntrypoint" },
     }),
   ],
-  test: { name: "worker", include: ["test/**/*.test.ts"], testTimeout: 30_000 },
+  // test/connect-host runs in its own project (vitest.connect-host.config.ts), on a Worker set to reach its host over Connect.
+  test: { name: "worker", include: ["test/**/*.test.ts"], exclude: ["test/connect-host/**", "**/node_modules/**"], testTimeout: 30_000 },
 });

@@ -4,7 +4,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import {
   createEngine, createMemoryBackend, journalEntryFromProto, runViewFromProto, startToProto, valueFromProto, valueToProto,
-  type Graph, type GraphWire, type Host, type JournalEntry, type NodeTypeInfo, type RunView,
+  type Graph, type GraphWire, type Host, type JournalEntry, type NodeTypeInfo, type RunView, type StepResult,
 } from "@graph-engine/core";
 import { EngineService, RunStatus } from "@graph-engine/proto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ const TYPES: Record<string, NodeTypeInfo> = {
 const calls: string[] = [];
 const host: Host = {
   nodeType: (name) => TYPES[name],
-  async runStep(req) {
+  async runStep(req): Promise<StepResult> {
     calls.push(req.key);
     switch (req.node.type) {
       case "t.echo":

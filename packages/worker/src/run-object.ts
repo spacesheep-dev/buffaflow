@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { connectHost, fetchTransport, type ConnectHost } from "@graph-engine/connect";
 import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@graph-engine/core";
 import type {
   CannedHost,
@@ -508,6 +509,13 @@ export class RunObject extends DurableObject<Env> {
     }
   }
 
+  /** The host over Connect, when HOST_PROTOCOL says it serves HostService; undefined for the Workers-RPC host. */
+  private connectHost(): ConnectHost | undefined {
+    if (this.env.HOST_PROTOCOL !== "connect") return undefined;
+    return (this.remoteHost ??= connectHost(fetchTransport(this.env.HOST, { baseUrl: "https://host" })));
+  }
+  private remoteHost: ConnectHost | undefined;
+
   private async loadNodeTypes(graph: Graph, pinned: Record<string, string> | undefined): Promise<void> {
     if (this.run && testHosts.has(this.run)) return;
     const now = Date.now();
@@ -523,7 +531,9 @@ export class RunObject extends DurableObject<Env> {
     });
     if (stale.length === 0) return;
     try {
-      const infos = await this.env.HOST.nodeTypes(stale);
+      // Over Connect the host lists every type it has (ListNodeTypes takes no names): keep the ones this graph uses.
+      const remote = this.connectHost();
+      const infos = remote ? (await remote.loadNodeTypes()).filter((t) => stale.includes(t.name)) : await this.env.HOST.nodeTypes(stale);
       for (const info of infos) {
         this.db.putNodeType(info.name, info as unknown as Json, now);
         this.types.set(info.name, info);
@@ -666,7 +676,8 @@ export class RunObject extends DurableObject<Env> {
             this.spent.host += Date.now() - t0;
             this.spent.hostCalls++;
           };
-          const answer = this.env.HOST.run(req);
+          const remote = this.connectHost();
+          const answer = remote ? remote.runStep(req) : this.env.HOST.run(req);
           answer.then(count, count);
           return answer;
         },
@@ -675,7 +686,9 @@ export class RunObject extends DurableObject<Env> {
           const test = testHosts.get(req.run);
           if (test) return test.cancelJob!(req);
           try {
-            await this.env.HOST.cancelJob?.(req);
+            const remote = this.connectHost();
+            if (remote) await remote.cancelJob(req);
+            else await this.env.HOST.cancelJob?.(req);
           } catch (err) {
             console.error(`cancelJob ${req.key} failed`, err);
           }
