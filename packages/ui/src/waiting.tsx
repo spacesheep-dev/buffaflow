@@ -39,7 +39,7 @@ export function waitingSteps(views: RunView[]): Waiting[] {
 
 /**
  * What a person can answer an ask with. An unknown outcome: retry, skip or fail (the engine acts on it, as
- * {decision}). Else the node's `choices` value (strings, or {label, value}), each sent as {choice}, which the host
+ * {decision}). An approval (isApproval): Yes or No, as {answer}. Else the node's `choices` value (strings, or {label, value}), each sent as {choice}, which the host
  * turns into the port to follow. No choices: the type's execution outputs past then/failed/timeout stand in as the
  * choices. None of those: the JSON form.
  */
@@ -47,6 +47,7 @@ export function choicesFor(w: Waiting, types: NodeTypeInfo[]): Choice[] {
   const where = (w.step.waitingOn?.match?.where ?? {}) as Record<string, Json>;
   if (isAsking(w.step)) return (["retry", "skip", "fail"] as const).map((d) => ({ label: d[0]!.toUpperCase() + d.slice(1), payload: { ...where, decision: d } }));
   if (w.step.waitingOn?.on !== "answer") return [];
+  if (isApproval(w, types)) return [{ label: "Yes", payload: { ...where, answer: "yes" } }, { label: "No", payload: { ...where, answer: "no" } }];
   const given = w.node?.values?.choices;
   const cap = (x: string) => x[0]!.toUpperCase() + x.slice(1);
   if (Array.isArray(given)) {
@@ -60,6 +61,53 @@ export function choicesFor(w: Waiting, types: NodeTypeInfo[]): Choice[] {
   return (type?.outputs ?? [])
     .filter((o) => o.execution && !["then", "failed", "timeout"].includes(o.name))
     .map((o) => ({ label: cap(o.name), payload: { ...where, choice: o.name } }));
+}
+
+/**
+ * A step held for a yes before it changes something outside the run (Spacesheep's approval mode): it waits on an
+ * answer, and its type says it changes things (`effect: "changes"`) and isn't itself an ask (no `answer` output).
+ * Answered {answer: "yes"} or {answer: "no"}.
+ */
+export function isApproval(w: Waiting, types: NodeTypeInfo[]): boolean {
+  if (w.step.waitingOn?.on !== "answer" || isAsking(w.step)) return false;
+  const type = types.find((t) => t.name === w.node?.type);
+  return type?.effect === "changes" && !type.outputs.some((o) => o.name === "answer" && !o.execution);
+}
+
+const KEY_MAX = 60;
+
+/** A value as a few words for a heading: text, a number, or an object's name (repo#number, key, title…); else none. */
+export function shortValue(v: Json | undefined): string | undefined {
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  let s: string | undefined;
+  if (typeof v === "string") s = v;
+  else if (v && typeof v === "object" && !Array.isArray(v)) {
+    if (typeof v.repo === "string" && (typeof v.number === "number" || typeof v.number === "string")) s = `${v.repo}#${v.number}`;
+    else s = (["key", "identifier", "title", "name", "label", "url", "id"] as const).map((k) => v[k]).find((x): x is string => typeof x === "string" && x.trim() !== "");
+  }
+  s = s?.trim().replace(/\s+/g, " ");
+  if (!s) return undefined;
+  return s.length > KEY_MAX ? `${s.slice(0, KEY_MAX - 1)}…` : s;
+}
+
+/**
+ * An approval's heading: what it will change, never the node id. The type's title, then its key input as the step got
+ * it (`input`) or as typed: the first required data input that reads as a few words, else the first other one.
+ */
+export function approvalTitle(w: Waiting, types: NodeTypeInfo[], input?: Json): string | undefined {
+  if (!isApproval(w, types)) return undefined;
+  const type = types.find((t) => t.name === w.node?.type)!;
+  const got = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const typed = (name: string) => {
+    const v = w.node?.values?.[name];
+    return typeof v === "string" && v.includes("{{") ? undefined : v;
+  };
+  const ports = type.inputs.filter((p) => !p.execution);
+  const key = [...ports.filter((p) => p.required), ...ports.filter((p) => !p.required)]
+    .map((p) => shortValue(got[p.name] ?? typed(p.name)))
+    .find((x) => x !== undefined);
+  const what = type.title ?? type.name;
+  return key ? `${what} · ${key}` : what;
 }
 
 /**
@@ -200,7 +248,8 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
   const [bad, setBad] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const title = stepTitle(w.view, w.step);
-  const question = on === "answer" ? questionOf(w, input) : undefined;
+  const approval = on === "answer" ? approvalTitle(w, types, input) : undefined;
+  const question = approval ?? (on === "answer" ? questionOf(w, input) : undefined);
 
   const send = (sigName: string, body: Json | undefined, what: string) => {
     setBusy(true);
@@ -273,6 +322,7 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
         </p>
       )}
       {isAsking(w.step) && <p>The step's last try may or may not have worked. Retry it, skip it, or fail the run.</p>}
+      {approval && <p>Yes lets this change go ahead. No fails the step and changes nothing.</p>}
       <p class="k-meta">
         {askedAt ? `${on === "answer" ? "Asked" : "Since"} ${askedAt} · ` : ""}waiting {fmtDur(now - (w.step.startedAt ?? now))} · <span class={`timer${soon ? " soon" : ""}`}>{when}</span>
       </p>

@@ -108,10 +108,13 @@ async function libCheck(name: string, fn: () => Promise<void>): Promise<void> {
   console.log(`- ${name}: skipped, no library`);
 }
 type AskNode = { id: string; type: string; label?: string; values?: Record<string, unknown> };
-/** How Waiting on you answers an ask on this node (as waiting.tsx's answerFormFor): its choices, a text box, or JSON. */
-const askHas = (node: AskNode | undefined, types: Array<{ name: string; outputs: Array<{ name: string; execution?: boolean; type?: string }> }>): "choices" | "text" | "json" => {
+/** How Waiting on you answers an ask on this node (as waiting.tsx's answerFormFor): Yes / No for an approval, its choices, a text box, or JSON. */
+const askHas = (node: AskNode | undefined, types: Array<{ name: string; effect?: string; outputs: Array<{ name: string; execution?: boolean; type?: string }> }>): "approval" | "choices" | "text" | "json" => {
+  const type = types.find((t) => t.name === node?.type);
+  const outs = type?.outputs ?? [];
+  // an approval (a type that changes things, not itself an ask): Yes / No
+  if (type?.effect === "changes" && !outs.some((o) => o.name === "answer" && !o.execution)) return "approval";
   if (Array.isArray(node?.values?.choices) && node.values.choices.length > 0) return "choices";
-  const outs = types.find((t) => t.name === node?.type)?.outputs ?? [];
   if (outs.some((o) => o.execution && !["then", "failed", "timeout"].includes(o.name))) return "choices";
   const answer = outs.find((o) => o.name === "answer" && !o.execution);
   return answer?.type && ["object", "array", "list"].includes(answer.type) ? "json" : "text";
@@ -453,6 +456,37 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   if (!sent || typeof sent.choice !== "string" || sent.choice.toLowerCase() !== label.toLowerCase() || "port" in sent) {
     throw new Error(`sent ${JSON.stringify(sent)} for "${label}"`);
   }
+});
+
+await check("an approval is titled with what it will change, not its node id, and Yes answers it as {answer: \"yes\"}", async () => {
+  type V = { graph: { nodes: AskNode[] }; steps: Array<{ step: string; node: string; status: string; waitingOn?: { on: string } }> };
+  const types = LIB ? ((await eng.nodeTypes().catch(() => undefined)) ?? []) : [];
+  let found: { run: string; step: string; node: string } | undefined;
+  for (const r of await eng.runs({ status: ["waiting"], limit: 200 })) {
+    const v = (await eng.run(r.run)) as unknown as V;
+    const s = v.steps.find((x) => x.status === "waiting" && x.waitingOn?.on === "answer" && askHas(v.graph.nodes.find((n) => n.id === x.node), types) === "approval");
+    if (s) {
+      found = { run: r.run, step: s.step, node: s.node };
+      break;
+    }
+  }
+  if (!found) {
+    if (mock) throw new Error("no run is waiting on an approval");
+    console.log("  (no run here waits on an approval: nothing to answer)");
+    return;
+  }
+  await go("#/waiting");
+  const card = q(".ap-ask").filter({ hasText: "Yes lets this change go ahead" }).first();
+  await card.waitFor({ timeout: 10000 });
+  const heading = (await card.locator("h2").innerText()).trim();
+  if (heading === found.node || !heading.includes(" · ")) throw new Error(`the heading is "${heading}", not what it will change`);
+  const labels = await card.locator(".choices .k-btn").allInnerTexts();
+  if (labels.join("/") !== "Yes/No") throw new Error(`its buttons are ${labels.join(", ")}, not Yes and No`);
+  await card.getByRole("button", { name: "Yes", exact: true }).click();
+  await until(`${found.step} to stop waiting`, async () => {
+    const v = (await eng.run(found!.run)) as unknown as V;
+    return v.steps.find((x) => x.step === found!.step)?.status !== "waiting";
+  });
 });
 
 await check("an ask with no choices is answered in its text box, keyboard only, as {answer}", async () => {
