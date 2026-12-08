@@ -7,12 +7,14 @@ import { EffectMark } from "./graph/effect.tsx";
 import { typeTitle } from "./graph/model.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
 import { fmtWhen } from "./model.ts";
+import { trapTab, useFocusTrap } from "./focus.ts";
+import { ScreenTitle } from "./hosted.tsx";
 
 export interface PageProps {
   client: Client;
   theme: "light" | "dark";
   phone: boolean;
-  go: (hash: string) => void;
+  go: (hash: string, replace?: boolean) => void;
   say: (text: string, bad?: boolean) => void;
 }
 
@@ -64,7 +66,78 @@ export function stepOrder(graph: Graph, types: NodeTypeInfo[]): { trigger?: Grap
   return { ...(trigger ? { trigger } : {}), steps };
 }
 
-export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]> }) {
+/** A workflow's id from the name typed for it: "Release notes!" -> "release-notes", as the library's ids allow. */
+export function idFromName(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+}
+
+/**
+ * What a new workflow starts as: one trigger, the host's `automation.manual` when it has one (started by hand), else
+ * its first event type; no trigger when the host lists none. Nothing is saved until the editor's first save.
+ */
+export function starterGraph(types: NodeTypeInfo[]): Graph {
+  const trigger = types.find((t) => t.name === "automation.manual") ?? types.find((t) => t.kind === "event");
+  return { version: "", nodes: trigger ? [{ id: "start", type: trigger.name }] : [], wires: [] };
+}
+
+/** Name a new workflow; Create opens the editor on it (#/workflows/<id>?new), still unsaved. */
+function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; onClose: () => void; onCreate: (id: string) => void }) {
+  const [name, setName] = useState("");
+  const [tried, setTried] = useState(false);
+  const first = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, first);
+  const id = idFromName(name);
+  const bad = !id ? "Give it a name with a letter or a number in it." : taken.has(id) ? `There's a workflow called “${id}” already.` : "";
+  const submit = () => {
+    setTried(true);
+    if (!bad) onCreate(id);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    e.stopPropagation();
+    trapTab(e, box.current);
+    if (e.key === "Escape") onClose();
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      submit();
+    }
+  };
+  return (
+    <div class="scrim" onClick={onClose} onKeyDown={onKey}>
+      <div class="dialog ink fr-dialog" role="dialog" aria-modal="true" aria-labelledby="new-wf-title" ref={box} onClick={(e) => e.stopPropagation()}>
+        <h2 id="new-wf-title">New workflow</h2>
+        <p>It opens on one trigger. Nothing is saved until you save it.</p>
+        <label>
+          Name
+          <input ref={first} value={name} placeholder="Release notes" aria-describedby="new-wf-id" aria-invalid={tried && !!bad} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        </label>
+        <p id="new-wf-id" class={tried && bad ? "bad" : "k-meta"}>
+          {tried && bad ? bad : id ? <>Saved as <code>{id}</code></> : "Lower case letters, numbers and dashes make its id."}
+        </p>
+        <div class="row">
+          <span class="hint">
+            <kbd>⏎</kbd> create · <kbd>Esc</kbd> close
+          </span>
+          <button class="k-btn line" onClick={onClose}>
+            Cancel
+          </button>
+          <button class="k-btn primary" onClick={submit}>
+            Create
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; hosted?: boolean }) {
   const { client } = p;
   const now = useNow(30_000);
   const list = useLoad(client, "workflows", () => client.listWorkflows());
@@ -76,6 +149,14 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]> })
   }, 60_000);
   const types = client.cached<NodeTypeInfo[]>("node-types")?.data ?? p.types?.data ?? [];
   const [q, setQ] = useState("");
+  const [making, setMaking] = useState(false);
+  // inside a host the list is where workflows are made (standalone they're JSON files in the workflows folder); not on
+  // a phone, whose editor is only to look at
+  const newButton = p.hosted && !p.phone && (
+    <button class="k-btn" onClick={() => setMaking(true)}>
+      New workflow
+    </button>
+  );
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
     return [...(list.data ?? [])]
@@ -86,12 +167,13 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]> })
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows" }]} loads={[list as Loaded<unknown>]} keys={[["⇥", "workflows"], ["⏎", "open"]]}>
       <div class="ap-head">
-        <h1>Workflows</h1>
+        <ScreenTitle>Workflows</ScreenTitle>
         {list.data && (
           <p class="k-meta">
             {list.data.length} {list.data.length === 1 ? "workflow" : "workflows"}
           </p>
         )}
+        {newButton}
       </div>
       {(list.data?.length ?? 0) > 3 && (
         <div class="ap-tools">
@@ -104,7 +186,14 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]> })
         (shown.length === 0 ? (
           <div class="k-empty">
             <h2>{q ? "No workflows match" : "No workflows yet"}</h2>
-            <p>{q ? `Nothing is called “${q}”.` : "A workflow is a graph of steps that runs by itself when its trigger fires. Save one as JSON in the workflows folder (buffaflow dev --workflows <dir>) and it shows here."}</p>
+            <p>
+              {q
+                ? `Nothing is called “${q}”.`
+                : p.hosted
+                  ? "A workflow is a graph of steps that runs by itself when its trigger fires. Make one and it shows here."
+                  : "A workflow is a graph of steps that runs by itself when its trigger fires. Save one as JSON in the workflows folder (buffaflow dev --workflows <dir>) and it shows here."}
+            </p>
+            {!q && newButton}
             {q && (
               <button class="k-btn line" onClick={() => setQ("")}>
                 Show all
@@ -118,6 +207,16 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]> })
             ))}
           </ol>
         ))}
+      {making && (
+        <NewWorkflowDialog
+          taken={new Set((list.data ?? []).map((w) => w.id))}
+          onClose={() => setMaking(false)}
+          onCreate={(id) => {
+            setMaking(false);
+            p.go(`#/workflows/${encodeURIComponent(id)}?new`);
+          }}
+        />
+      )}
     </Page>
   );
 }
@@ -179,20 +278,29 @@ function paletteGroups(all: NodeTypeInfo[]): Array<[string, NodeTypeInfo[]]> {
   return out.filter(([, list]) => list.length > 0);
 }
 
-export function WorkflowPage(p: PageProps & { id: string; start: boolean; types: Loaded<NodeTypeInfo[]> }) {
+export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?: boolean; types: Loaded<NodeTypeInfo[]> }) {
   const { client, id } = p;
   const now = useNow(30_000);
   const wf = useLoad(client, `workflow:${id}`, () => client.getWorkflow(id), 30_000);
   const runs = useLoad(client, `workflow-runs:${id}`, () => client.listRunsOf(id), 15_000);
   const types = p.types.data ?? [];
-  const missing = wf.error instanceof ApiError && wf.error.status === 404;
+  // a new workflow (#/workflows/<id>?new) isn't on the server until its first save: it starts from one trigger
+  const fresh = !!p.fresh && wf.error instanceof ApiError && wf.error.status === 404;
+  const [saved, setSaved] = useState<{ at: number; graph?: Graph } | undefined>();
+  const missing = !fresh && !saved && wf.error instanceof ApiError && wf.error.status === 404;
   const name = nameOf({ id, name: client.cached<WorkflowSummary[]>("workflows")?.data.find((w) => w.id === id)?.name });
 
   // The canvas keeps its own history: it gets the graph once, and again only when the server's changes and ours
   // hasn't (a refresh must never throw away an edit).
   const [graph, setGraph] = useState<Graph | undefined>(wf.data?.graph);
+  const [unsaved, setUnsaved] = useState(false);
+  useEffect(() => {
+    if (fresh && !graph && p.types.data) {
+      setGraph(starterGraph(p.types.data));
+      setUnsaved(true);
+    }
+  }, [fresh, p.types.data]);
   const [edited, setEdited] = useState<Graph | undefined>();
-  const [saved, setSaved] = useState<{ at: number; graph?: Graph } | undefined>();
   const dirty = !!edited && edited !== (saved?.graph ?? graph);
   useEffect(() => {
     if (wf.data && !dirty && wf.data.graph !== graph && (!saved || wf.data.updatedAt > saved.at)) setGraph(wf.data.graph);
@@ -208,6 +316,12 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
   const save = async (g: Graph) => {
     const back = await client.saveWorkflow(id, g);
     setSaved({ at: Date.now(), graph: g });
+    if (p.fresh) {
+      // made: from here on it's the workflow's own page, and the list has it
+      setUnsaved(false);
+      p.go(`#/workflows/${encodeURIComponent(id)}`, true);
+      wf.reload();
+    }
     setSaid(back.length ? `Saved, with ${back.length} ${back.length === 1 ? "problem" : "problems"} to fix` : "Saved");
     return back;
   };
@@ -215,7 +329,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
   const onKey = (e: KeyboardEvent) => {
     const t = e.composedPath()[0] as HTMLElement | undefined;
     if ((t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) || p.start) return;
-    if (e.key === "s" && !e.metaKey && !e.ctrlKey && now_) p.go(`#/workflows/${encodeURIComponent(id)}/start`);
+    if (e.key === "s" && !e.metaKey && !e.ctrlKey && now_ && !unsaved) p.go(`#/workflows/${encodeURIComponent(id)}/start`);
     else if (e.key === "Escape" && (t?.tagName !== "DIV" || !t.closest?.(".gc"))) p.go("#/workflows");
     else return;
     e.preventDefault();
@@ -247,7 +361,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
   const wires = now_?.wires.length ?? 0;
   const steps = now_?.nodes.length ?? 0;
   return (
-    <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows", href: "#/workflows" }, { label: name }]} loads={[wf as Loaded<unknown>, p.types as Loaded<unknown>]} keys={[["S", "start a run"], ["⌘S", "save"], ["Esc", "back"]]} onKey={onKey}>
+    <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows", href: "#/workflows" }, { label: name }]} loads={[wf as Loaded<unknown>, p.types as Loaded<unknown>]} keys={unsaved ? [["⌘S", "save"], ["Esc", "back"]] : [["S", "start a run"], ["⌘S", "save"], ["Esc", "back"]]} onKey={onKey}>
       {missing ? (
         <div class="k-empty">
           <h2>No workflow “{id}”</h2>
@@ -261,19 +375,23 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
       ) : (
         <>
           <div class="ap-head ed-head">
-            <h1>{name}</h1>
+            <ScreenTitle>{name}</ScreenTitle>
             <p class="k-meta">
-              Version {verName(now_.version, true)}
-              {dirty ? " · unsaved changes" : ` · saved ${fmtWhen(saved?.at ?? wf.data?.updatedAt ?? 0, now)}`} · {steps} {steps === 1 ? "step" : "steps"}, {wires} {wires === 1 ? "wire" : "wires"}
+              {unsaved ? "New · not saved yet" : <>Version {verName(now_.version, true)}{dirty ? " · unsaved changes" : ` · saved ${fmtWhen(saved?.at ?? wf.data?.updatedAt ?? 0, now)}`}</>} · {steps} {steps === 1 ? "step" : "steps"}, {wires} {wires === 1 ? "wire" : "wires"}
               {wf.data?.runsAs && <> · Runs as {wf.data.runsAs}</>}
             </p>
             <div class="btn-row">
-              <a class="k-btn line" href={`#/runs?workflow=${encodeURIComponent(id)}`}>
-                Runs{runs.data?.length ? <span class="ap-n">{runs.data.length}</span> : null}
-              </a>
-              <a class="k-btn" href={`#/workflows/${encodeURIComponent(id)}/start`}>
-                Start a run
-              </a>
+              {/* a workflow that isn't saved yet has no runs, and can't start one */}
+              {!unsaved && (
+                <>
+                  <a class="k-btn line" href={`#/runs?workflow=${encodeURIComponent(id)}`}>
+                    Runs{runs.data?.length ? <span class="ap-n">{runs.data.length}</span> : null}
+                  </a>
+                  <a class="k-btn" href={`#/workflows/${encodeURIComponent(id)}/start`}>
+                    Start a run
+                  </a>
+                </>
+              )}
               <p class="said" role="status">
                 {said}
               </p>
@@ -294,7 +412,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; types:
               )}
             </div>
             <div class="ed-canvas">
-              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onChange={setEdited} onSave={save} />
+              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onChange={setEdited} onSave={save} unsaved={unsaved} />
             </div>
           </div>
           {!p.phone && <p class="ed-hint ed-foot">Click a step to open it · Drag from a port to wire it · Delete removes the picked step</p>}
@@ -472,7 +590,7 @@ function StartScreen({ client, wf, name, types, runs, now, onClose, onStarted }:
   return (
     <>
       <div class="ap-head">
-        <h1>Start {name}</h1>
+        <ScreenTitle>Start {name}</ScreenTitle>
         <p class="k-meta">
           Version {verName(wf.graph.version, true)}
           {event && <> · starts at {event.label || typeTitle(event.type)}</>} · {steps} {steps === 1 ? "step" : "steps"}

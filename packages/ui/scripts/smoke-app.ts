@@ -508,6 +508,30 @@ await libCheck("embedded (chrome=none, routing=attr): no own nav, links move the
   if (out.accent !== "rgb(1, 2, 3)") throw new Error(`the host's --brand-accent didn't reach the screens (${out.accent})`);
 });
 
+await libCheck("embedded: screen titles are h2 under the host's h1; New workflow opens the editor on one trigger and the first save makes it", async () => {
+  // still embedded from the check above
+  await page.evaluate(() => document.querySelector("buffaflow-app")!.setAttribute("route", "/workflows"));
+  await until("Workflows, embedded", async () => (await count(".ap-head h2.ap-title")) > 0);
+  if (await count("h1")) throw new Error("an h1 inside the host");
+  await q(".ap-head .k-btn").filter({ hasText: "New workflow" }).click();
+  await until("the New workflow dialog", async () => (await count(".dialog[role=dialog]")) > 0);
+  const v = await axe(page);
+  if (v.length) throw new Error(`axe on the dialog: ${describeFindings(v).join("; ")}`);
+  const id = `smoke-${Date.now().toString(36)}`;
+  await q(".dialog input").fill(`Smoke ${id.slice(6)}`);
+  await q(".dialog .k-btn.primary").click();
+  const route = () => page.evaluate(() => document.querySelector("buffaflow-app")!.getAttribute("route"));
+  await until("the editor on the new workflow", async () => (await route()) === `/workflows/${id}?new` && (await count(".ed-canvas")) > 0);
+  await until("one trigger on the graph", async () => (await count(".ed-canvas [data-node]")) === 1);
+  if (!(await q(".ed-canvas button.btn.primary").isEnabled())) throw new Error("Save is off on a workflow that was never saved");
+  await q(".ed-canvas button.btn.primary").click();
+  await until("saved: the route drops ?new", async () => (await route()) === `/workflows/${id}`);
+  await until("its page, not 'No workflow'", async () => (await count(".ap-head h2.ap-title")) > 0 && !(await count(".k-empty")));
+  const saved = await eng.workflow(id);
+  if (!saved) throw new Error(`${id} isn't in the library after the save`);
+  if (saved.graph.nodes.length !== 1) throw new Error(`saved with ${saved.graph.nodes.length} nodes`);
+});
+
 await check("every call goes over Connect (EngineService, LibraryService), never the HTTP routes", async () => {
   const want = { library: LIB ? ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"] : ["ListWorkflows"], engine: ["ListRuns", "GetRun", "ListRunEvents", "WatchRun"] };
   const missing = [...want.library.filter((m) => !calls.library.has(m)), ...want.engine.filter((m) => !calls.engine.has(m))];

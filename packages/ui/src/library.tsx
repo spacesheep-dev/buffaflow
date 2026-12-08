@@ -163,7 +163,7 @@ export function Pending<T>({ load, what, skeleton }: { load: Loaded<T>; what: st
   if (load.offline) {
     return (
       <div class="state">
-        <h3>Offline</h3>
+        <h2>Offline</h2>
         <p>No {what} saved on this device yet. They show as soon as the engine answers.</p>
       </div>
     );

@@ -62,7 +62,7 @@
 .ap-main { min-width: 0; min-height: 0; overflow: auto; padding: 0 0 32px; }
 .ap-main.ap-fill { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .ap-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 22px 28px 18px; }
-.ap-head h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+.ap-head .ap-title { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
 .ap-head > .k-btn, .ap-head > .btn-row { margin-left: auto; }
 .ap-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 0 28px 16px; }
 .ap-search { width: 280px; max-width: 100%; font: inherit; font-size: 15px; padding: 9px 12px; border: 2px solid var(--brand-ink); border-radius: 8px; background: var(--brand-surface); color: inherit; }
@@ -114,14 +114,14 @@
 
 /* empty: the one way to say "nothing here yet", with one way forward */
 .k-empty { display: grid; justify-items: center; text-align: center; gap: var(--s2); padding: 48px 28px; border: var(--rule) dashed color-mix(in srgb, currentColor 30%, transparent); border-radius: var(--radius); color: var(--brand-muted); }
-.k-empty :is(h3, h4) { margin: 0; color: var(--brand-ink); } .k-empty p { margin: 0; max-width: 40ch; }
+.k-empty :is(h2, h3, h4) { margin: 0; color: var(--brand-ink); } .k-empty p { margin: 0; max-width: 40ch; }
 
 @container (max-width: 640px) {
   .ap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .ap-rail { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line-soft); padding: 6px; }
   .ap-rail a { flex: 1 1 0; font-size: 11px; padding: 8px 2px; }
   .ap-badge { right: 6px; }
-  .ap-head { padding: 18px 16px 14px; } .ap-head h1 { font-size: 22px; }
+  .ap-head { padding: 18px 16px 14px; } .ap-head .ap-title { font-size: 22px; }
   .ap-tools { padding-left: 16px; padding-right: 16px; }
   .ap-main > .ink, .ap-main > .k-empty, .ap-main > .ap-note { margin-left: 16px; margin-right: 16px; }
   .ap-search { width: 100%; }

@@ -7,7 +7,7 @@ import { Client, MAX_EVENTS } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
 import { choicesFor, waitingSteps } from "../src/waiting.tsx";
-import { startFields } from "../src/workflows.tsx";
+import { idFromName, startFields, starterGraph } from "../src/workflows.tsx";
 import { nodeTypes, workflows } from "../mock/library.ts";
 
 describe("parseRoute", () => {
@@ -22,6 +22,29 @@ describe("parseRoute", () => {
     expect(parseRoute("#/node-types")).toEqual({ page: "node-types" });
     expect(parseRoute("#/settings")).toEqual({ page: "settings" });
     expect(parseRoute("#/nonsense")).toEqual({ page: "runs" });
+  });
+  it("marks a new, unsaved workflow", () => {
+    expect(parseRoute("#/workflows/release-notes?new")).toEqual({ page: "workflow", id: "release-notes", start: false, fresh: true });
+    expect(parseRoute("/workflows/release-notes?new")).toEqual({ page: "workflow", id: "release-notes", start: false, fresh: true });
+  });
+});
+
+describe("a new workflow", () => {
+  it("takes its id from the name, as the library's ids allow", () => {
+    expect(idFromName("Release notes!")).toBe("release-notes");
+    expect(idFromName("  Café  sync  ")).toBe("cafe-sync");
+    expect(idFromName("PR #42 → Linear")).toBe("pr-42-linear");
+    expect(idFromName("!!!")).toBe("");
+    const long = idFromName("a".repeat(63) + " b");
+    expect(long).toMatch(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+    expect(long.endsWith("-")).toBe(false);
+  });
+  it("starts on the host's manual trigger, else its first event type, else nothing", () => {
+    const ev = (name: string) => ({ name, kind: "event", inputs: [], outputs: [] }) as unknown as NodeTypeInfo;
+    const act = { name: "notify", kind: "action", inputs: [], outputs: [] } as unknown as NodeTypeInfo;
+    expect(starterGraph([act, ev("github.pr_merged"), ev("automation.manual")]).nodes).toEqual([{ id: "start", type: "automation.manual" }]);
+    expect(starterGraph([act, ev("github.pr_merged")]).nodes).toEqual([{ id: "start", type: "github.pr_merged" }]);
+    expect(starterGraph([act])).toEqual({ version: "", nodes: [], wires: [] });
   });
 });
 

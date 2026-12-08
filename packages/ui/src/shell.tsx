@@ -6,25 +6,27 @@ import { App } from "./app.tsx";
 import { NodeTypesPage, SettingsPage } from "./catalogue.tsx";
 import { useLoad } from "./library.tsx";
 import { BrandMark, useFavicon } from "./brand.tsx";
+import { Hosted } from "./hosted.tsx";
 import { WaitingPage } from "./waiting.tsx";
 import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 
 export type Route =
   | { page: "runs"; run?: string; workflow?: string }
   | { page: "workflows" }
-  | { page: "workflow"; id: string; start: boolean }
+  | { page: "workflow"; id: string; start: boolean; fresh?: boolean }
   | { page: "waiting" }
   | { page: "node-types" }
   | { page: "settings" };
 
-/** "#/workflows/release/start" -> {page: "workflow", id: "release", start: true}. Unknown: the runs. */
+/** "#/workflows/release/start" -> {page: "workflow", id: "release", start: true}; "#/workflows/x?new" is a new one, not
+ *  saved yet (fresh). Unknown: the runs. */
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const q = new URLSearchParams(query);
   switch (parts[0]) {
     case "workflows":
-      return parts[1] ? { page: "workflow", id: parts[1], start: parts[2] === "start" } : { page: "workflows" };
+      return parts[1] ? { page: "workflow", id: parts[1], start: parts[2] === "start", ...(q.has("new") ? { fresh: true } : {}) } : { page: "workflows" };
     case "waiting":
       return { page: "waiting" };
     case "node-types":
@@ -135,9 +137,9 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
   const page = useMemo(() => {
     switch (route.page) {
       case "workflows":
-        return <WorkflowsPage {...props} />;
+        return <WorkflowsPage {...props} hosted={!rail} />;
       case "workflow":
-        return <WorkflowPage key={route.id} {...props} id={route.id} start={route.start} types={types} />;
+        return <WorkflowPage key={route.id} {...props} id={route.id} start={route.start} fresh={route.fresh} types={types} />;
       case "waiting":
         return <WaitingPage {...props} types={types} />;
       case "node-types":
@@ -160,7 +162,7 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
         );
     }
     // the runs screen keeps its state as the run changes (it follows `run`): only a new workflow filter remounts it
-  }, [JSON.stringify(route), theme, phone, client, types.data]);
+  }, [JSON.stringify(route), theme, phone, client, types.data, rail]);
 
   if (bar) useFavicon();
   const label = nav.find((n) => n.page === section)?.label ?? "Runs";
@@ -199,7 +201,9 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
           ))}
         </nav>
         )}
-        <div class="ap-main ap-fill shell-main">{page}</div>
+        <div class="ap-main ap-fill shell-main">
+          <Hosted.Provider value={!rail}>{page}</Hosted.Provider>
+        </div>
       </div>
       {/* always there, so what lands in it is spoken: "Answered “Yes” on …", "Started …" */}
       <div role="status" aria-live="polite">

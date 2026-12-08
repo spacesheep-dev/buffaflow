@@ -33,6 +33,7 @@ import { GraphCanvas, nodeStates } from "./graph-view.ts";
 import { Panel } from "./panel.tsx";
 import { Legend, Timeline, type Selection } from "./timeline.tsx";
 import { choicesFor, type Choice } from "./waiting.tsx";
+import { ScreenTitle } from "./hosted.tsx";
 
 export interface AppProps {
   client: Client;
@@ -639,7 +640,7 @@ function RunsList({ list, shown, counts, workflows, filter, setFilter, cursor, n
   return (
     <div class="fr-list">
       <div class="ap-head">
-        <h1>Runs</h1>
+        <ScreenTitle>Runs</ScreenTitle>
         {list.data && (
           <p class="k-meta">
             {day} since yesterday · {status}
@@ -796,9 +797,9 @@ function RunScreen(p: RunScreenProps) {
     <>
       <div class="fo-head">
         {backLink}
-        <h1>
+        <ScreenTitle>
           {ix.workflow || "(no workflow)"} · <span class="mono">{shortRun(ix.run)}</span>
-        </h1>
+        </ScreenTitle>
         <span class={pill.cls}>{pill.label}</span>
         <p class="k-meta">
           Started {fmtClockS(ix.startedAt)}

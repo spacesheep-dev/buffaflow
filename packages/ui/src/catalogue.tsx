@@ -5,6 +5,7 @@ import { useMemo, useState } from "preact/hooks";
 import { EffectMark } from "./graph/effect.tsx";
 import { Page, Pending, SkelRows, Stale, useLoad, type Loaded } from "./library.tsx";
 import type { PageProps } from "./workflows.tsx";
+import { ScreenTitle } from "./hosted.tsx";
 
 const KINDS: NodeKind[] = ["event", "action", "value", "flow"];
 const KIND_WORD: Record<NodeKind, string> = { event: "Events", action: "Actions", value: "Values", flow: "Flow" };
@@ -117,7 +118,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Node types" }]} loads={[load as Loaded<unknown>]}>
       <div class="ap-head">
-        <h1>Node types</h1>
+        <ScreenTitle>Node types</ScreenTitle>
         {load.data && all.length > 0 && (
           <p class="k-meta">
             {all.length} {all.length === 1 ? "type" : "types"}: {meta} · served by the host
@@ -129,7 +130,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
       {load.data &&
         (all.length === 0 ? (
           <div class="k-empty">
-            <h3>The host doesn't list its node types</h3>
+            <h2>The host doesn't list its node types</h2>
             <p>Graphs still draw from their wires. A host that answers ListNodeTypes shows its catalogue here.</p>
           </div>
         ) : (
@@ -240,7 +241,7 @@ export function SettingsPage(p: PageProps) {
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Settings" }]} loads={[load as Loaded<unknown>]}>
       <div class="ap-head">
-        <h1>Settings</h1>
+        <ScreenTitle>Settings</ScreenTitle>
         {reachable && <span class="pill pill-done">Engine reachable</span>}
         {load.offline && <span class="pill pill-wait">Engine not reachable</span>}
         <p class="k-meta">Read only here: the engine's config and environment set them</p>
@@ -249,7 +250,7 @@ export function SettingsPage(p: PageProps) {
       <Pending load={load} what="settings" skeleton={<SkelRows n={3} cols={3} />} />
       {s === null && (
         <div class="k-empty">
-          <h3>This host doesn't share its settings</h3>
+          <h2>This host doesn't share its settings</h2>
           <p>Its limits and telemetry are set where it's deployed.</p>
         </div>
       )}

@@ -34,6 +34,8 @@ export interface GraphCanvasProps {
   onChange?: (graph: Graph) => void;
   /** Edit mode: the Save button and ⌘S. Rejecting shows the error and keeps the changes unsaved. */
   onSave?: (graph: Graph) => Promise<GraphProblem[] | void>;
+  /** Edit mode: the graph was never saved (a new workflow), so Save is on before any change. */
+  unsaved?: boolean;
 }
 
 const EMPTY: View = { nodes: [], byId: new Map(), wires: [], bounds: { x: 0, y: 0, w: 0, h: 0 } };
@@ -82,7 +84,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
   // knows its size (below), written into the graph so that what is saved is what was seen. ----
   const [room, setRoom] = useState<Room | null>(null);
   const [hist, setHist] = useState<History>(() => startHistory(p.graph));
-  const [savedGraph, setSavedGraph] = useState<Graph>(hist.now);
+  const [savedGraph, setSavedGraph] = useState<Graph | null>(p.unsaved ? null : hist.now);
   const histRef = useRef(hist);
   histRef.current = hist;
   const ours = useRef<Graph>(p.graph); // the prop we last saw, or the change we last sent up

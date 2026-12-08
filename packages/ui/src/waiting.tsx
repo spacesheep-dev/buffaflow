@@ -6,6 +6,7 @@ import { ApiError, type Client } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
 import { fmtClock, fmtDur, isAsking, shortRun, stepTitle } from "./model.ts";
 import type { PageProps } from "./workflows.tsx";
+import { ScreenTitle } from "./hosted.tsx";
 
 export interface Waiting {
   view: RunView;
@@ -74,7 +75,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Waiting on you" }]} loads={[load as Loaded<unknown>]} keys={[["⇥", "next"]]}>
       <div class="fw">
         <div class="ap-head">
-          <h1>Waiting on you</h1>
+          <ScreenTitle>Waiting on you</ScreenTitle>
           {load.data && items.length > 0 && (
             <p class="k-meta">
               {items.length} waiting, {counts("answer") ? "questions first, " : ""}soonest deadline first
