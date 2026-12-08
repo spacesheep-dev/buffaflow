@@ -178,6 +178,8 @@ message StepView {
   WaitSpec waiting_on = 9;
   google.protobuf.Timestamp deadline = 10;
   string error = 11;
+  // A For each step: how many items it has, started or not. Unset for other steps.
+  optional uint32 items = 12;
 }
 
 enum StepStatus {

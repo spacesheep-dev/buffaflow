@@ -409,6 +409,8 @@ export interface StepView {
   waitingOn?: WaitSpec;
   deadline?: number | null;
   error?: string;
+  /** A For each step: how many items it has, started or not. */
+  items?: number;
 }
 
 export interface RunView {

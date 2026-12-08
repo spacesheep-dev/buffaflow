@@ -556,6 +556,13 @@ export declare type StepView = Message<"graphengine.v1.StepView"> & {
    * @generated from field: string error = 11;
    */
   error: string;
+
+  /**
+   * A For each step: how many items it has, started or not. Unset for other steps.
+   *
+   * @generated from field: optional uint32 items = 12;
+   */
+  items?: number | undefined;
 };
 
 /**

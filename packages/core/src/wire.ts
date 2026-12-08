@@ -462,6 +462,7 @@ export function stepViewToProto(s: StepView): pb.StepView {
     ...(s.waitingOn ? { waitingOn: waitToProto(s.waitingOn) } : {}),
     ...(s.deadline != null ? { deadline: timeToProto(s.deadline) } : {}),
     error: s.error ?? "",
+    ...(s.items !== undefined ? { items: s.items } : {}),
   });
 }
 /** As the engine builds it: a step with a wait has a deadline, null when it has none. */
@@ -476,6 +477,7 @@ export function stepViewFromProto(m: pb.StepView): StepView {
     s.deadline = m.deadline ? timeFromProto(m.deadline) : null;
   } else if (m.deadline) s.deadline = timeFromProto(m.deadline);
   if (m.error) s.error = m.error;
+  if (m.items !== undefined) s.items = m.items;
   return s;
 }
 
