@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Json, ListRunsQuery, RunId, RunIndexRow, RunStatus } from "@buffaflow/core";
+import { setOwn, type Json, type ListRunsQuery, type RunId, type RunIndexRow, type RunStatus } from "@buffaflow/core";
 import type { Env } from "./env.ts";
 
 const DEFAULT_LIMIT = 50;
@@ -118,7 +118,7 @@ export class IndexObject extends DurableObject<Env> {
       "SELECT field, value FROM shared_state WHERE workflow = ?",
       workflow,
     )) {
-      out[r.field] = JSON.parse(r.value) as Json;
+      setOwn(out, r.field, JSON.parse(r.value) as Json); // a field may be called __proto__
     }
     return out;
   }

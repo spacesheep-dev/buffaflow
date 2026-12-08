@@ -23,7 +23,7 @@ import type {
 } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import { parseLimits, type LimiterObject } from "./limiter-object.ts";
+import { limitFor, parseLimits, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
 import { traceContextTelemetry } from "@buffaflow/otel/propagate";
 
@@ -733,7 +733,7 @@ export class RunObject extends DurableObject<Env> {
 
   private limited(nodeType: string): boolean {
     if (this.env.ALLOW_TEST_CLOCK === "1") return true;
-    return (this.limits.byType[nodeType] ?? this.limits.byType["*"]) !== undefined;
+    return limitFor(this.limits, nodeType) !== undefined;
   }
 
   /**

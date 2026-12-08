@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { setOwn } from "@buffaflow/core";
 import type { Env } from "./env.ts";
 
 export interface Limit {
@@ -27,10 +28,14 @@ export function parseLimits(json: string | undefined): Limits {
   for (const [k, v] of Object.entries(raw)) {
     if (k === "leaseMs" && typeof v === "number") leaseMs = v;
     else if (k === "graceMs" && typeof v === "number") graceMs = v;
-    else if (v && typeof v === "object") byType[k] = v as Limit;
+    else if (v && typeof v === "object") setOwn(byType, k, v as Limit);
   }
   return { byType, leaseMs, graceMs };
 }
+
+/** A node type's limit, else the "*" one. Own keys only: a type called constructor is a type, not Object's. */
+export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
+  (Object.hasOwn(limits.byType, nodeType) ? limits.byType[nodeType] : undefined) ?? limits.byType["*"];
 
 export type Acquired = { ok: true; lease: string } | { ok: false; retryAt: number };
 
@@ -64,7 +69,7 @@ export class LimiterObject extends DurableObject<Env> {
   acquire(nodeType: string, now = Date.now(), releaseFirst?: string[], holdMs?: number): Acquired {
     if (releaseFirst) for (const lease of releaseFirst) this.release(lease);
     const limits = this.testLimits() ?? this.limits;
-    const limit = limits.byType[nodeType] ?? limits.byType["*"];
+    const limit = limitFor(limits, nodeType);
     if (!limit) return { ok: true, lease: "" };
     this.sql.exec("DELETE FROM leases WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM starts WHERE at <= ?", now - MINUTE);
