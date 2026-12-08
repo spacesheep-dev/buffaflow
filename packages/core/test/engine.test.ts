@@ -1,7 +1,7 @@
 // The engine's calls, one behaviour per test, on the memory backend with a fake clock.
 import { describe, expect, it } from "vitest";
 import {
-  ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, replay, runFixture, testNodeTypes,
+  ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, replay, runFixture, testNodeTypes, withoutChoices,
   type Graph, type HostFile, type JournalEntry, type Limits, type RunStore, type StepRequest, type StepResult,
 } from "../src/index.ts";
 
@@ -52,6 +52,24 @@ describe("start", () => {
     expect(await t.steps(run)).toEqual({ ev: "done", a: "done", b: "done" });
     expect(t.host.calls.map((c) => c.step)).toEqual(["a", "b"]);
     expect(t.appended.map((e) => e.seq)).toEqual((await t.b.store.read(run)).map((e) => e.seq));
+  });
+
+  it("keeps no port choices: they're the editor's, so the journal never has them", async () => {
+    const choices = [{ value: "ses_1", label: "my newest session", detail: "on mac-m4", at: 1767225600000 }];
+    const t = setup({ nodeTypes: { "test.pick": { inputs: [{ name: "run", execution: true }, { name: "session", type: "session", choices }] } } });
+    const { run } = await t.engine.start({ scope: "s1", graph: graph([EV, { id: "a", type: "test.pick", values: { session: "ses_1" } }], chain("ev", "a")) });
+    await t.engine.settled(run);
+    const journal = JSON.stringify(await t.b.store.read(run));
+    expect(journal).toContain('"session":"ses_1"');
+    expect(journal).not.toContain("my newest session");
+    expect(journal).not.toContain("choices");
+  });
+  it("withoutChoices drops a type's choices, and gives back the same type when it has none", () => {
+    const plain = testNodeTypes()("test.action")!;
+    expect(withoutChoices(plain)).toBe(plain);
+    const t = { ...plain, inputs: [...plain.inputs, { name: "who", type: "session", choices: [{ value: "a", label: "A" }] }] };
+    expect(withoutChoices(t).inputs.at(-1)).toEqual({ name: "who", type: "session" });
+    expect(t.inputs.at(-1)!.choices).toHaveLength(1);
   });
 
   it("gives one run per start key per scope, and wakes it", async () => {

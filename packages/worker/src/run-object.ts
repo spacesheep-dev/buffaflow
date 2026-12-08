@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { connectHost, fetchTransport, type ConnectHost } from "@buffaflow/connect";
-import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@buffaflow/core";
+import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf, withoutChoices } from "@buffaflow/core";
 import type {
   CannedHost,
   EngineApi,
@@ -541,7 +541,9 @@ export class RunObject extends DurableObject<Env> {
       const infos = remote
         ? (await remote.loadNodeTypes(stale, { actor, scope })).filter((t) => stale.includes(t.name))
         : await this.env.HOST.nodeTypes(stale, actor, scope);
-      for (const info of infos) {
+      for (const got of infos) {
+        // a port's picker choices are the editor's: the run doesn't keep them
+        const info = withoutChoices(got);
         this.db.putNodeType(info.name, info as unknown as Json, now);
         this.types.set(info.name, info);
       }

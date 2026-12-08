@@ -54,6 +54,16 @@ const flowPorts = (type: string): FlowPorts | undefined => (Object.hasOwn(FLOW_P
 export const FLOW_NODE_TYPES: NodeTypeInfo[] = Object.entries(FLOW_PORTS).map(([name, f]) => ({ name, kind: "flow", inputs: f.inputs, outputs: f.outputs, version: "1" }));
 
 /** A router's route ports, as far as its `values.routes` can be read. */
+/**
+ * A node type as a run keeps it: without its ports' `choices`. Those are the editor's (a maker's newest sessions, say),
+ * so they stay out of what's stored for a run and of what comes back in exports and replays.
+ */
+export function withoutChoices(t: NodeTypeInfo): NodeTypeInfo {
+  const strip = (ports: PortSpec[] | undefined) => ports?.map((p) => (p && "choices" in p ? (({ choices: _, ...rest }) => rest)(p) : p));
+  if (![...(t.inputs ?? []), ...(t.outputs ?? [])].some((p) => p && "choices" in p)) return t;
+  return { ...t, inputs: strip(t.inputs)!, outputs: strip(t.outputs)! };
+}
+
 export function routePorts(node: GraphNode): string[] {
   const routes = node.values?.routes;
   if (!Array.isArray(routes)) return [];
