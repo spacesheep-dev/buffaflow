@@ -24,7 +24,7 @@
 .se-row:last-child { border-bottom: 0; }
 .se-row dt { color: var(--brand-muted); } .se-row dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .se-link { color: var(--brand-accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.se-link:hover { text-decoration-thickness: 2px; }
+.se-link:hover { color: var(--brand-ink); text-decoration-thickness: 2px; }
 .se-link:focus-visible, .ty-more:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; border-radius: 4px; }
 .ty-more { border: 0; padding: 0 2px; background: none; color: var(--brand-accent); font-family: var(--font-body); font-weight: 600; font-size: 14px; line-height: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .ty-ps { display: inline; }
