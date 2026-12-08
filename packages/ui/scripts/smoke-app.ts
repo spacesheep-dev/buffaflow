@@ -468,8 +468,9 @@ await check("an ask with no choices is answered in its text box, keyboard only, 
     }
   }
   if (!found) {
-    if (LIB) throw new Error("no run is waiting on an ask without choices");
-    console.log("  (the seed has no ask without choices: nothing to answer)");
+    // the mock always has one (spacesheep.ask); a real engine's built-in ask has yes/no, so its seed may have none
+    if (mock) throw new Error("no run is waiting on an ask without choices");
+    console.log("  (no run here waits on an ask without choices: nothing to answer)");
     return;
   }
   await go("#/waiting");
