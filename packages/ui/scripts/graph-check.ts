@@ -436,7 +436,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   });
   await open(page, "base=http://engine.test&workflow=notes&mode=edit&theme=light");
   await page.locator('.gn[data-node="ok"] .gn-h').click();
-  const who = page.locator(".gc-side label", { hasText: "who" }).locator("input");
+  const who = page.locator(".gc-side label", { hasText: "who" }).locator("textarea");
   const ok = async () => (await page.evaluate(() => window.geDemo.graph))?.nodes.find((n) => n.id === "ok");
   const type = async (t: string) => {
     await who.fill("");
@@ -461,7 +461,46 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("json refs: at any depth, inside a string too", refs[0] === "owner.record" && JSON.stringify(o?.values?.who) === '{"a":{"b":[1,"x {{ owner.record }}"]}}', JSON.stringify(o?.values?.who));
 
   refs = await type('{"{{own');
-  check("json refs: never in a key (the engine doesn't fill keys)", refs.length === 0 && (await who.getAttribute("aria-expanded")) === "false", refs.join(", "));
+  check("json refs: never in a key (the engine doesn't fill keys)", refs.length === 0 && !(await page.locator(".gc-refs").isVisible()), refs.join(", "));
+  await who.press("Escape");
+
+  // the box grows with its lines up to 8, then scrolls; it's laid out on lines when left, never while typed in
+  const rows = () => who.evaluate((t) => ({ rows: (t as HTMLTextAreaElement).rows, h: (t as HTMLElement).clientHeight, sh: (t as HTMLElement).scrollHeight }));
+  await who.fill("");
+  await who.click();
+  await who.pressSequentially('{"a": 1, "b": {"c": 2}}');
+  const typed = await who.inputValue();
+  check("json box: one line while typed on one line", typed === '{"a": 1, "b": {"c": 2}}' && (await rows()).rows === 1, `${typed} rows ${(await rows()).rows}`);
+  await page.locator('.gc-side label', { hasText: "question" }).locator("input").click();
+  await page.waitForTimeout(50);
+  const laid = await who.inputValue();
+  check("json box: laid out on lines once left, and the value is the same JSON", laid === JSON.stringify({ a: 1, b: { c: 2 } }, null, 2) && JSON.stringify((await ok())?.values?.who) === '{"a":1,"b":{"c":2}}', laid);
+  check("json box: grows to its lines (6 here)", laid.split("\n").length === 6 && (await rows()).rows === 6, `rows ${(await rows()).rows} for ${laid.split("\n").length} lines`);
+  await who.fill(JSON.stringify(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, i]))));
+  await who.blur();
+  await page.waitForTimeout(50);
+  const big = await rows();
+  check("json box: past 8 lines it stays at 8 and scrolls", big.rows === 8 && big.sh > big.h, JSON.stringify(big));
+
+  // Shift+Enter is a new line; the list opens under the caret's line (line 3 here), not under the box
+  await who.fill("");
+  await who.click();
+  await who.pressSequentially("{");
+  await who.press("Shift+Enter");
+  await who.pressSequentially('  "a": 1,');
+  await who.press("Shift+Enter");
+  await who.pressSequentially('  "b": {{own');
+  const at = await page.evaluate(() => {
+    const t = document.querySelector(".gc-side .gc-ref.multi textarea") as HTMLTextAreaElement;
+    const l = document.querySelector(".gc-refs") as HTMLElement | null;
+    const lh = parseFloat(getComputedStyle(t).lineHeight);
+    return { lines: t.value.split("\n").length, list: l ? l.getBoundingClientRect().top - t.getBoundingClientRect().top : -1, line3: parseFloat(getComputedStyle(t).paddingTop) + parseFloat(getComputedStyle(t).borderTopWidth) + 3 * lh, lh };
+  });
+  check("json box: Shift+Enter starts a line, and the list opens under the caret's line 3", at.lines === 3 && Math.abs(at.list - at.line3 - 4) <= 2, JSON.stringify(at));
+  await who.press("Enter");
+  await page.waitForTimeout(50);
+  check("json box: a pick on line 3 closes the JSON and writes it", JSON.stringify((await ok())?.values?.who) === '{"a":1,"b":"{{ owner.record }}"}', JSON.stringify((await ok())?.values?.who));
+  check("json box: not laid out again while still in it", (await who.inputValue()).startsWith('{\n  "a": 1,\n  "b": "{{ owner.record }}"'), await who.inputValue());
   await who.press("Escape");
   check("json refs: no errors in the page", errors.length === 0, errors.join(" | "));
   await ctx.close();

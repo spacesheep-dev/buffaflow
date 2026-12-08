@@ -32,6 +32,14 @@ function sinceText(on: string, since: number | undefined, now: number): string {
 }
 /** What a deadline `left` ms away reads as (undefined: there is none). */
 const outText = (left: number | undefined) => (left === undefined ? "No deadline" : left <= 0 ? "Timed out: wakes on its next check" : `Times out in ${fmtDur(left)}`);
+/**
+ * The times line of a card still loading, from its run's row: when it began to wait and, once the row has one, its
+ * deadline. Never "No deadline": that waits for the view, so the line only ever gains its deadline, never changes it.
+ */
+export function fillingTimes(on: string, r: { summary?: string; updatedAt?: number; deadline?: number }, now: number): string {
+  if (on === "time") return r.summary ? prettySummary(r.summary) : "Waiting";
+  return `${sinceText(on, r.updatedAt, now)}${r.deadline === undefined ? "" : ` · ${outText(r.deadline - now)}`}`;
+}
 const KINDS: Record<string, string> = { answer: "Questions", event: "Events", job: "Jobs", time: "Sleeping" };
 
 /** Every waiting step: asks first (they need a person), then events and jobs, timers last; soonest deadline first in each. */
@@ -277,7 +285,7 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
                       </p>
                     )}
                     {/* the row says when the run last moved, which is when it began to wait, and its soonest deadline */}
-                    <p class="k-meta">{on === "time" ? (r.summary ? prettySummary(r.summary) : "Waiting") : `${sinceText(on, r.updatedAt, now)} · ${outText(r.deadline === undefined ? undefined : r.deadline - now)}`}</p>
+                    <p class="k-meta">{fillingTimes(on, r, now)}</p>
                     <div class="ap-fill btn-row" aria-hidden="true">
                       <span class="skel" />
                     </div>

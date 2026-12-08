@@ -420,7 +420,6 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
 
   return (
     <div class={`ge fr${phone ? " phone" : ""}`} data-theme={theme} tabIndex={-1} ref={rootRef} onKeyDown={onKey}>
-      {refreshing && <div class="progress" aria-label="Refreshing" />}
       {offline && (
         <div class="banner" role="status">
           <span class="dot" style={{ background: "var(--wait)" }} />
@@ -444,6 +443,8 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
       </div>
 
       <main class="fr-main" aria-label={mode === "list" ? "Runs" : "The open run"}>
+      {/* in the main landmark (axe's region), still drawn along the top of the whole screen: main isn't positioned */}
+      {refreshing && <div class="progress" role="progressbar" aria-label="Refreshing" />}
       {mode === "list" ? (
         <RunsList
           list={list}

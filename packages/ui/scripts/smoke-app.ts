@@ -440,6 +440,35 @@ await check("Waiting on you shows each waiting step with its timer", async () =>
   if (!nav.includes("Waiting")) throw new Error("the nav doesn't mark Waiting on you");
 });
 
+await check("Waiting on you while loading: the bar is a progressbar in a landmark, axe-clean, and a card says no deadline before its view", async () => {
+  // ListRuns and GetRun held, so the bar and the loading cards stay on screen long enough to look at
+  const hold = async (route: import("playwright-core").Route) => {
+    await new Promise((r) => setTimeout(r, 2500));
+    await route.continue().catch(() => {});
+  };
+  await page.route(/EngineService\/(ListRuns|GetRun)$/, hold);
+  try {
+    // not go(): it waits for the bar to go (the same URL again is a reload, or nothing would load)
+    const url = `${base}/?theme=light#/waiting`;
+    if (page.url() === url) await page.reload();
+    else await page.goto(url);
+    await until("the bar", async () => (await count(".progress")) > 0, 5000);
+    const bar = await page.evaluate(() => {
+      const b = document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(".progress")!;
+      return { role: b.getAttribute("role"), label: b.getAttribute("aria-label"), inMain: !!b.closest("main") };
+    });
+    if (bar.role !== "progressbar" || bar.label !== "Refreshing" || !bar.inMain) throw new Error(`bar: ${JSON.stringify(bar)}`);
+    const v = (await axe(page)).filter((f) => f.targets.some((t) => t.includes("progress")) || f.rule === "region");
+    if (v.length) throw new Error(`axe while loading: ${describeFindings(v).join("; ")}`);
+    await until("loading cards", async () => (await count(".ap-filling")) > 0, 8000);
+    const metas = await page.evaluate(() => [...document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(".ap-filling .k-meta")].map((e) => e.textContent ?? ""));
+    const said = metas.filter((m) => m.includes("No deadline"));
+    if (said.length) throw new Error(`${said.length} loading card(s) say "No deadline": ${said[0]}`);
+  } finally {
+    await page.unroute(/EngineService\/(ListRuns|GetRun)$/, hold);
+  }
+});
+
 await check("Waiting on you's JSON form, keyboard only: it takes focus, Esc gives it back", async () => {
   await go("#/waiting");
   await until("cards", async () => (await count(".ap-ask")) > 0);

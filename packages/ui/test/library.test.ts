@@ -6,7 +6,7 @@ import { GetRunResponseSchema, ListRunEventsResponseSchema, ListRunsRequestSchem
 import { Client, errorText, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
-import { answerFormFor, approvalTitle, choicesFor, isApproval, questionOf, shortValue, textAnswer, waitingSteps } from "../src/waiting.tsx";
+import { answerFormFor, approvalTitle, choicesFor, fillingTimes, isApproval, questionOf, shortValue, textAnswer, waitingSteps } from "../src/waiting.tsx";
 import { idFromName, startFields, starterGraph } from "../src/workflows.tsx";
 import { nodeTypes, workflows } from "../mock/library.ts";
 
@@ -479,5 +479,20 @@ describe("errorText", () => {
   it("takes any other error's message as it is", () => {
     expect(errorText(new Error("plain"))).toBe("plain");
     expect(errorText("odd")).toBe("odd");
+  });
+});
+
+describe("a Waiting on you card still loading", () => {
+  const now = Date.UTC(2026, 11, 8, 15, 0);
+  it("says no deadline until its view is back: the line only ever gains one", () => {
+    const t = fillingTimes("answer", { updatedAt: now - 3600e3 }, now);
+    expect(t).not.toMatch(/deadline/i);
+    expect(t).toMatch(/waiting 1\sh/);
+  });
+  it("shows a deadline its row already has", () => {
+    expect(fillingTimes("event", { updatedAt: now - 60e3, deadline: now + 2 * 3600e3 }, now)).toMatch(/· Times out in 2\sh/);
+  });
+  it("a timer shows its summary", () => {
+    expect(fillingTimes("time", { updatedAt: now, summary: "week_later: waiting on time" }, now)).toBe("Week later: waiting on time");
   });
 });

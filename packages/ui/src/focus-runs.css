@@ -5,7 +5,7 @@
 /* ---------- the runs screens' frame: a column, the list scrolls, a run fills the height ---------- */
 .ge.fr { display: flex; flex-direction: column; position: relative; height: 100%; min-height: 0; font-size: 15px; line-height: 1.45; background: var(--brand-ground); color: var(--brand-ink); }
 .ge.fr:focus { outline: none; }
-.ge.fr > .progress { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: 2px; z-index: 5; }
+.ge.fr .fr-main > .progress { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: 2px; z-index: 5; }
 .ge.fr .mono { font-family: var(--font-mono); font-size: .9em; }
 .ge.fr .banner { font-size: 14px; padding: 10px 28px; background: var(--wait-tint); color: var(--wait); border-bottom: 1px solid color-mix(in srgb, var(--wait) 30%, transparent); }
 .ge.fr .banner .k-btn { margin-left: auto; min-height: 36px; }

@@ -162,6 +162,7 @@
 .gc-side .x:hover{background:var(--hover);color:var(--bad-text)}
 .gc-side .hint{font-size:12px;color:var(--text-subtle);font-weight:400}
 .gc-ref{position:relative}
+.gc-ref.multi textarea{display:block;resize:none;line-height:1.45;white-space:pre;overflow:auto;min-height:0;scrollbar-width:thin}
 .gc-refs{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:6;margin:0;padding:4px 0;list-style:none;max-height:232px;overflow:auto;background:var(--surface);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--shadow)}
 .gc-refs li{display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;font-size:12px;font-weight:500;color:var(--text)}
 .gc-refs li.on{background:var(--hover)}

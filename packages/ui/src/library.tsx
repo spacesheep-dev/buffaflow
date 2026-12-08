@@ -141,7 +141,6 @@ export function Page(p: {
           ))}
         </nav>
       )}
-      {loading && <div class="progress" aria-label="Refreshing" />}
       {offline ? (
         <div class="banner" role="status">
           <span class="dot" style={{ background: "var(--warn)" }} />
@@ -157,6 +156,8 @@ export function Page(p: {
         <div />
       )}
       <main class="pbody" tabIndex={0} ref={body} aria-label={p.crumbs.at(-1)?.label}>
+        {/* in the main landmark (axe's region), held at the top of the body as it scrolls */}
+        {loading && <div class="progress" role="progressbar" aria-label="Refreshing" />}
         {p.children}
       </main>
       {!(hosted && !p.keys?.length) && (

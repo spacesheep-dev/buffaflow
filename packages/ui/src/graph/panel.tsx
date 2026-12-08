@@ -57,23 +57,31 @@ export function Inspector({ graph, view, sel, lookup, problems, seen, apply, clo
  *
  * An object or list value (`json`, a port that isn't text) is JSON: {{ lists the refs in a value at any depth, never in
  * a key, and a ref where a value goes is put in as a string; JSON not yet whole is written on Enter or blur, not by a pick.
+ *
+ * An object or list port (`multi`) edits in a box that grows with its lines, up to 8, then scrolls. Its JSON is laid
+ * out on lines only when the box is left (and at rest), never while it's typed in; Shift+Enter starts a new line, and
+ * the list opens under the caret's line.
  */
-function RefField({ id, value, placeholder, choices, picks, only, json, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; only?: boolean; json?: boolean; commit: (text: string) => void }) {
+function RefField({ id, value, placeholder, choices, picks, only, json, multi, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; only?: boolean; json?: boolean; multi?: boolean; commit: (text: string) => void }) {
   const [open, setOpen] = useState<{ start: number; query: string } | undefined>();
   const [listing, setListing] = useState(false);
   // a port with choices shows the picked one's label, never its value (a session's id); typing its label picks it too
   // (a thing's port, `only`, shows nothing for a value that's no longer on offer: it never shows an id)
   // a {{ ref }} is how a thing comes from a record's field (a wire takes a whole port), so a thing's port takes one too
   const isRef = (t: string) => /\{\{\s*[^{}\s]+\s*\}\}/.test(t);
-  const label = (v: string) => picks?.find((c) => c.value === v)?.label ?? (only && !isRef(v) ? "" : v);
+  const label = (v: string) => (multi ? pretty(v) : (picks?.find((c) => c.value === v)?.label ?? (only && !isRef(v) ? "" : v)));
   const valueOf = (t: string) => picks?.find((c) => (!only && c.value === t) || c.label.toLowerCase() === t.trim().toLowerCase())?.value ?? t;
   const [text, setText] = useState(label(value));
   const [active, setActive] = useState(0);
-  const el = useRef<HTMLInputElement>(null);
+  const el = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const Box = (multi ? "textarea" : "input") as "input";
   // The text is the field's own while it's typed in (a controlled value would be put back between two quick keys):
   // the graph's value is written into it only when that changes.
   useLayoutEffect(() => {
-    if (el.current && el.current.value !== label(value)) el.current.value = label(value);
+    // a box being typed in keeps its own layout of the same JSON (a pick writes it): it's laid out when it's left
+    const i = el.current;
+    if (multi && i && document.activeElement === i && sameJson(i.value, value)) return;
+    if (i && i.value !== label(value)) i.value = label(value);
     setText(label(value));
     // (on the value and the labels on offer, not the list itself: a new list each render would put the text back as you type)
   }, [value, picks?.map((c) => `${c.value}\u0000${c.label}`).join("\u0001")]);
@@ -87,7 +95,7 @@ function RefField({ id, value, placeholder, choices, picks, only, json, commit }
     if (shown) el.current?.parentElement?.querySelector(`[id="${id}-${on}"]`)?.scrollIntoView({ block: "nearest" });
   }, [shown, on]);
   const spot = (t: string, at: number) => (json ? jsonSpot(t, at) : undefined);
-  const look = (i: HTMLInputElement) => {
+  const look = (i: HTMLInputElement | HTMLTextAreaElement) => {
     const o = openRef(i.value, i.selectionStart ?? i.value.length);
     setOpen(o && spot(i.value, o.start)?.at === "key" ? undefined : o);
   };
@@ -108,7 +116,7 @@ function RefField({ id, value, placeholder, choices, picks, only, json, commit }
       return;
     }
     const v = only && !t.trim() ? "" : valueOf(t);
-    if (v !== value) commit(v);
+    if (v !== value && !(multi && sameJson(v, value))) commit(v);
   };
   const close = () => (setOpen(undefined), setListing(false));
   const put = (t: string, caret: number) => {
@@ -146,15 +154,13 @@ function RefField({ id, value, placeholder, choices, picks, only, json, commit }
     onPointerEnter: () => setActive(n),
   });
   return (
-    <div class={`gc-ref${picks?.length ? " picks" : ""}`}>
-      <input
+    <div class={`gc-ref${picks?.length ? " picks" : ""}${multi ? " multi" : ""}`}>
+      <Box
         ref={el}
-        type="text"
+        {...(multi ? { rows: Math.min(MULTI_LINES, text.split("\n").length), wrap: "off", spellcheck: false } : { type: "text", role: "combobox", "aria-expanded": shown })}
         class={picks?.length && !isRef(text) ? undefined : "mono"}
         placeholder={only && value && !known && !isRef(value) ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
-        role="combobox"
         aria-autocomplete="list"
-        aria-expanded={shown}
         aria-controls={`${id}-list`}
         aria-activedescendant={shown ? `${id}-${on}` : undefined}
         onInput={(e) => {
@@ -168,10 +174,14 @@ function RefField({ id, value, placeholder, choices, picks, only, json, commit }
           if (picks?.length) setListing(true);
           look(e.currentTarget as HTMLInputElement);
         }}
-        onKeyUp={(e) => ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) && look(e.currentTarget as HTMLInputElement)}
+        onKeyUp={(e) => ["ArrowLeft", "ArrowRight", "Home", "End", ...(multi && !shown ? ["ArrowUp", "ArrowDown"] : [])].includes(e.key) && look(e.currentTarget as HTMLInputElement)}
         onKeyDown={(e) => {
           if (!shown) {
-            if (e.key === "Enter") write((e.currentTarget as HTMLInputElement).value);
+            if (e.key === "Enter" && multi && e.shiftKey) return; // a new line
+            if (e.key === "Enter") {
+              if (multi) e.preventDefault();
+              write((e.currentTarget as HTMLInputElement).value);
+            }
             else if (e.key === "ArrowDown" && picks?.length) {
               setActive(0);
               setListing(true);
@@ -187,13 +197,19 @@ function RefField({ id, value, placeholder, choices, picks, only, json, commit }
           e.stopPropagation();
         }}
         onBlur={(e) => {
+          const i = e.currentTarget as HTMLInputElement;
           close();
-          write((e.currentTarget as HTMLInputElement).value);
+          write(i.value);
+          // laid out on lines once it's left, whether or not that changed the value
+          if (multi && whole(i.value) && pretty(i.value) !== i.value) {
+            i.value = pretty(i.value);
+            setText(i.value);
+          }
         }}
       />
       {known?.detail && !shown && <span class="gc-pick-is">{known.detail}</span>}
       {shown && (
-        <ul class="gc-refs" role="listbox" id={`${id}-list`} aria-label={refs.length ? "Outputs this node can read" : "Choices"}>
+        <ul class="gc-refs" style={multi ? { top: `${underCaret(el.current)}px` } : undefined} role="listbox" id={`${id}-list`} aria-label={refs.length ? "Outputs this node can read" : "Choices"}>
           {refs.map((c, n) => (
             <li key={c.ref} {...row(n)} class={`${typeClass(c.type)}${n === on ? " on" : ""}`} title={c.seen ? `${c.from}: seen in the last run's output` : c.from}>
               <i />
@@ -218,6 +234,41 @@ function RefField({ id, value, placeholder, choices, picks, only, json, commit }
       )}
     </div>
   );
+}
+
+const MULTI_LINES = 8;
+
+/** An object or list port: its value is JSON with room for lines. */
+const isMulti = (type: string | undefined) => ["object", "list", "array", "map", "record"].includes((type ?? "").split("<")[0]!.trim().toLowerCase());
+
+/** A text that is a non-empty object or list, laid out on lines; any other text as it is. */
+function pretty(t: string): string {
+  try {
+    const v = JSON.parse(t) as unknown;
+    return v && typeof v === "object" && Object.keys(v).length ? JSON.stringify(v, null, 2) : t;
+  } catch {
+    return t;
+  }
+}
+
+/** Whether two texts are the same JSON however they're laid out (or, not JSON, the same text). */
+function sameJson(a: string, b: string): boolean {
+  try {
+    return JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b));
+  } catch {
+    return a === b;
+  }
+}
+
+/** Where a list under a multi-line box goes: just under the caret's line, as the box is scrolled, kept inside the box. */
+function underCaret(i: HTMLTextAreaElement | null): number | undefined {
+  if (!i) return undefined;
+  const cs = getComputedStyle(i);
+  const px = (v: string) => parseFloat(v) || 0;
+  const lh = px(cs.lineHeight) || px(cs.fontSize) * 1.45;
+  const line = i.value.slice(0, i.selectionStart ?? i.value.length).split("\n").length;
+  const top = px(cs.borderTopWidth) + px(cs.paddingTop) + line * lh - i.scrollTop;
+  return i.offsetTop + Math.max(lh, Math.min(top, i.offsetHeight)) + 4;
 }
 
 /** The text with the part that matches the query in bold. */
@@ -397,6 +448,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 picks={choicesFor(p.choices, values)}
                 only={pickOnly(p.type, p.choices)}
                 json={p.type !== "string" && p.type !== "text"}
+                multi={isMulti(p.type)}
                 commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
               />
             )}

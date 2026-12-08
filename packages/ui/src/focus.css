@@ -166,5 +166,5 @@
 .ap-crumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 16px 28px 0; font-size: 14px; color: var(--brand-muted); }
 .ap-crumbs .sep { color: var(--line-strong); }
 .ap-crumbs [aria-current] { color: var(--brand-ink); font-weight: 600; }
-.ge.page > .progress { position: absolute; top: 0; left: 0; right: 0; height: 2px; }
+.ge.page .pbody > .progress { position: sticky; top: 0; bottom: auto; height: 2px; margin-bottom: -2px; z-index: 5; }
 @container (max-width: 640px) { .ap-crumbs { padding: 12px 16px 0; } }
