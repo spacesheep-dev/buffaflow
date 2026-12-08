@@ -387,6 +387,21 @@ describe("payloads and views", () => {
     expect(await blobbed([...at.slice(0, -1), 100])).toBe(true);
   });
 
+  it("counts a character JSON escapes as 6 bytes: a text of control characters or half surrogate pairs is a blob", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    const g = graph([EV, { id: "a" }], [...chain("ev", "a"), "ev.v -> a.v"]);
+    const blobbed = async (v: string) => {
+      const { run } = await t.engine.start({ scope: "s", input: { v }, graph: g });
+      await t.engine.settled();
+      return isBlobRef(((await t.b.store.read(run))[0] as { input: unknown }).input);
+    };
+    for (const c of ["\u0001", "\ud800"]) {
+      const v = c.repeat(3000); // 3,000 characters, 18,000 bytes of JSON
+      expect(JSON.stringify({ v }).length).toBeGreaterThan(STORE_INLINE_LIMIT);
+      expect(await blobbed(v)).toBe(true);
+    }
+  });
+
   it("removes secrets from payloads at any depth, and only there", async () => {
     const t = setup({ steps: { a: { echo: true } } });
     const input = { apiKey: "k", api_token: "t", Password: "p", nested: [{ client_secret: "s", name: "ok" }], keyboard: "fine", monkey: "fine", authorization: "Bearer x", key: "k2" };

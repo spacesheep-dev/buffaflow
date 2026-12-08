@@ -91,10 +91,11 @@ export function setOwn<T>(o: Record<string, T>, key: string, value: T): void {
  * walk and no string; only values near the limit are serialised.
  */
 export function jsonOver(v: Json, limit: number): boolean {
-  // chars is a lower bound on bytes; 3 * chars an upper bound.
+  // chars is a lower bound on bytes; 6 * chars an upper bound (a control character or half a surrogate pair is written
+  // as \u0001, 6 bytes for one character; any other character is at most 3 bytes of UTF-8).
   const chars = roughChars(v, limit + 1);
   if (chars > limit) return true;
-  if (chars * 3 <= limit) return false;
+  if (chars * 6 <= limit) return false;
   return utf8(JSON.stringify(v)).length > limit;
 }
 
