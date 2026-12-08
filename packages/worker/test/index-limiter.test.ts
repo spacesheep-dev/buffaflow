@@ -136,6 +136,46 @@ describe("LimiterObject", () => {
     await l.testSetLimits(null);
   });
 
+  it("the default limits: 10 starts a run holds and doesn't use keep 10 from another run until its give-back, and no longer", async () => {
+    const stub = env.LIMITER.getByName("lim_minute_cost");
+    const l = stub as unknown as Remote<LimiterObject>;
+    const defaults = JSON.stringify({ "*": { concurrent: 20, perMinute: 300 } }); // wrangler.toml's LIMITS
+    /** Run B: one-step slots, each given back as soon as its step has begun, until the limiter says no. */
+    const takeAll = async (from: number) => {
+      let got = 0;
+      for (;;) {
+        const b = await l.acquire("t", from + got, undefined, undefined, "run_b");
+        if (!b.ok) return { got, retryAt: b.retryAt, at: from + got };
+        await l.release({ lease: b.lease, startedAt: [] });
+        got++;
+      }
+    };
+    const t0 = 1_000_000;
+    await l.testSetLimits(defaults);
+    // A's grant: its own start and 10 reserved for its next steps, counted from keepUntil (t0 + 30 s)
+    const a = await l.acquire("t", t0, undefined, undefined, "run_a");
+    expect(a).toMatchObject({ ok: true, keepUntil: t0 + 30_000, starts: 10 });
+    if (!a.ok) throw new Error("refused");
+    // while A's step runs, B gets 289 of the minute's 300, then is told to look again in a second
+    const before = await takeAll(t0 + 1);
+    expect(before).toEqual({ got: 289, retryAt: before.at + 1000, at: t0 + 290 });
+    // A's step ends at t0 + 20 s and it gives the slot back, none of the 10 used: B's next look gets all 10
+    await l.release({ lease: a.lease, startedAt: [] });
+    const after = await takeAll(t0 + 20_000);
+    expect(after.got).toBe(10);
+    // then the minute is full: no starts reserved, so the next room is when A's own start leaves the window
+    expect(after.retryAt).toBe(t0 + 60_000);
+
+    // A give-back that's lost: the 10 stay counted from keepUntil (t0 + 30 s) until a minute after it, t0 + 90 s
+    await l.testSetLimits(defaults);
+    expect(await l.acquire("t", t0, undefined, undefined, "run_c")).toMatchObject({ ok: true, starts: 10 });
+    const lost = await takeAll(t0 + 60_001); // C's own start has left the window, its 10 haven't
+    expect(lost).toEqual({ got: 290, retryAt: lost.at + 1000, at: t0 + 60_291 });
+    expect((await takeAll(t0 + 89_999)).got).toBe(0);
+    expect((await takeAll(t0 + 90_000)).got).toBe(10);
+    await l.testSetLimits(null);
+  });
+
   it("extend gives a slot taken without a hold time (the Engine's grant) its hold time; one that ran out stays gone", async () => {
     const l = limiter("lim_extend");
     await l.testSetLimits(JSON.stringify({ t: { concurrent: 1 }, graceMs: 300 }));
