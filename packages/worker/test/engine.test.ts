@@ -232,6 +232,66 @@ describe("the index row after a cut", () => {
   });
 });
 
+describe("the index row kept in memory, stored as it is pushed", () => {
+  it("an object killed in the middle of a For each 1,000 wakes, finishes, rebuilds its row once, and the row matches the journal", async () => {
+    const scope = "space_abort_each";
+    const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string | null): Promise<void> };
+    // no limit: slots the killed instance held would otherwise wait out their leases
+    await limiter.testSetLimits("{}");
+    const graph = {
+      version: "v1",
+      nodes: [
+        { id: "ev", type: "test.start" },
+        { id: "each", type: "flow.for_each", values: { items: Array.from({ length: 1000 }, (_, i) => i), concurrency: 20 } },
+        { id: "s", type: "test.limited", values: { value: 1, ms: 10 } },
+      ],
+      wires: [
+        { from: { node: "ev", port: "then" }, to: { node: "each", port: "run" } },
+        { from: { node: "each", port: "each" }, to: { node: "s", port: "run" } },
+      ],
+    } as never;
+    const { run } = await start(graph, {}, scope);
+    // a few hundred steps in, with a row pushed on the way and steps written since
+    const mid = await until(async () => {
+      const s = await runObject(run).status();
+      return s.lastSeq > 1200 ? s : undefined;
+    }, 20_000, "the run part way");
+    expect(mid.runStatus).toBe("running");
+    await abortAllDurableObjects();
+    const view = await untilStatus(run, ["done", "failed"], 60_000);
+    expect(view.index.status).toBe("done");
+    const row = await until(async () => {
+      const r = (await engine.listRuns({ scope })).runs.find((x) => x.run === run);
+      return r?.status === "done" ? r : undefined;
+    }, 15_000, "the done row in the index");
+    const journal = (await engine.listRunEvents(run)) as JournalEntry[];
+    expect(row.steps).toBe(journal.filter((e) => e.type === "step_done").length);
+    const st = await runObject(run).status();
+    expect(st.indexRebuilds).toBeLessThanOrEqual(1);
+    expect(st.indexBehind).toBeUndefined();
+    expect(st.indexPending).toBe(false);
+    // SQL has the row the index has, at the journal's end
+    await runInDurableObject(env.RUN.getByName(run), (_o, state) => {
+      const r = state.storage.sql.exec<{ row: string; seq: number; pushed: number }>("SELECT row, seq, pushed FROM index_row").one();
+      expect(r.seq).toBe(state.storage.sql.exec<{ n: number }>("SELECT max(seq) AS n FROM journal").one().n);
+      expect(r.pushed).toBe(1);
+      expect((JSON.parse(r.row) as { steps: number }).steps).toBe(row.steps);
+    });
+    // and waking again rebuilds nothing
+    await abortAllDurableObjects();
+    expect((await runObject(run).status()).indexBehind).toBeUndefined(); // a new instance, from SQL alone
+    await runInDurableObject(env.RUN.getByName(run), async (o) => {
+      await (o as unknown as { alarm(): Promise<void> }).alarm();
+    });
+    const again = await runObject(run).status();
+    expect(again.indexRebuilds).toBe(st.indexRebuilds);
+    expect(again.indexBehind).toBeUndefined();
+    console.log(`For each 1,000 killed at seq ${mid.lastSeq}: index rebuilds ${st.indexRebuilds}`);
+    // a stub from before an abort fails: ask again
+    await (env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string | null): Promise<void> }).testSetLimits(null);
+  }, 90_000);
+});
+
 describe("the journal's one writer", () => {
   const entry = (i: number) => ({ type: "signal_received", at: i, signal: { id: `s${i}`, name: "n" } }) as never;
 

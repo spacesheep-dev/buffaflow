@@ -100,6 +100,8 @@ interface Watcher {
  * until the engine writes it, and the append sets the alarm in the same write. If this object dies before the engine
  * writes the row, the alarm rebuilds it from the journal. The row is then pushed
  * to the IndexObject (which drops an older row arriving late) and stays "unpushed" until that push is acknowledged.
+ * The row is written to SQL as each push starts, not each step: until then SQL's copy is behind, and the same
+ * rebuild covers an object that dies in between.
  */
 export class RunObject extends DurableObject<Env> {
   private db: RunSql;
@@ -639,7 +641,8 @@ export class RunObject extends DurableObject<Env> {
         self.pushIndexSoon();
       },
       async getIndex(run) {
-        return run === self.run ? db.getIndex(run) : undefined;
+        const row = run === self.run ? db.getIndex(run) : undefined;
+        return row ? { ...row } : undefined; // the store's own copy stays as it was put
       },
       async listRuns(q) {
         if (!q.scope) throw new Error("listRuns needs a scope");
@@ -792,13 +795,10 @@ export class RunObject extends DurableObject<Env> {
       lastSeq: (run) => (run === self.run ? db.lastSeq() : 0),
       putIndex(row) {
         if (cut) throw new Error("test cut after append");
-        db.putIndex(JSON.parse(row) as RunIndexRow);
+        db.putIndex(JSON.parse(row) as RunIndexRow, row);
         self.pushIndexSoon();
       },
-      getIndex(run) {
-        const row = run === self.run ? db.getIndex(run) : undefined;
-        return row ? JSON.stringify(row) : undefined;
-      },
+      getIndex: (run) => (run === self.run ? db.getIndexText(run) : undefined),
       putBlob(ref, bytes) {
         if (cut) throw new Error("test cut after append");
         db.putBlobAt(ref, bytes);
@@ -1041,6 +1041,7 @@ export class RunObject extends DurableObject<Env> {
     for (;;) {
       const pending = this.db.unpushed();
       if (!pending) break;
+      this.db.storeIndex(); // what goes out is kept first: until then the row's seq marks SQL's copy as behind
       try {
         if (this.testDropPushes > 0) {
           this.testDropPushes--;

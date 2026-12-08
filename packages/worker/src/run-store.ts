@@ -17,6 +17,18 @@ const ROWS_PER_INSERT = 25;
 
 type JournalRow = [seq: number, type: string, at: number, body: string];
 
+/** The run's index row as this instance holds it. `stored`: SQL has this rev of it. */
+interface IndexRow {
+  row: RunIndexRow;
+  /** its JSON when the writer had it already (the wasm core's), else made when it is stored */
+  text?: string;
+  rev: number;
+  pushed: boolean;
+  /** the journal seq it stands for; null for a row from before the column (counts as up to date) */
+  seq: number | null;
+  stored: boolean;
+}
+
 export class RunSql {
   private sql: SqlStorage;
   private storage: DurableObjectStorage;
@@ -40,6 +52,21 @@ export class RunSql {
    */
   private last: number | undefined;
 
+  /**
+   * The index row, read once and kept: the engine writes it after every append, and SQL gets it only when it is
+   * pushed (`storeIndex`). Its `seq` says when SQL's copy is behind the journal, so an object that dies before then
+   * has its row rebuilt by the alarm, as one that died between an append and the row always has. Only this class
+   * writes index_row, and no transaction touches it, so a rolled-back append leaves this as it is.
+   */
+  private ix: IndexRow | null | undefined;
+
+  private index(): IndexRow | null {
+    if (this.ix !== undefined) return this.ix;
+    if (!this.made) return null;
+    const r = this.sql.exec<{ row: string; rev: number; pushed: number; seq: number | null }>("SELECT row, rev, pushed, seq FROM index_row LIMIT 1").toArray()[0];
+    return (this.ix = r ? { row: JSON.parse(r.row) as RunIndexRow, text: r.row, rev: r.rev, pushed: r.pushed === 1, seq: r.seq, stored: true } : null);
+  }
+
   constructor(storage: DurableObjectStorage) {
     this.storage = storage;
     this.sql = storage.sql;
@@ -47,11 +74,8 @@ export class RunSql {
     if (this.made) {
       this.readMeta();
       // the seq an index row stands for; a table from before has no column, and its rows read as up to date
-      try {
-        this.sql.exec("ALTER TABLE index_row ADD COLUMN seq INTEGER");
-      } catch {
-        // already there
-      }
+      const cols = this.sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('index_row')").toArray();
+      if (!cols.some((c) => c.name === "seq")) this.sql.exec("ALTER TABLE index_row ADD COLUMN seq INTEGER");
     }
   }
 
@@ -270,7 +294,7 @@ export class RunSql {
     if (legacy !== undefined) return legacy;
     if (!this.made) return undefined;
     const last = this.lastSeq();
-    const r = this.sql.exec<{ seq: number | null }>("SELECT seq FROM index_row LIMIT 1").toArray()[0];
+    const r = this.index();
     const at = r ? (r.seq ?? last) : 0;
     return last > Math.max(at, this.getNum("index_given_up") ?? 0) ? last : undefined;
   }
@@ -282,40 +306,57 @@ export class RunSql {
   }
 
   /**
-   * Keep the row and mark it unpushed. Returns its rev. The row stands for the journal as it is now (the engine
-   * writes it under the run's lock, right after its append), so it is no longer behind.
+   * Keep the row (in memory: see `ix`) and mark it unpushed. Returns its rev. The row stands for the journal as it is
+   * now (the engine writes it under the run's lock, right after its append), so it is no longer behind. `text`, when
+   * given, is its JSON, kept as it is.
    */
-  putIndex(row: RunIndexRow): number {
+  putIndex(row: RunIndexRow, text?: string): number {
     this.need();
     this.del("index_behind");
     this.del("index_given_up");
-    const rev = (this.sql.exec<{ rev: number }>("SELECT rev FROM index_row WHERE run = ?", row.run).toArray()[0]?.rev ?? 0) + 1;
-    this.sql.exec(
-      `INSERT INTO index_row (run, row, rev, pushed, seq) VALUES (?, ?, ?, 0, ?)
-       ON CONFLICT (run) DO UPDATE SET row = excluded.row, rev = excluded.rev, pushed = 0, seq = excluded.seq`,
-      row.run,
-      JSON.stringify(row),
-      rev,
-      this.lastSeq(),
-    );
+    const rev = (this.index()?.rev ?? 0) + 1;
+    this.ix = { row, ...(text !== undefined ? { text } : {}), rev, pushed: false, seq: this.lastSeq(), stored: false };
     return rev;
   }
 
+  /** Write the row to SQL if this rev of it isn't there yet: before each push, so what is pushed is also kept. */
+  storeIndex(): void {
+    const r = this.index();
+    if (!r || r.stored) return;
+    r.text ??= JSON.stringify(r.row);
+    this.sql.exec(
+      `INSERT INTO index_row (run, row, rev, pushed, seq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (run) DO UPDATE SET row = excluded.row, rev = excluded.rev, pushed = excluded.pushed, seq = excluded.seq`,
+      r.row.run,
+      r.text,
+      r.rev,
+      r.pushed ? 1 : 0,
+      r.seq,
+    );
+    r.stored = true;
+  }
+
   getIndex(run: RunId): RunIndexRow | undefined {
-    if (!this.made) return undefined;
-    const r = this.sql.exec<{ row: string }>("SELECT row FROM index_row WHERE run = ?", run).toArray()[0];
-    return r ? (JSON.parse(r.row) as RunIndexRow) : undefined;
+    const r = this.index();
+    return r && r.row.run === run ? r.row : undefined;
+  }
+
+  /** The row's JSON, as the wasm core gave it when it did. */
+  getIndexText(run: RunId): string | undefined {
+    const r = this.index();
+    return r && r.row.run === run ? (r.text ??= JSON.stringify(r.row)) : undefined;
   }
 
   unpushed(): { row: RunIndexRow; rev: number } | undefined {
-    if (!this.made) return undefined;
-    const r = this.sql.exec<{ row: string; rev: number }>("SELECT row, rev FROM index_row WHERE pushed = 0 LIMIT 1").toArray()[0];
-    return r ? { row: JSON.parse(r.row) as RunIndexRow, rev: r.rev } : undefined;
+    const r = this.index();
+    return r && !r.pushed ? { row: r.row, rev: r.rev } : undefined;
   }
 
   markPushed(run: RunId, rev: number): void {
-    if (!this.made) return;
-    this.sql.exec("UPDATE index_row SET pushed = 1 WHERE run = ? AND rev = ?", run, rev);
+    const r = this.index();
+    if (!r || r.row.run !== run || r.rev !== rev) return; // a newer rev came while it was on its way: still unpushed
+    r.pushed = true;
+    if (r.stored) this.sql.exec("UPDATE index_row SET pushed = 1 WHERE run = ? AND rev = ?", run, rev);
   }
 
   // ---------- node types ----------
