@@ -48,6 +48,8 @@ export interface GraphNode {
   retry?: RetryPolicy;
   /** proto Duration as JSON: "30s", "1.5s". */
   timeout?: string;
+  /** Inputs a {{ node.port }} ref in a text value added to this node; the save checks each comes from upstream. */
+  refInputs?: PortSpec[];
 }
 
 export interface RetryPolicy {
@@ -83,6 +85,7 @@ export interface PortSpec {
   execution?: boolean;
   type?: string;
   required?: boolean;
+  description?: string;
 }
 
 /** What the engine must know about a node type to walk a graph. Flow types are built into the core. */
@@ -95,6 +98,10 @@ export interface NodeTypeInfo {
   timeout?: string;
   /** Node type version: a run resumed after a type's code changed sees a different version in its journal. */
   version?: string;
+  /** "When a pull request is merged", for the add-node menu. */
+  title?: string;
+  /** What its run may wait on, each with its default timeout. Empty: its run never waits. */
+  mayWait?: { on: WaitSpec["on"]; timeout?: string }[];
 }
 
 // ---------- the host: Spacesheep (or a test, or the CLI's stand-ins) ----------
