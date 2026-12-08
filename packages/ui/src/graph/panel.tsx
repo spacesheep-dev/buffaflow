@@ -3,7 +3,7 @@
 import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice } from "@buffaflow/core";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
-import { ago, insertRef, matchChoices, matchRefs, openRef, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
+import { ago, choicesFor, insertRef, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -44,12 +44,13 @@ export function Inspector({ graph, view, sel, lookup, problems, seen, apply, clo
  * and when it loses focus. Not on change: preact/compat (loaded for memo) makes onChange fire on every key, and a
  * write mid-typing can drop the next key. It still takes any typed text, and a wire takes its place.
  */
-function RefField({ id, value, placeholder, choices, picks, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; commit: (text: string) => void }) {
+function RefField({ id, value, placeholder, choices, picks, only, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; only?: boolean; commit: (text: string) => void }) {
   const [open, setOpen] = useState<{ start: number; query: string } | undefined>();
   const [listing, setListing] = useState(false);
   // a port with choices shows the picked one's label, never its value (a session's id); typing its label picks it too
-  const label = (v: string) => picks?.find((c) => c.value === v)?.label ?? v;
-  const valueOf = (t: string) => picks?.find((c) => c.value === t || c.label.toLowerCase() === t.trim().toLowerCase())?.value ?? t;
+  // (a thing's port, `only`, shows nothing for a value that's no longer on offer: it never shows an id)
+  const label = (v: string) => picks?.find((c) => c.value === v)?.label ?? (only ? "" : v);
+  const valueOf = (t: string) => picks?.find((c) => (!only && c.value === t) || c.label.toLowerCase() === t.trim().toLowerCase())?.value ?? t;
   const [text, setText] = useState(label(value));
   const [active, setActive] = useState(0);
   const el = useRef<HTMLInputElement>(null);
@@ -68,8 +69,17 @@ function RefField({ id, value, placeholder, choices, picks, commit }: { id: stri
   useEffect(() => {
     if (shown) el.current?.parentElement?.querySelector(`[id="${id}-${on}"]`)?.scrollIntoView({ block: "nearest" });
   }, [shown, on]);
-  const look = (i: HTMLInputElement) => setOpen(openRef(i.value, i.selectionStart ?? i.value.length));
-  const write = (t: string) => valueOf(t) !== value && commit(valueOf(t));
+  const look = (i: HTMLInputElement) => setOpen(only ? undefined : openRef(i.value, i.selectionStart ?? i.value.length));
+  const write = (t: string) => {
+    // a thing's port takes a pick (or nothing); other text puts back what it held
+    if (only && t.trim() && !picks?.some((c) => c.label.toLowerCase() === t.trim().toLowerCase())) {
+      if (el.current) el.current.value = label(value);
+      setText(label(value));
+      return;
+    }
+    const v = only && !t.trim() ? "" : valueOf(t);
+    if (v !== value) commit(v);
+  };
   const close = () => (setOpen(undefined), setListing(false));
   const put = (t: string, caret: number) => {
     const i = el.current!;
@@ -109,7 +119,7 @@ function RefField({ id, value, placeholder, choices, picks, commit }: { id: stri
         type="text"
         class={picks?.length ? undefined : "mono"}
         defaultValue={label(value)}
-        placeholder={placeholder}
+        placeholder={only && value && !known ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={shown}
@@ -155,15 +165,15 @@ function RefField({ id, value, placeholder, choices, picks, commit }: { id: stri
           {refs.map((c, n) => (
             <li key={c.ref} {...row(n)} class={`${typeClass(c.type)}${n === on ? " on" : ""}`} title={c.seen ? `${c.from}: seen in the last run's output` : c.from}>
               <i />
-              <span class="ref">{c.ref}</span>
-              {c.type && <em>{c.type}</em>}
+              <span class="ref">{hl(c.ref, open!.query)}</span>
               {c.seen && <em class="seen">last run</em>}
+              <em class="type">{c.type ?? ""}</em>
             </li>
           ))}
           {offers.map((c, n) => (
             <li key={c.value} {...row(n)} class={`pick${n === on ? " on" : ""}${c.value === value ? " is" : ""}`} title={c.value}>
               <span class="lbl">
-                <b>{c.label}</b>
+                <b>{hl(c.label, text.trim() === label(value) ? "" : text.trim())}</b>
                 {c.detail && <small>{c.detail}</small>}
               </span>
               {c.at !== undefined && <em>{ago(c.at, now)}</em>}
@@ -172,6 +182,20 @@ function RefField({ id, value, placeholder, choices, picks, commit }: { id: stri
         </ul>
       )}
     </div>
+  );
+}
+
+/** The text with the part that matches the query in bold. */
+function hl(text: string, query: string) {
+  const [a, m, b] = marked(text, query);
+  return m ? (
+    <>
+      {a}
+      <mark>{m}</mark>
+      {b}
+    </>
+  ) : (
+    text
   );
 }
 
@@ -334,7 +358,8 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 value={showValue(values[p.name], p.type)}
                 placeholder={p.required ? "needs a value or a wire" : "no value"}
                 choices={() => refChoices(view, node.id, seen)}
-                picks={p.choices}
+                picks={choicesFor(p.choices, values)}
+                only={pickOnly(p.type, p.choices)}
                 commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
               />
             )}

@@ -363,13 +363,18 @@ export function insertRef(text: string, caret: number, start: number, ref: strin
 
 // ---- a port's picker: the values its type offers ----
 
-/** The choices the text in the field narrows to: by label first, then label, value or detail containing it. Text that is a choice's value or label (or none) shows them all. */
+/**
+ * The choices the text in the field narrows to: labels that start with it, then labels or values that have it, then
+ * those whose detail alone has it. Text that is a choice's value or label (or none) shows them all.
+ */
 export function matchChoices(choices: PortChoice[], text: string): PortChoice[] {
   const t = text.trim();
   const q = t.toLowerCase();
   if (!q || choices.some((c) => c.value === t || c.label === t)) return choices;
+  const has = (x: string | undefined) => !!x && x.toLowerCase().includes(q);
   const starts = choices.filter((c) => c.label.toLowerCase().startsWith(q));
-  return [...starts, ...choices.filter((c) => !starts.includes(c) && [c.label, c.value, c.detail ?? ""].some((x) => x.toLowerCase().includes(q)))];
+  const named = choices.filter((c) => !starts.includes(c) && (has(c.label) || has(c.value)));
+  return [...starts, ...named, ...choices.filter((c) => !starts.includes(c) && !named.includes(c) && has(c.detail))];
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
@@ -379,4 +384,19 @@ export function ago(at: number, now: number): string {
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
+}
+
+/** The choices on offer now: those with no `for`, and those whose `for` input holds its value. */
+export function choicesFor(choices: PortChoice[] | undefined, values: Record<string, Json> | undefined): PortChoice[] {
+  return (choices ?? []).filter((c) => !c.for || values?.[c.for.port] === c.for.value);
+}
+
+const PLAIN = new Set(["", "string", "number", "boolean", "list", "object", "json", "any"]);
+/** A port that holds a thing (a session, a space, a record): pick one or wire one, never type it. Plain types with choices take typed text too. */
+export const pickOnly = (type: string | undefined, choices: PortChoice[] | undefined): boolean => !!choices?.length && !PLAIN.has((type ?? "").split("<")[0]!);
+
+/** `text` split around the first place `query` is in it (any case), for bolding the match. */
+export function marked(text: string, query: string): [string, string, string] {
+  const i = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
+  return i < 0 ? [text, "", ""] : [text.slice(0, i), text.slice(i, i + query.length), text.slice(i + query.length)];
 }

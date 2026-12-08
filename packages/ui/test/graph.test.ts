@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { checkGraph, compile, testNodeTypes, type Graph, type JournalEntry } from "@buffaflow/core";
-import { addNode, ago, canConnect, commit, connect, freePort, insertRef, matchChoices, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
+import { addNode, ago, canConnect, choicesFor, marked, pickOnly, commit, connect, freePort, insertRef, matchChoices, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
 import { boxes, buildView, moveView, NODE_W, NODE_W_MAX, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
@@ -441,8 +441,22 @@ describe("edits and undo", () => {
     expect(matchChoices(cs, "releases").length).toBe(4); // its label, as the field shows it
     expect(matchChoices(cs, "re").map((c) => c.label)).toEqual(["releases", "reviews"]);
     expect(matchChoices(cs, "41").map((c) => c.label)).toEqual(["random"]); // by detail: "410 members"
+    // by label first, then label or value, then detail alone ("random" has an e only in "members")
+    expect(matchChoices(cs, "e").map((c) => c.label)).toEqual(["eng", "releases", "reviews", "random"]);
+    expect(matchChoices([cs[3]!, cs[0]!], "e").map((c) => c.label)).toEqual(["releases", "random"]);
     const now = 1767225600000;
     expect([0, 59_000, 5 * 60_000, 3 * 3_600_000, 50 * 3_600_000].map((d) => ago(now - d, now))).toEqual(["just now", "just now", "5 min ago", "3 h ago", "2 d ago"]);
+  });
+  it("a thing's port (session, space, record) is pick or wire only; a choice with a for shows under that value alone", () => {
+    const cs = [{ value: "ses_1", label: "buffaflow" }];
+    expect([["session", cs], ["space", cs], ["record", cs], ["string", cs], ["list<string>", cs], [undefined, cs], ["session", []], ["session", undefined]].map(([t, c]) => pickOnly(t as string, c as typeof cs))).toEqual([true, true, true, false, false, false, false, false]);
+    const cols = [{ value: "tasks", label: "Tasks", for: { port: "space", value: "sp_1" } }, { value: "notes", label: "Notes", for: { port: "space", value: "sp_2" } }, { value: "any", label: "Any" }];
+    expect(choicesFor(cols, { space: "sp_1" }).map((c) => c.value)).toEqual(["tasks", "any"]);
+    expect(choicesFor(cols, {}).map((c) => c.value)).toEqual(["any"]);
+    expect(choicesFor(undefined, {})).toEqual([]);
+    expect(marked("merged.author", "AUTH")).toEqual(["merged.", "auth", "or"]);
+    expect(marked("eng", "x")).toEqual(["eng", "", ""]);
+    expect(marked("eng", "")).toEqual(["eng", "", ""]);
   });
   it("finds the {{ being typed, narrows by it, and puts the pick in with its }}", () => {
     expect(openRef("Hi {{ mer", 9)).toEqual({ start: 3, query: "mer" });

@@ -194,3 +194,8 @@
 .gc-refs li.pick em{font-family:inherit}
 .gc-ref.picks input{padding-right:28px}
 .gc-ref.picks::after{content:"";position:absolute;right:12px;top:11px;width:6px;height:6px;border-right:1.5px solid var(--text-faint);border-bottom:1.5px solid var(--text-faint);transform:rotate(45deg);pointer-events:none}
+.gc-refs li .ref{flex:1 1 auto}
+.gc-refs li:not(.pick){gap:6px}
+.gc-refs li em.seen{font-size:10px;padding:0 4px}
+.gc-refs li em.type{margin-left:0;width:52px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gc-refs li mark{background:none;color:inherit;font-weight:700}

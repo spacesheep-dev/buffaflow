@@ -13,12 +13,18 @@ const CHANNELS = [
   { value: "#eng", label: "eng", detail: "Acme · 120 members", at: NOW - 26 * 3_600_000 },
   { value: "#random", label: "random", detail: "Acme · 410 members" },
 ];
+/** The sessions a host would offer for a session port: pick one or wire one, never type an id. */
+const SESSIONS = [
+  { value: "ses_01J8Z4", label: "buffaflow", detail: "Claude Code on mac-m4", at: NOW - 2 * 60_000 },
+  { value: "ses_01J8Y1", label: "loupe", detail: "Claude Code on mac-m4", at: NOW - 40 * 60_000 },
+  { value: "ses_01J7QX", label: "release-notes", detail: "Claude Code on nixos", at: NOW - 3 * 86_400_000 },
+];
 
 export const demoTypes: NodeTypeInfo[] = [
   { name: "github.pr.merged", kind: "event", inputs: [], outputs: [...ex("then"), { name: "title", type: "string" }, { name: "files", type: "list" }, { name: "author", type: "object" }] },
   { name: "ai.summarise", kind: "action", inputs: [...ex("run"), { name: "text", type: "string", required: true }, { name: "words", type: "number" }], outputs: [...ex("then", "failed"), { name: "summary", type: "string" }], timeout: "120s" },
   { name: "ai.review_file", kind: "action", inputs: [...ex("run"), { name: "file", type: "object", required: true }], outputs: [...ex("then", "failed"), { name: "risk", type: "number" }, { name: "note", type: "string" }] },
-  { name: "people.ask", kind: "action", inputs: [...ex("run"), { name: "question", type: "string", required: true }, { name: "who", type: "object" }], outputs: [...ex("yes", "no", "timeout", "failed"), { name: "answer", type: "string" }] },
+  { name: "people.ask", kind: "action", inputs: [...ex("run"), { name: "question", type: "string", required: true }, { name: "who", type: "object" }, { name: "reply_in", type: "session", choices: SESSIONS }], outputs: [...ex("yes", "no", "timeout", "failed"), { name: "answer", type: "string" }] },
   { name: "slack.post", kind: "action", group: "Slack", effect: "changes", inputs: [...ex("run"), { name: "channel", type: "string", required: true, choices: CHANNELS }, { name: "text", type: "string", required: true }], outputs: [...ex("then", "failed"), { name: "sent", type: "boolean" }] },
   { name: "text.format", kind: "value", inputs: [{ name: "template", type: "string" }, { name: "notes", type: "list" }, { name: "summary", type: "string" }], outputs: [{ name: "text", type: "string" }] },
   { name: "records.find", kind: "value", effect: "reads", inputs: [{ name: "query", type: "string" }], outputs: [{ name: "record", type: "object" }] },
