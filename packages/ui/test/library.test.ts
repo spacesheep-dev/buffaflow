@@ -6,7 +6,7 @@ import { GetRunResponseSchema, ListRunEventsResponseSchema } from "@buffaflow/pr
 import { Client, MAX_EVENTS } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
-import { answerFormFor, choicesFor, questionOf, textAnswer, waitingSteps } from "../src/waiting.tsx";
+import { answerFormFor, approvalTitle, choicesFor, isApproval, questionOf, shortValue, textAnswer, waitingSteps } from "../src/waiting.tsx";
 import { idFromName, startFields, starterGraph } from "../src/workflows.tsx";
 import { nodeTypes, workflows } from "../mock/library.ts";
 
@@ -164,6 +164,46 @@ describe("answering an ask in place", () => {
     expect(questionOf(asking("spacesheep.ask", { question: "Post {{ draft.title }}?" }))).toBeUndefined();
     expect(questionOf(asking("spacesheep.ask"), { question: "  " })).toBeUndefined();
     expect(questionOf(asking("spacesheep.ask"))).toBeUndefined();
+  });
+});
+
+describe("an approval (a step that changes something, held for a yes)", () => {
+  const held = (values?: Record<string, Json>, type = "record.set") =>
+    waitingSteps([view("r", [step({ step: "send", node: "send", waitingOn: { on: "answer", match: { name: "answer", where: { key: "run_x/send", to: "u1" } } } })], [{ id: "send", type, ...(values ? { values } : {}) }])])[0]!;
+
+  it("is an answer wait on a type that changes things and isn't an ask", () => {
+    expect(isApproval(held(), nodeTypes)).toBe(true);
+    expect(isApproval(held(undefined, "record.get"), nodeTypes)).toBe(false); // reads
+    expect(isApproval(held(undefined, "spacesheep.ask"), nodeTypes)).toBe(false); // an ask
+    expect(isApproval(held(), [])).toBe(false); // a type nobody describes
+  });
+
+  it("answers Yes or No, as {answer} with the wait's match values", () => {
+    const f = answerFormFor(held(), nodeTypes);
+    expect(f).toEqual({
+      kind: "choices",
+      choices: [
+        { label: "Yes", payload: { key: "run_x/send", to: "u1", answer: "yes" } },
+        { label: "No", payload: { key: "run_x/send", to: "u1", answer: "no" } },
+      ],
+    });
+  });
+
+  it("is titled with what it will change: the type's title and its key input, never the node id", () => {
+    // The step's input (its step_started entry) first: the record it got, by name.
+    expect(approvalTitle(held(), nodeTypes, { id: "rec_9", fields: { done: true } })).toBe("Change a record's fields · rec_9");
+    // A typed value when there's no input yet; a {{ ref }} isn't shown; then the type's title alone.
+    expect(approvalTitle(held({ id: "rec_7" }), nodeTypes)).toBe("Change a record's fields · rec_7");
+    expect(approvalTitle(held({ id: "{{ find.id }}" }), nodeTypes)).toBe("Change a record's fields");
+    expect(approvalTitle(held(undefined, "record.get"), nodeTypes, { id: "rec_9" })).toBeUndefined();
+  });
+
+  it("names an object input by repo#number, key or title", () => {
+    expect(shortValue({ repo: "flowtest/demo", number: 12, title: "Flaky test", url: "https://github.com/flowtest/demo/issues/12" })).toBe("flowtest/demo#12");
+    expect(shortValue({ key: "ALRT-2", title: "Add a Done alert" })).toBe("ALRT-2");
+    expect(shortValue({ title: "  Weekly\n sync " })).toBe("Weekly sync");
+    expect(shortValue(["a"])).toBeUndefined();
+    expect(shortValue("x".repeat(80))).toHaveLength(60);
   });
 });
 

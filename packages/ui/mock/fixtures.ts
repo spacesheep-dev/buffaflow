@@ -220,6 +220,17 @@ function moveCard(t0: number): MockRun {
   return { workflow: "PR merged → move card", entries: j.entries };
 }
 
+/** The same workflow with its change held for the maker's yes (Spacesheep's approval mode): an approval card. */
+function moveCardHeld(t0: number): MockRun {
+  const j = new Journal(runId(t0));
+  j.start(t0, graphs.moveCard, { pr: 2342 });
+  j.step("merged", t0, 30, {}, { pr: 2342 }, ["find"]);
+  j.step("find", t0 + 40, 290, { pr: 2342 }, { card: "PROJ-52" }, ["move"]);
+  j.started("move", t0 + 380, { id: "PROJ-52", fields: { state: "Done" } });
+  j.wait("move", t0 + 520, { on: "answer", match: { name: "answer", where: { key: `${j.run}/move`, to: "u_james" } }, timeout: "7d" }, t0 + 7 * D);
+  return { workflow: "PR merged → move card", entries: j.entries };
+}
+
 function releaseNotesDone(t0: number): MockRun {
   const j = new Journal(runId(t0));
   j.start(t0, graphs.releaseNotes, { pr: 2331, title: "Faster boards" });
@@ -278,6 +289,7 @@ export function fixtureRuns(now: number, testdata?: string): MockRun[] {
     handoff(now - 3 * H - 11 * M),
     onboard(now - 3 * D - 2 * H - 17 * M - 1 * D),
     moveCard(at(now, 10, 40, 12)),
+    moveCardHeld(now - 26 * M),
     releaseNotesDone(at(now, 9, 58, 0)),
     cancelledTriage(at(now, 9, 12, 0)),
   ];
