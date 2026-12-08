@@ -49,7 +49,9 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
   const [listing, setListing] = useState(false);
   // a port with choices shows the picked one's label, never its value (a session's id); typing its label picks it too
   // (a thing's port, `only`, shows nothing for a value that's no longer on offer: it never shows an id)
-  const label = (v: string) => picks?.find((c) => c.value === v)?.label ?? (only ? "" : v);
+  // a {{ ref }} is how a thing comes from a record's field (a wire takes a whole port), so a thing's port takes one too
+  const isRef = (t: string) => /\{\{\s*[^{}\s]+\s*\}\}/.test(t);
+  const label = (v: string) => picks?.find((c) => c.value === v)?.label ?? (only && !isRef(v) ? "" : v);
   const valueOf = (t: string) => picks?.find((c) => (!only && c.value === t) || c.label.toLowerCase() === t.trim().toLowerCase())?.value ?? t;
   const [text, setText] = useState(label(value));
   const [active, setActive] = useState(0);
@@ -69,10 +71,10 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
   useEffect(() => {
     if (shown) el.current?.parentElement?.querySelector(`[id="${id}-${on}"]`)?.scrollIntoView({ block: "nearest" });
   }, [shown, on]);
-  const look = (i: HTMLInputElement) => setOpen(only ? undefined : openRef(i.value, i.selectionStart ?? i.value.length));
+  const look = (i: HTMLInputElement) => setOpen(openRef(i.value, i.selectionStart ?? i.value.length));
   const write = (t: string) => {
     // a thing's port takes a pick (or nothing); other text puts back what it held
-    if (only && t.trim() && !picks?.some((c) => c.label.toLowerCase() === t.trim().toLowerCase())) {
+    if (only && t.trim() && !isRef(t) && !picks?.some((c) => c.label.toLowerCase() === t.trim().toLowerCase())) {
       if (el.current) el.current.value = label(value);
       setText(label(value));
       return;
@@ -117,9 +119,9 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
       <input
         ref={el}
         type="text"
-        class={picks?.length ? undefined : "mono"}
+        class={picks?.length && !isRef(text) ? undefined : "mono"}
         defaultValue={label(value)}
-        placeholder={only && value && !known ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
+        placeholder={only && value && !known && !isRef(value) ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={shown}
