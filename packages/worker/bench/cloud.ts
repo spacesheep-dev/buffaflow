@@ -2,7 +2,10 @@
 //   node bench/cloud.ts cold --base https://… --rev <BENCH_REV of the deploy just made> --engine ts|wasm
 //       [--waited-s S --door-ms D --door-warm-ms W]   (cloud.sh's wait for the new version, carried into the line)
 //     a new process (so a new connection), right after a deploy (so a new run object on a new version): the first
-//     POST /v1/runs to its first byte, that first 10-step run end to end, then the same chain warm (median of 3).
+//     POST /v1/runs to its first byte, that first 10-step run end to end, then the same chain warm (median of 3): in a
+//     new scope each (new limiter and index objects, as before), then in the first run's scope (objects that exist).
+//     Each with the run object's own account (/bench/spent, read once all have ended): ms waited on the limiter, the
+//     host's step calls and the index pushes, and how many calls; what's left of the run's time is the rest.
 //   node bench/cloud.ts foreach --base https://… --engine ts|wasm
 //     one For each over 10,000 (concurrency 20), end to end and on the Worker's clock, and the run object's own
 //     account of it (/bench/spent): its calls to the limiter and the time it waited for their answers (and how often the
@@ -32,9 +35,28 @@ if (mode === "cold") {
   const first = await once(base, `cold_${tag}`, linear(10), 50);
   const warm = [];
   for (let i = 0; i < 3; i++) warm.push(await once(base, `cold_${tag}_warm_${i}`, linear(10), 50));
+  const same = [];
+  for (let i = 0; i < 3; i++) same.push(await once(base, `cold_${tag}`, linear(10), 50));
+  type Spent = { limiter: number; limiterCalls: number; host: number; hostCalls: number; index: number; indexCalls: number; error?: string };
+  const spentOf = async (run: string) => {
+    const s = await readJson<Spent>(await fetch(`${base}/bench/spent/${run}`), `GET /bench/spent/${run}`);
+    if (s.error) throw new Error(`GET /bench/spent/${run}: ${s.error}`);
+    return s;
+  };
+  /** A run's waits, its fields prefixed (firstLimiterMs, …); several runs give each field's median. */
+  const waits = async (prefix: string, runs: { run: string; serverMs: number }[]) => {
+    const all = await Promise.all(runs.map(async (t) => ({ t, s: await spentOf(t.run) })));
+    const m = (f: (x: (typeof all)[number]) => number) => r(median(all.map(f)));
+    return {
+      [`${prefix}LimiterMs`]: m((x) => x.s.limiter), [`${prefix}LimiterCalls`]: m((x) => x.s.limiterCalls),
+      [`${prefix}HostMs`]: m((x) => x.s.host), [`${prefix}HostCalls`]: m((x) => x.s.hostCalls),
+      [`${prefix}IndexMs`]: m((x) => x.s.index), [`${prefix}IndexCalls`]: m((x) => x.s.indexCalls),
+      [`${prefix}RestMs`]: m((x) => x.t.serverMs - x.s.limiter - x.s.host),
+    };
+  };
   // A first answer from the old deploy means the isolate wasn't new: the rep is marked, not counted.
   const waited = { waitedS: num("waited-s"), doorMs: num("door-ms"), doorWarmMs: num("door-warm-ms") };
-  console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, rev: first.rev, fresh: first.rev === rev, ...waited, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))) })}`);
+  console.log(`CLOUDBENCH ${JSON.stringify({ engine, mode, rev: first.rev, fresh: first.rev === rev, ...waited, firstByteMs: r(first.firstByteMs), firstRunMs: r(first.ms), firstRunServerMs: r(first.serverMs), warmFirstByteMs: r(median(warm.map((w) => w.firstByteMs))), warmRunMs: r(median(warm.map((w) => w.ms))), warmRunServerMs: r(median(warm.map((w) => w.serverMs))), sameFirstByteMs: r(median(same.map((w) => w.firstByteMs))), sameRunServerMs: r(median(same.map((w) => w.serverMs))), ...(await waits("first", [first])), ...(await waits("warm", warm)), ...(await waits("same", same)) })}`);
 } else if (mode === "foreach") {
   const t = await once(base, `foreach_${tag}`, forEach(10_000, 20), 50);
   const s = await readJson<{ entries: number; host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept?: number; pokes?: number; index: number; indexCalls: number; error?: string }>(

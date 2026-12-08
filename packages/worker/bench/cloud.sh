@@ -9,7 +9,8 @@
 # 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
 #    GET /bench/rev once a second until the new version answers (up to 3 min). That poll touches neither the Engine nor
 #    a run object: its first new answer is the front door's own cold start, and the run object stays unstarted. Then
-#    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm.
+#    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm
+#    (in new scopes, then in the first run's), each with the run object's waits on the limiter, the host and the index.
 #    A rep whose first POST still came from the old deploy is shown and left out of the medians.
 # 3. For each 10,000 (concurrency 20): one warm-up each, then REPS reps, the engines alternating (ts first on odd reps,
 #    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
@@ -181,6 +182,21 @@ jq -rs '
   row("Warm: POST to first byte"; "cold"; "warmFirstByteMs"; true),
   row("Warm: 10-step run, end to end"; "cold"; "warmRunMs"; true),
   row("Warm: 10-step run, on the Worker"; "cold"; "warmRunServerMs"; true),
+  row("Warm, same scope: POST to first byte"; "cold"; "sameFirstByteMs"; true),
+  row("Warm, same scope: 10-step run, on the Worker"; "cold"; "sameRunServerMs"; true),
+  row("Cold run: waiting on the limiter"; "cold"; "firstLimiterMs"; true),
+  row("  calls"; "cold"; "firstLimiterCalls"; true),
+  row("Cold run: waiting on the host"; "cold"; "firstHostMs"; true),
+  row("  calls"; "cold"; "firstHostCalls"; true),
+  row("Cold run: index pushes (beside the run)"; "cold"; "firstIndexMs"; true),
+  row("  calls"; "cold"; "firstIndexCalls"; true),
+  row("Cold run: the rest (run less limiter and host)"; "cold"; "firstRestMs"; true),
+  row("Warm, new scope: waiting on the limiter"; "cold"; "warmLimiterMs"; true),
+  row("  on the host"; "cold"; "warmHostMs"; true),
+  row("  the rest"; "cold"; "warmRestMs"; true),
+  row("Warm, same scope: waiting on the limiter"; "cold"; "sameLimiterMs"; true),
+  row("  on the host"; "cold"; "sameHostMs"; true),
+  row("  the rest"; "cold"; "sameRestMs"; true),
   row("For each 10,000, end to end"; "foreach"; "ms"; false),
   row("For each 10,000, on the Worker"; "foreach"; "serverMs"; false),
   row("  of it, waiting on the limiter"; "foreach"; "limiterMs"; false),
