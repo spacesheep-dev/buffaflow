@@ -1,0 +1,144 @@
+//! A canned host and a runner for test graphs: `testdata/graphs/<name>.json` + `<name>.host.json` in, a journal out
+//! (docs/semantics.md, 9). The same files drive the TypeScript core, so the two journals can be compared.
+use crate::contract::*;
+use crate::engine::{Engine, Options};
+use crate::memory::MemoryBackend;
+use crate::util::{duration_ms, to_json, Error, Result};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+fn exec(names: &[&str]) -> Vec<PortSpec> {
+    names.iter().map(|n| PortSpec { name: n.to_string(), execution: true, ..Default::default() }).collect()
+}
+
+/// The built-in test types, and the host file's own.
+pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo> {
+    let ty = |kind, inputs: &[&str], outputs: &[&str]| NodeTypeInfo { name: name.into(), kind, inputs: exec(inputs), outputs: exec(outputs), timeout: None, version: None, title: None, may_wait: None };
+    if let Some(t) = extra.and_then(|e| e.get(name)) {
+        let ports = |key: &str, unset: &[&str]| t.get(key).and_then(|p| serde_json::from_value(p.clone()).ok()).unwrap_or(exec(unset));
+        let text = |key: &str| t.get(key).and_then(Value::as_str).map(String::from);
+        let kind = t.get("kind").and_then(|k| serde_json::from_value(k.clone()).ok()).unwrap_or(NodeKind::Action);
+        return Some(NodeTypeInfo { name: name.into(), kind, inputs: ports("inputs", &["run"]), outputs: ports("outputs", &["then", "failed", "timeout"]), timeout: text("timeout"), version: text("version"), title: None, may_wait: None });
+    }
+    match name {
+        "test.event" => Some(ty(NodeKind::Event, &[], &["then"])),
+        "test.action" => Some(ty(NodeKind::Action, &["run"], &["then", "failed", "timeout"])),
+        "test.approval" => Some(ty(NodeKind::Action, &["run"], &["then", "failed", "timeout", "yes", "no"])),
+        "test.value" => Some(ty(NodeKind::Value, &[], &[])),
+        _ => None,
+    }
+}
+
+/// Canned answers by step id, node id or node type (looked up in that order): one per call, the last repeats.
+pub struct CannedHost {
+    pub file: Value,
+    used: RefCell<HashMap<String, usize>>,
+    /// The same key, attempt and resume always get the same answer: a host must be safe to call again.
+    given: RefCell<HashMap<String, Option<Value>>>,
+    /// Every run_step call, in order.
+    pub calls: RefCell<Vec<StepRequest>>,
+}
+impl CannedHost {
+    pub fn new(file: Value) -> Self {
+        CannedHost { file, used: Default::default(), given: Default::default(), calls: Default::default() }
+    }
+}
+impl Host for CannedHost {
+    fn node_type(&self, name: &str) -> Option<NodeTypeInfo> {
+        test_node_type(self.file.get("nodeTypes"), name)
+    }
+    fn run_step(&self, req: &StepRequest, _run_seq: u64) -> Option<Value> {
+        self.calls.borrow_mut().push(req.clone());
+        let steps = self.file.get("steps");
+        let names = [req.step.as_str(), req.node["id"].as_str().unwrap_or(""), req.node["type"].as_str().unwrap_or("")];
+        let key = names.into_iter().find(|k| steps.is_some_and(|s| s.get(k).is_some()));
+        let call = format!("{}#{}#{}", req.key, req.attempt, req.resume.as_ref().map(to_json).unwrap_or_default());
+        let answer = self.given.borrow_mut().entry(call).or_insert_with(|| {
+            let key = key?;
+            match &steps?[key] {
+                Value::Array(list) => {
+                    let mut used = self.used.borrow_mut();
+                    let n = *used.entry(key.to_string()).and_modify(|n| *n += 1).or_insert(1) - 1;
+                    // The last answer repeats, except that a resumed call past the end gets the default below.
+                    if n >= list.len() && req.resume.is_some() { None } else { list.get(n.min(list.len().wrapping_sub(1))).cloned() }
+                }
+                one => Some(one.clone()).filter(|a| req.resume.is_none() || a.get("wait").is_none()),
+            }
+        }).clone();
+        let Some(answer) = answer else {
+            return Some(match &req.resume {
+                Some(Resume::Signal { signal }) => {
+                    let p = signal.payload.clone().unwrap_or(Value::Null);
+                    let mut done = json!({ "outputs": if p.is_object() { p.clone() } else { json!({ "value": p }) } });
+                    if let Some(port) = p.get("port").filter(|port| port.is_string()) {
+                        done["port"] = port.clone();
+                    }
+                    json!({ "done": done })
+                }
+                Some(_) => json!({ "done": { "port": "timeout" } }),
+                None => json!({ "done": {} }),
+            });
+        };
+        if answer.get("echo").is_some() {
+            Some(json!({ "done": { "outputs": req.input } }))
+        } else if let Some(message) = answer.get("throw") {
+            Some(json!({ "failed": { "message": message, "retryable": true } }))
+        } else if answer.get("hang").is_some() {
+            None
+        } else {
+            Some(answer)
+        }
+    }
+}
+
+pub struct FixtureRun {
+    pub run: String,
+    /// export_journal's output.
+    pub journal: String,
+    pub engine: Engine,
+    pub backend: MemoryBackend,
+    pub host: Rc<CannedHost>,
+}
+
+/// Run one test graph to the end of its script on a fresh memory backend, with a fake clock and counting ids.
+pub fn run_fixture(name: &str, graph: &Value, file: &Value) -> Result<FixtureRun> {
+    let backend = MemoryBackend::new(file.get("limits").cloned());
+    let host = Rc::new(CannedHost::new(file.clone()));
+    let make = || Engine::new(backend.deps(host.clone()), Options::default());
+    let mut engine = make();
+    let fire = |engine: &mut Engine, until: f64| -> Result<()> {
+        while let Some((_, at)) = backend.timer.next().filter(|next| next.1 <= until) {
+            backend.clock.set(at);
+            backend.timer.take(backend.clock.now()).iter().try_for_each(|due| engine.wake(due))?;
+        }
+        Ok(())
+    };
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(String::from);
+    let run = engine.start(StartRequest { scope: text(file, "scope").unwrap_or("space_test".into()), workflow: Some(text(file, "workflow").unwrap_or(name.into())), graph: graph.clone(), input: Some(file.get("input").cloned().unwrap_or(json!({}))), start_key: text(file, "startKey"), actor: file.get("actor").cloned() })?.run;
+    for item in file.get("script").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(signal) = item.get("signal") {
+            engine.signal(&run, serde_json::from_value(signal.clone()).map_err(|e| Error::Invalid(e.to_string()))?)?;
+        } else if let Some(advance) = item.get("advance") {
+            let ms = advance.as_str().and_then(duration_ms).ok_or_else(|| Error::Invalid(format!("{name}: bad advance {advance}")))?;
+            let target = backend.clock.0.get() + ms;
+            fire(&mut engine, target)?;
+            backend.clock.set(target);
+        } else if let Some(reason) = text(item, "cancel") {
+            engine.cancel(&run, &reason)?;
+        } else if let Some(step) = text(item, "retryStep") {
+            engine.retry_step(&run, &step, None)?;
+        } else if let Some(node) = text(item, "resetToNode") {
+            engine.reset_to_node(&run, &node, None)?;
+        } else if item.get("restart").is_some() {
+            engine = make();
+            engine.wake(&run)?;
+        } else if item.get("wake").is_some() {
+            engine.wake(&run)?;
+        }
+    }
+    fire(&mut engine, f64::MAX)?;
+    let journal = engine.export_journal(&run)?;
+    Ok(FixtureRun { run, journal, engine, backend, host })
+}
