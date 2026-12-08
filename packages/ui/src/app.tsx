@@ -354,7 +354,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
 
   return (
     <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} tabIndex={-1} ref={rootRef} onKeyDown={onKey}>
-      <header class="top">
+      <div class="top">
         {!inShell && <div class="logo">S</div>}
         <nav class="crumbs" aria-label="Where you are">
           <span class="ws">aurelio</span>
@@ -376,7 +376,7 @@ export function App({ client, theme, phone, run: initialRun, workflow: initialWo
         </label>
         {!inShell && <div class="avatar">JB</div>}
         {refreshing && <div class="progress" aria-label="Refreshing" />}
-      </header>
+      </div>
 
       {offline ? (
         <div class="banner" role="status">
