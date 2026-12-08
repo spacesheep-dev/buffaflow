@@ -320,6 +320,9 @@ pub mod diff {
         let make = || Engine::new(Deps { ids: Box::new(queue.clone()), ..backend.deps_on(host.clone(), store.clone()) }, Options::default());
         let mut engine = make();
         let mut errors = Vec::new();
+        // What the stores said when asked ("row": a run's index row; "list": the ids ListRuns gives, every page).
+        let mut seen: Vec<Value> = Vec::new();
+        let said = |r: &RunIndexRow| parse_js(&to_json(r)).unwrap_or(Value::Null);
         for op in job["ops"].as_array().into_iter().flatten() {
             let text = |key: &str| op[key].as_str().unwrap_or("").to_string();
             backend.clock.0.set(op["now"].as_f64().unwrap_or(backend.clock.0.get()));
@@ -327,6 +330,24 @@ pub mod diff {
             let done = match op["op"].as_str().unwrap_or("") {
                 "restart" => {
                     engine = make();
+                    continue;
+                }
+                "row" => {
+                    let row = match &store {
+                        Some(s) => s.get_index(&text("run")),
+                        None => backend.store.get_index(&text("run")),
+                    };
+                    seen.push(match row {
+                        Ok(row) => row.map_or(Value::Null, |r| said(&r)),
+                        Err(e) => json!({ "err": e.code() }),
+                    });
+                    continue;
+                }
+                "list" => {
+                    seen.push(match listed(&engine, &op["q"]) {
+                        Ok(ids) => ids.into(),
+                        Err(e) => json!({ "err": e.code() }),
+                    });
                     continue;
                 }
                 "start" => crate::json::from_value(op["req"].clone()).map_err(invalid).and_then(|req| engine.start(req).map(|_| ())),
@@ -340,7 +361,32 @@ pub mod diff {
             errors.push(done.err().map(|e| e.code()));
         }
         let journals: Vec<Value> = ids.iter().map(|run| engine.export_journal(run).map_or(Value::Null, Value::from)).collect();
-        Ok(json!({ "journals": journals, "errors": errors }))
+        if seen.is_empty() {
+            return Ok(json!({ "journals": journals, "errors": errors }));
+        }
+        Ok(json!({ "journals": journals, "errors": errors, "seen": seen }))
+    }
+
+    /// Every run ListRuns gives for the query, page after page (a cursor is each store's own, so the pages are read here).
+    fn listed(engine: &Engine, q: &Value) -> Result<Vec<String>> {
+        let mut q: ListRunsQuery = crate::json::from_value(q.clone()).map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut ids = Vec::new();
+        loop {
+            let page = engine.list_runs(&q)?;
+            ids.extend(page.runs.into_iter().map(|r| r.run));
+            match page.cursor {
+                Some(cursor) if ids.len() < 1000 => q.cursor = Some(cursor),
+                _ => return Ok(ids),
+            }
+        }
+    }
+
+    /// A journal's entries to the row a store would keep for them.
+    fn row(job: &Value) -> Result<Value> {
+        let invalid = |e: crate::json::Error| Error::Invalid(e.to_string());
+        let entries = job["entries"].as_array().into_iter().flatten().map(|e| crate::json::from_value::<Entry>(e.clone()).map_err(invalid)).collect::<Result<Vec<_>>>()?;
+        let st = crate::state::replay(entries.iter(), &crate::state::permissive)?;
+        Ok(json!({ "row": st.map_or(Value::Null, |st| parse_js(&to_json(&st.index_row())).unwrap_or(Value::Null)) }))
     }
 
     pub fn main(store: &dyn Fn() -> Option<Rc<dyn Store>>) {
@@ -352,6 +398,7 @@ pub mod diff {
                     let host = TraceHost(job.clone());
                     Ok(json!({ "problems": check_graph(&job["graph"], &|name| host.node_type(name)) }))
                 }
+                Some("row") => row(&job),
                 _ => trace(&job, store()),
             });
             let answer = answer.unwrap_or_else(|e| json!({ "error": e.to_string(), "code": e.code() }));
