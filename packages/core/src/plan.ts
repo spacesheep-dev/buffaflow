@@ -1,7 +1,7 @@
 // A graph, compiled once per run into what the walker needs: each node's wires by port, the For each bodies,
 // what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
 import type { Graph, GraphNode, Json, NodeKind, NodeTypeInfo } from "./contract.ts";
-import { isObject, parseDuration } from "./util.ts";
+import { isObject, parseDuration, setOwn } from "./util.ts";
 
 export type FlowKind = "router" | "parallel" | "for_each" | "collect" | "join" | "wait";
 
@@ -142,7 +142,7 @@ export function compile(graph: Graph, nodeType: (name: string) => NodeTypeInfo |
         // Keep going with a stand-in, so a journal whose type has since gone can still be replayed.
         fail(`unknown node type: ${node.type}`);
         type = { name: String(node.type), kind: "action", inputs: [], outputs: [] };
-      } else plan.nodeTypes[node.type] = type.version ?? "";
+      } else setOwn(plan.nodeTypes, node.type, type.version ?? "");
     }
     const timeoutText = node.timeout ?? type.timeout ?? DEFAULT_TIMEOUT;
     const timeoutMs = parseDuration(timeoutText);

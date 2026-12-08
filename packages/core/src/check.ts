@@ -44,6 +44,9 @@ export const FLOW_PORTS: Record<string, FlowPorts> = {
   },
 };
 
+/** A flow type's ports. Own keys only, as `compile` reads FLOW_TYPES: a node of type "constructor" is an unknown type. */
+const flowPorts = (type: string): FlowPorts | undefined => (Object.hasOwn(FLOW_PORTS, type) ? FLOW_PORTS[type] : undefined);
+
 /** The flow node types as a registry would list them, with their data ports. */
 export const FLOW_NODE_TYPES: NodeTypeInfo[] = Object.entries(FLOW_PORTS).map(([name, f]) => ({ name, kind: "flow", inputs: f.inputs, outputs: f.outputs, version: "1" }));
 
@@ -61,7 +64,7 @@ export function routePorts(node: GraphNode): string[] {
  * node's type. `type` is the host's (unset for a flow node, or for a type nobody knows: then it is taken as an action).
  */
 export function isExecutionOutput(node: GraphNode, type: NodeTypeInfo | undefined, port: string): boolean {
-  const flow = FLOW_PORTS[node.type];
+  const flow = flowPorts(node.type);
   const kind: NodeKind = flow ? "flow" : (type?.kind ?? "action");
   if (kind === "value") return false;
   if (port === "failed") return true;
@@ -150,7 +153,7 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
       err(`two nodes are called ${node.id}`, at);
       continue;
     }
-    const flow = FLOW_PORTS[node.type];
+    const flow = flowPorts(node.type);
     let type: NodeTypeInfo | undefined;
     let known = true;
     if (flow) type = { name: node.type, kind: "flow", inputs: flow.inputs, outputs: flow.outputs, version: "1" };
@@ -381,7 +384,7 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
     if (!p.known) continue;
     for (const i of p.type.inputs ?? []) {
       if (!i.required || i.execution || p.dataIn.has(i.name)) continue;
-      const v: Json | undefined = p.node.values?.[i.name];
+      const v: Json | undefined = p.node.values && Object.hasOwn(p.node.values, i.name) ? p.node.values[i.name] : undefined;
       if (v === undefined || v === null) warn(`${p.id} needs a value or a wire for ${i.name}`, { node: p.id, port: i.name });
     }
   }

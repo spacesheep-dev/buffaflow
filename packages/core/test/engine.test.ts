@@ -435,6 +435,44 @@ describe("payloads and views", () => {
   });
 });
 
+describe("names Object.prototype has: own keys only", () => {
+  const line = async (t: ReturnType<typeof setup>, run: string, type: string, step?: string) =>
+    (await t.engine.exportJournal(run)).split("\n").find((l) => l.includes(`"type":"${type}"`) && (!step || l.includes(`"step":"${step}"`)))!;
+
+  it("a port called __proto__ keeps its value, wired, given and set as state", async () => {
+    const t = setup({ steps: { a: { echo: true }, b: { echo: true } } });
+    const g = graph(
+      [EV, { id: "a" }, { id: "b", values: JSON.parse('{"__proto__":{"given":1}}') as Record<string, unknown> }],
+      [...chain("ev", "a", "b"), "ev.v -> a.__proto__", "a.__proto__ -> state.set __proto__"],
+      [{ name: "__proto__", type: "object" }],
+    );
+    const { run } = await t.engine.start({ scope: "s", input: { v: { x: 1 } }, graph: g });
+    await t.engine.settled();
+    const [a, b] = t.host.calls.map((c) => c.input);
+    expect(Object.getPrototypeOf(a)).toBe(Object.prototype); // a plain object, as Workers RPC needs
+    expect(Object.keys(a!)).toEqual(["__proto__"]);
+    expect(Object.getOwnPropertyDescriptor(a, "__proto__")?.value).toEqual({ x: 1 });
+    expect(Object.getOwnPropertyDescriptor(b, "__proto__")?.value).toEqual({ given: 1 });
+    expect(await line(t, run, "step_started", "a")).toContain('"input":{"__proto__":{"x":1}}');
+    expect(await line(t, run, "step_done", "a")).toContain('"outputs":{"__proto__":{"x":1}}');
+    expect(await line(t, run, "run_ended")).toContain('"outputs":{"__proto__":{"x":1}}');
+  });
+
+  it("a template reads only the step's own inputs: {{constructor}} is empty, {{toString}} null", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    const g = graph([EV, { id: "a", values: { part: "hi {{constructor}}", whole: "{{toString}}" } }], chain("ev", "a"));
+    await t.engine.start({ scope: "s", graph: g });
+    await t.engine.settled();
+    expect({ ...t.host.calls[0]!.input }).toEqual({ part: "hi ", whole: null });
+  });
+
+  it("a limit is looked up by own key: a node type called constructor has the * limit", async () => {
+    const { limiter } = createMemoryBackend({ limits: { "*": { perMinute: 1 } } });
+    expect(await limiter.acquire("s", "constructor")).toMatchObject({ ok: true });
+    expect(await limiter.acquire("s", "constructor")).toMatchObject({ ok: false });
+  });
+});
+
 describe("retryStep and resetToNode", () => {
   it("only retries a step that failed, timed out or is asking", async () => {
     const t = setup({ steps: { b: [{ failed: { message: "no", retryable: false } }] } });

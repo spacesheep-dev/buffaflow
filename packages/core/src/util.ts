@@ -77,6 +77,16 @@ export const utf8 = (s: string): Uint8Array => encoder.encode(s);
 export const fromUtf8 = (b: Uint8Array): string => decoder.decode(b);
 
 /**
+ * `o[key] = value` as an own key whatever the key is: a plain `o["__proto__"] = v` sets the object's prototype and the
+ * value is lost. The object keeps Object's prototype, so it still crosses a Workers RPC call (which refuses one with
+ * none) and reads as JSON.parse would give it.
+ */
+export function setOwn<T>(o: Record<string, T>, key: string, value: T): void {
+  if (key === "__proto__") Object.defineProperty(o, key, { value, writable: true, enumerable: true, configurable: true });
+  else o[key] = value;
+}
+
+/**
  * Is this value's JSON over `limit` bytes? Walks the value and stops at the limit, so a small value costs a short
  * walk and no string; only values near the limit are serialised.
  */

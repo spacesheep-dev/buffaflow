@@ -170,6 +170,25 @@ describe("warnings: what compile lets through", () => {
   });
 });
 
+describe("type and port names are own keys, never Object.prototype's", () => {
+  const names = ["constructor", "toString", "hasOwnProperty", "__proto__"];
+  it("a node of type constructor (toString, __proto__…) is an unknown type, as compile says", () => {
+    for (const type of names) {
+      const graph = g([ev, n("a", type)], [w("ev.then", "a.run")]);
+      expect(errors(graph, types).map((p) => p.message), type).toEqual([`unknown node type: ${type}`]);
+      expect(compile(graph, types).error, type).toBe(`unknown node type: ${type}`);
+    }
+  });
+  it("a required input called constructor with no value is warned about", () => {
+    for (const name of names) {
+      const own = testNodeTypes({ "t.odd": { inputs: [{ name: "run", execution: true }, { name, required: true }] } });
+      const at = (values: GraphNode["values"]) => g([ev, n("a", "t.odd", { values })], [w("ev.then", "a.run")]);
+      expect(checkGraph(at({ other: 1 }), own).map((p) => p.message), name).toEqual([`a needs a value or a wire for ${name}`]);
+      expect(checkGraph(at(JSON.parse(`{${JSON.stringify(name)}:1}`) as GraphNode["values"]), own), name).toEqual([]);
+    }
+  });
+});
+
 describe("the flow ports are compile's", () => {
   for (const [name, f] of Object.entries(FLOW_PORTS)) {
     it(name, () => {
