@@ -1,0 +1,67 @@
+// Messages more than one service uses: values, signals, waits, trace context, run status.
+syntax = "proto3";
+
+package graphengine.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "graphengine/v1/graph.proto";
+
+// A value as the journal keeps it: inline, or a reference to a blob when its JSON passes 16 KiB.
+message Payload {
+  oneof kind {
+    google.protobuf.Value value = 1;
+    BlobRef blob = 2;
+  }
+}
+
+// A big value kept outside the journal, content-addressed.
+message BlobRef {
+  // "sha256:<hex>"
+  string blob = 1;
+  int64 bytes = 2;
+}
+
+// Something that happened outside the run: a person's answer, an event, a job finishing.
+message Signal {
+  // The sender's id for it: a second signal with the same id is recorded once.
+  string id = 1;
+  // "answer", "github.pr.merged", "job.done"
+  string name = 2;
+  google.protobuf.Value payload = 3;
+}
+
+// What a parked step waits for.
+message WaitSpec {
+  GraphWaitOn on = 1;
+  // Signals named this, whose payload holds every key and value in `where`, wake the step.
+  SignalMatch match = 2;
+  // Required for every wait except on time. At most 366 days.
+  google.protobuf.Duration timeout = 3;
+  // On time only.
+  google.protobuf.Timestamp until = 4;
+  // On job only: the job the host started, so a cancel can reach it.
+  string job = 5;
+}
+
+message SignalMatch {
+  string name = 1;
+  map<string, google.protobuf.Value> where = 2;
+}
+
+// W3C trace context (https://www.w3.org/TR/trace-context/).
+message TraceContext {
+  string traceparent = 1;
+  string tracestate = 2;
+}
+
+enum RunStatus {
+  RUN_STATUS_UNSPECIFIED = 0;
+  RUN_STATUS_RUNNING = 1;
+  // Every step that can go on is parked on a wait.
+  RUN_STATUS_WAITING = 2;
+  RUN_STATUS_DONE = 3;
+  RUN_STATUS_FAILED = 4;
+  RUN_STATUS_CANCELLED = 5;
+}

@@ -8,12 +8,10 @@
 // spacesheep.record.set). Core's flow nodes are flow.router, flow.parallel, flow.for_each,
 // flow.join, flow.wait and flow.collect: the engine runs these itself; every other type goes to the host. Core and integrations register node types; a graph only names them.
 //
-// No calls here yet: Phase 2.1 gives Task its graph (field 9, reserved for it) and the run object.
+// The calls are in runs.proto (EngineService), host.proto (HostService) and library.proto (LibraryService).
 syntax = "proto3";
 
 package graphengine.v1;
-
-
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
@@ -30,8 +28,8 @@ message Graph {
 
 // One node: a type, and the inputs typed into it instead of wired.
 message GraphNode {
-  // Unique in its graph: "ev", "find", "notify". A ref is {{ find.record }}.
-  string id = 1[a-z0-9_]{0,31}$"];
+  // Unique in its graph, ^[a-z][a-z0-9_]{0,31}$: "ev", "find", "notify". A ref is {{ find.record }}.
+  string id = 1;
   // A registered node type: "spacesheep.record.find".
   string type = 2;
   // Inputs typed in. An input that is also wired takes the wire's value; a text value's {{ node.port }} refs are
@@ -78,7 +76,8 @@ message GraphPortRef {
 // A value the run keeps. One wire into its set port at most: two paths that both set it meet at a Join first, and a
 // set inside a For each is a save error (set it from a Collect).
 message GraphStateField {
-  string name = 1[a-z0-9_]{0,31}$"];
+  // ^[a-z][a-z0-9_]{0,31}$
+  string name = 1;
   // A port type: "text", "number", "list<record>".
   string type = 2;
   google.protobuf.Value default = 3;
@@ -110,6 +109,10 @@ message NodeType {
   repeated GraphWaitSpec may_wait = 5;
   // "When a pull request is merged", for the menu.
   string title = 6;
+  // Longest one attempt may take, unless the node sets its own. Unset: 60s.
+  google.protobuf.Duration timeout = 7;
+  // The type's version: a run resumed after its code changed sees another version in its journal.
+  string version = 8;
 }
 
 enum NodeKind {

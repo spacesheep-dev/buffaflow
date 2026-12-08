@@ -1,0 +1,129 @@
+// The library's own UI: workflows kept as files, node types, graph checks, settings. Served by the dev server and
+// by any host that keeps graphs. The Worker doesn't serve it: Spacesheep owns graphs there.
+syntax = "proto3";
+
+package graphengine.v1;
+
+import "google/protobuf/timestamp.proto";
+import "graphengine/v1/common.proto";
+import "graphengine/v1/graph.proto";
+
+service LibraryService {
+  // Every node type, flow types included.
+  rpc ListAllNodeTypes(ListAllNodeTypesRequest) returns (ListAllNodeTypesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saved even with problems; the answer lists them.
+  rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // Every problem, not only the first.
+  rpc CheckGraph(CheckGraphRequest) returns (CheckGraphResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Read-only, from the host's config. Never a secret: no OTLP headers.
+  rpc GetSettings(GetSettingsRequest) returns (GetSettingsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message ListAllNodeTypesRequest {}
+
+message ListAllNodeTypesResponse {
+  repeated NodeType types = 1;
+}
+
+message ListWorkflowsRequest {
+  string scope = 1;
+}
+
+message ListWorkflowsResponse {
+  repeated WorkflowSummary workflows = 1;
+}
+
+message WorkflowSummary {
+  string id = 1;
+  string name = 2;
+  uint32 nodes = 3;
+  google.protobuf.Timestamp updated_at = 4;
+  // Its newest run, when the host knows it.
+  LastRun last_run = 5;
+}
+
+message LastRun {
+  string run = 1;
+  RunStatus status = 2;
+  google.protobuf.Timestamp started_at = 3;
+}
+
+message GetWorkflowRequest {
+  // ^[a-z0-9][a-z0-9_-]{0,63}$
+  string id = 1;
+}
+
+message GetWorkflowResponse {
+  string id = 1;
+  Graph graph = 2;
+  google.protobuf.Timestamp updated_at = 3;
+}
+
+message SaveWorkflowRequest {
+  string id = 1;
+  Graph graph = 2;
+}
+
+message SaveWorkflowResponse {
+  string id = 1;
+  google.protobuf.Timestamp updated_at = 2;
+  repeated GraphProblem problems = 3;
+}
+
+message CheckGraphRequest {
+  Graph graph = 1;
+}
+
+message CheckGraphResponse {
+  repeated GraphProblem problems = 1;
+}
+
+// One thing wrong with a graph.
+message GraphProblem {
+  string node = 1;
+  string port = 2;
+  // "from.port->to.port"
+  string wire = 3;
+  string message = 4;
+  GraphProblemSeverity severity = 5;
+}
+
+enum GraphProblemSeverity {
+  GRAPH_PROBLEM_SEVERITY_UNSPECIFIED = 0;
+  GRAPH_PROBLEM_SEVERITY_ERROR = 1;
+  GRAPH_PROBLEM_SEVERITY_WARNING = 2;
+}
+
+message GetSettingsRequest {}
+
+message GetSettingsResponse {
+  // By node type, "*" for every type, per scope.
+  map<string, Limit> limits = 1;
+  TelemetrySettings telemetry = 2;
+}
+
+message Limit {
+  // Steps of this type running at once. 0: no limit.
+  uint32 concurrent = 1;
+  // Starts a minute. 0: no limit.
+  uint32 per_minute = 2;
+}
+
+message TelemetrySettings {
+  string endpoint = 1;
+  string service = 2;
+}

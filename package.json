@@ -13,9 +13,12 @@
     "bench": "node bench/run.ts",
     "bench:worker": "node bench/worker.ts",
     "graph-engine": "node packages/cli/bin/graph-engine.ts",
-    "bench:telemetry": "node bench/telemetry.ts"
+    "bench:telemetry": "node bench/telemetry.ts",
+    "proto": "buf lint && buf generate"
   },
   "devDependencies": {
+    "@bufbuild/buf": "^1.76.0",
+    "@bufbuild/protoc-gen-es": "^2.17.0",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/sdk-metrics": "^3.1.2",
     "@opentelemetry/sdk-trace": "^3.1.2",

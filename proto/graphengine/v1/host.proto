@@ -1,0 +1,88 @@
+// What the engine calls on its host (Spacesheep, the CLI's stand-ins, a test): run one node, cancel a job, list
+// node types. The host serves it with Connect; in Cloudflare the engine reaches it through a service binding.
+syntax = "proto3";
+
+package graphengine.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "graphengine/v1/common.proto";
+import "graphengine/v1/graph.proto";
+
+service HostService {
+  // Runs one node that isn't a flow node. Must be safe to call again with the same key: it is, after a crash or a
+  // deploy.
+  rpc RunStep(RunStepRequest) returns (RunStepResponse);
+  // Asked on cancel for every step parked on a job. Best effort; the engine records that it asked.
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+  // The registry. A graph naming a type not listed fails at start.
+  rpc ListNodeTypes(ListNodeTypesRequest) returns (ListNodeTypesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message RunStepRequest {
+  string run = 1;
+  string step = 2;
+  GraphNode node = 3;
+  // Every data input, resolved: wired values, typed values, defaults.
+  map<string, google.protobuf.Value> input = 4;
+  // Idempotency key "<run>/<step>": the same on every attempt and every replay of this step.
+  string key = 5;
+  // From 1.
+  uint32 attempt = 6;
+  // The host should give up by then.
+  google.protobuf.Timestamp deadline = 7;
+  string scope = 8;
+  // Opaque: who the run acts as, as the caller gave it at start.
+  google.protobuf.Value actor = 9;
+  // Set when a step that answered wait runs again: the signal that woke it, or its deadline passing. The host turns
+  // it into outputs and a port (an answer "approve" -> port "yes"). A wait on time never comes back here.
+  oneof resume {
+    Signal signal = 10;
+    google.protobuf.Empty timed_out = 11;
+  }
+  // This step's span, so the host's own spans join the run's trace.
+  TraceContext trace = 12;
+}
+
+message RunStepResponse {
+  oneof result {
+    StepDoneResult done = 1;
+    // Park the step until a signal matches or the deadline passes.
+    WaitSpec wait = 2;
+    StepFailedResult failed = 3;
+  }
+}
+
+message StepDoneResult {
+  map<string, google.protobuf.Value> outputs = 1;
+  // The execution output to follow. Empty: "then".
+  string port = 2;
+}
+
+message StepFailedResult {
+  string message = 1;
+  // False skips the remaining retries. Unset: true.
+  optional bool retryable = 2;
+  // The side effect may have happened (a send timed out). The engine never retries it: it parks the step on an
+  // answer, a Signal "answer" with payload {decision: "retry" | "skip" | "fail"}, so a person decides.
+  bool unknown_outcome = 3;
+}
+
+message CancelJobRequest {
+  string run = 1;
+  string step = 2;
+  string job = 3;
+  string key = 4;
+}
+
+message CancelJobResponse {}
+
+message ListNodeTypesRequest {}
+
+message ListNodeTypesResponse {
+  // Flow types are built into the engine and not listed here.
+  repeated NodeType types = 1;
+}

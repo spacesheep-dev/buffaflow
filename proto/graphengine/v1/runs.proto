@@ -1,0 +1,232 @@
+// The engine's calls: start, signal and change runs, and read them. Served with Connect by the Worker (Spacesheep
+// calls it through a service binding, `fetch` as the transport) and by the local dev server.
+//
+// Errors are Connect codes: invalid_argument (a bad request), not_found, aborted (a journal conflict: try again),
+// permission_denied (dev: not a local origin), resource_exhausted (a body over its limit, or too many watchers),
+// internal. Limits: docs/semantics.md section 10.
+syntax = "proto3";
+
+package graphengine.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "graphengine/v1/common.proto";
+import "graphengine/v1/graph.proto";
+import "graphengine/v1/journal.proto";
+
+service EngineService {
+  // Starts a run, or opens the run already holding this start key in this scope.
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc SendSignal(SendSignalRequest) returns (SendSignalResponse);
+  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+  // Replays the journal and carries on: the timer fired, or a process restarted. Safe to call any time.
+  rpc WakeRun(WakeRunRequest) returns (WakeRunResponse);
+  // Runs the failed step again, from attempt 1.
+  rpc RetryStep(RetryStepRequest) returns (RetryStepResponse);
+  // Runs the graph again from this node: its steps and every step after them.
+  rpc ResetToNode(ResetToNodeRequest) returns (ResetToNodeResponse);
+
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetRun(GetRunRequest) returns (GetRunResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // One page in seq order, at most 5,000 entries. Page on with the last seq until a page comes back empty.
+  rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // An entry's input or outputs, blobs resolved, secrets removed.
+  rpc GetPayload(GetPayloadRequest) returns (GetPayloadResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Every entry after after_seq, then each new one as it is written. Every 15 s with nothing new, a message with no
+  // entry keeps the stream open: skip it. A reader that reads nothing for two of those is closed; reconnect from
+  // its last seq.
+  rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // The journal as format 1 JSON lines, the first {"format":1,"run":...}, a page of lines a message.
+  rpc ExportJournal(ExportJournalRequest) returns (stream ExportJournalResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message StartRunRequest {
+  // The space the run belongs to: limits and access are per scope.
+  string scope = 1;
+  // The graph's id in the caller's store, for the runs list.
+  string workflow = 2;
+  Graph graph = 3;
+  google.protobuf.Value input = 4;
+  // One run per start key per scope.
+  string start_key = 5;
+  // Opaque: who the run acts as. The engine only carries it to each step.
+  google.protobuf.Value actor = 6;
+  // The caller's trace context: the run's trace becomes its child.
+  TraceContext trace = 7;
+}
+
+message StartRunResponse {
+  string run = 1;
+  // True when the start key already held a run: that run, unchanged.
+  bool existing = 2;
+}
+
+message SendSignalRequest {
+  string run = 1;
+  Signal signal = 2;
+}
+
+message SendSignalResponse {}
+
+message CancelRunRequest {
+  string run = 1;
+  string reason = 2;
+  google.protobuf.Value actor = 3;
+}
+
+message CancelRunResponse {}
+
+message WakeRunRequest {
+  string run = 1;
+}
+
+message WakeRunResponse {}
+
+message RetryStepRequest {
+  string run = 1;
+  string step = 2;
+  google.protobuf.Value actor = 3;
+}
+
+message RetryStepResponse {}
+
+message ResetToNodeRequest {
+  string run = 1;
+  string node = 2;
+  google.protobuf.Value actor = 3;
+}
+
+message ResetToNodeResponse {}
+
+message ListRunsRequest {
+  string scope = 1;
+  string workflow = 2;
+  // Any of these; empty: all.
+  repeated RunStatus status = 3;
+  // Runs started before this, newest first.
+  google.protobuf.Timestamp before = 4;
+  // Default 50, at most 500.
+  int32 limit = 5;
+  // From the last page.
+  string cursor = 6;
+  // Failed runs first, then the rest newest first.
+  bool failed_first = 7;
+}
+
+message ListRunsResponse {
+  repeated RunIndexRow runs = 1;
+  // Empty on the last page.
+  string cursor = 2;
+}
+
+// One row per run, kept up to date after each append. The runs list reads only these.
+message RunIndexRow {
+  string run = 1;
+  string scope = 2;
+  string workflow = 3;
+  string graph_version = 4;
+  RunStatus status = 5;
+  google.protobuf.Timestamp started_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp ended_at = 8;
+  // The step that failed, or what the run waits on.
+  string summary = 9;
+  // Steps done.
+  uint32 steps = 10;
+}
+
+message GetRunRequest {
+  string run = 1;
+}
+
+message GetRunResponse {
+  RunView run = 1;
+}
+
+message RunView {
+  RunIndexRow index = 1;
+  Graph graph = 2;
+  google.protobuf.Value input = 3;
+  // In start order; a node that never ran appears once, not run.
+  repeated StepView steps = 4;
+  map<string, google.protobuf.Value> outputs = 5;
+  uint32 last_seq = 6;
+}
+
+message StepView {
+  string step = 1;
+  string node = 2;
+  StepStatus status = 3;
+  uint32 attempts = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp ended_at = 6;
+  // Its step_started entry and its last entry, for GetPayload.
+  uint32 first_seq = 7;
+  uint32 last_seq = 8;
+  WaitSpec waiting_on = 9;
+  google.protobuf.Timestamp deadline = 10;
+  string error = 11;
+}
+
+enum StepStatus {
+  STEP_STATUS_UNSPECIFIED = 0;
+  STEP_STATUS_NOT_RUN = 1;
+  STEP_STATUS_RUNNING = 2;
+  STEP_STATUS_WAITING = 3;
+  STEP_STATUS_DONE = 4;
+  STEP_STATUS_FAILED = 5;
+  STEP_STATUS_TIMED_OUT = 6;
+  STEP_STATUS_CANCELLED = 7;
+  STEP_STATUS_SKIPPED = 8;
+}
+
+message ListRunEventsRequest {
+  string run = 1;
+  uint32 after_seq = 2;
+  // Default and most: 5,000.
+  uint32 limit = 3;
+}
+
+message ListRunEventsResponse {
+  repeated JournalEntry events = 1;
+}
+
+message GetPayloadRequest {
+  string run = 1;
+  uint32 seq = 2;
+}
+
+message GetPayloadResponse {
+  google.protobuf.Value payload = 1;
+}
+
+message WatchRunRequest {
+  string run = 1;
+  uint32 after_seq = 2;
+}
+
+message WatchRunResponse {
+  // Unset on a keep-alive.
+  JournalEntry entry = 1;
+}
+
+message ExportJournalRequest {
+  string run = 1;
+}
+
+message ExportJournalResponse {
+  // Whole lines, each ending in "\n".
+  string lines = 1;
+}

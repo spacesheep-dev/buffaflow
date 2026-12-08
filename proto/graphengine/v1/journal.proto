@@ -1,0 +1,144 @@
+// The journal: everything that happened in a run, in order. A run's state is a fold over its entries.
+// The API gives entries as these messages. Stores keep journal format 1 (one JSON object per entry, `type` naming
+// it: docs/semantics.md), which maps one to one onto JournalEntry.
+syntax = "proto3";
+
+package graphengine.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "graphengine/v1/common.proto";
+import "graphengine/v1/graph.proto";
+
+message JournalEntry {
+  // 1, 2, 3… per run, no gaps.
+  uint32 seq = 1;
+  google.protobuf.Timestamp at = 2;
+  oneof entry {
+    RunStarted run_started = 10;
+    StepStarted step_started = 11;
+    StepDone step_done = 12;
+    StepWaiting step_waiting = 13;
+    StepFailed step_failed = 14;
+    SignalReceived signal_received = 15;
+    SignalTaken signal_taken = 16;
+    StepTimedOut step_timed_out = 17;
+    JobCancelRequested job_cancel_requested = 18;
+    StepReset step_reset = 19;
+    StateSet state_set = 20;
+    RunEnded run_ended = 21;
+  }
+}
+
+// Always the first entry.
+message RunStarted {
+  // The journal format: a reader refuses a newer one.
+  uint32 format = 1;
+  string run = 2;
+  string scope = 3;
+  // The start call's workflow id, so the run's index row can be rebuilt from the journal alone.
+  string workflow = 4;
+  TraceContext trace = 5;
+  // Pinned: the whole graph, not a reference.
+  Graph graph = 6;
+  Payload input = 7;
+  string start_key = 8;
+  // Opaque: who the run acts as, sealed by the caller. The engine only carries it.
+  google.protobuf.Value actor = 9;
+  // Node type name to version, as seen at start.
+  map<string, string> node_types = 10;
+}
+
+message StepStarted {
+  // The node id, plus the For each path inside one: "send[3].fmt[0]".
+  string step = 1;
+  string node = 2;
+  Payload input = 3;
+  // "<run>/<step>": the same on every attempt and replay.
+  string key = 4;
+  uint32 attempt = 5;
+}
+
+message StepDone {
+  string step = 1;
+  Payload outputs = 2;
+  // The execution output taken.
+  string port = 3;
+  // The steps this makes ready, written in the same append.
+  repeated string next = 4;
+}
+
+message StepWaiting {
+  string step = 1;
+  WaitSpec wait = 2;
+  // Unset: no deadline.
+  google.protobuf.Timestamp deadline = 3;
+}
+
+message StepFailed {
+  string step = 1;
+  uint32 attempt = 2;
+  string message = 3;
+  // What happens next.
+  oneof then {
+    // Another attempt at this time.
+    google.protobuf.Timestamp retry_at = 4;
+    // The node's "failed" port is followed.
+    FailedPort failed_port = 5;
+    // A person decides: retry, skip or fail (an unknown outcome).
+    google.protobuf.Empty ask = 6;
+    google.protobuf.Empty run_fails = 7;
+  }
+}
+
+message FailedPort {
+  repeated string next = 1;
+}
+
+message SignalReceived {
+  Signal signal = 1;
+}
+
+message SignalTaken {
+  string signal_id = 1;
+  string step = 2;
+}
+
+message StepTimedOut {
+  string step = 1;
+  // "timeout", or empty when the node has no timeout port (the step fails).
+  string port = 2;
+  repeated string next = 3;
+}
+
+message JobCancelRequested {
+  string step = 1;
+  string job = 2;
+}
+
+message StepReset {
+  string step = 1;
+  StepResetBy by = 2;
+  google.protobuf.Value actor = 3;
+}
+
+enum StepResetBy {
+  STEP_RESET_BY_UNSPECIFIED = 0;
+  STEP_RESET_BY_RETRY = 1;
+  STEP_RESET_BY_RESET = 2;
+}
+
+message StateSet {
+  string field = 1;
+  Payload value = 2;
+}
+
+message RunEnded {
+  // Done, failed or cancelled.
+  RunStatus status = 1;
+  // Why it failed, for code: "journal_full", "items_too_big", "too_many_items", "graph_invalid", "step_failed".
+  string code = 2;
+  string reason = 3;
+  map<string, google.protobuf.Value> outputs = 4;
+}
