@@ -4,6 +4,7 @@
 import { testNodeTypes, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import focusCss from "../focus.css?inline";
 import styles from "../styles.css?inline";
 import { demoGraph, demoStates, demoTypes, gridGraph } from "./fixtures.ts";
 import { GraphCanvas, graphCss, putWorkflow, type GraphMode } from "./index.ts";
@@ -100,7 +101,8 @@ function Demo() {
 }
 
 const style = document.createElement("style");
-style.textContent = styles.replace(":host{", "#app{") + graphCss;
+// as the app has them: styles.css, then the Focus tokens, then the canvas
+style.textContent = styles.replace(":host{", "#app{") + focusCss + graphCss;
 document.head.append(style);
 if (theme === "dark") document.body.style.background = "#1c2028";
 render(<Demo />, document.getElementById("app")!);

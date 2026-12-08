@@ -149,7 +149,7 @@ await check("axe finds nothing on any page, light and dark, wide and phone", asy
       ? ([
           ["workflows", "#/workflows", async () => {}],
           ["workflow", `#/workflows/${encodeURIComponent(wf)}`, async () => void (await until("the graph", async () => (await count(".gn")) > 0))],
-          ["start", `#/workflows/${encodeURIComponent(wf)}/start`, async () => void (await until("the form", async () => (await count(".dialog")) > 0))],
+          ["start", `#/workflows/${encodeURIComponent(wf)}/start`, async () => void (await until("the form", async () => (await count(".st-form")) > 0))],
         ] as Array<[string, string, () => Promise<void>]>)
       : []),
     ["waiting", "#/waiting", async () => void (await until("cards", async () => (await count(".ap-ask")) > 0))],
@@ -244,45 +244,48 @@ await libCheck("Workflows lists every workflow the engine has", async () => {
   const want = (await eng.workflows())?.length ?? 0;
   if (!want) throw new Error("the engine has no workflows: copy scripts/real/*.json into its workflows folder");
   await go("#/workflows");
-  await until(`${want} rows`, async () => (await count(".wf-tbl a.tr")) === want);
+  await until(`${want} cards`, async () => (await count(".ap-wfs .ap-wf")) === want);
 });
 
-await libCheck("a workflow's page draws every node of its graph", async () => {
+await libCheck("a workflow opens in the editor with every node of its graph; a click opens the picked step", async () => {
   const g = (await eng.workflow(wf))!;
   await go(`#/workflows/${encodeURIComponent(wf)}`);
   await until(`${g.graph.nodes.length} nodes`, async () => (await count(".gn")) === g.graph.nodes.length);
   await q(".gn").first().click();
-  await until("the node's detail", async () => (await text(".side h2")).length > 0);
+  await until("the step's panel", async () => (await text(".gc-side h2")).length > 0);
+});
+
+await libCheck("the editor: a node type dragged onto the graph lands there, ⌘S saves it, and Delete and ⌘S take it off again", async () => {
+  const before = (await eng.workflow(wf))!.graph.nodes.length;
+  await go(`#/workflows/${encodeURIComponent(wf)}`);
+  await until("the graph", async () => (await count(".gn[data-node]")) === before);
+  await q(".ed-type").filter({ hasText: /^flow\.wait$/ }).first().dragTo(q(".gc"), { targetPosition: { x: 260, y: 220 } });
+  await until("a new node", async () => (await count(".gn[data-node]")) === before + 1);
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+s`);
+  await until("saved", async () => (await eng.workflow(wf))!.graph.nodes.length === before + 1, 10000);
+  await page.keyboard.press("Delete");
+  await until("the node gone", async () => (await count(".gn[data-node]")) === before);
+  await page.keyboard.press(`${mod}+s`);
+  await until("saved again", async () => (await eng.workflow(wf))!.graph.nodes.length === before, 10000);
 });
 
 let started = "";
-await libCheck("Start a run, keyboard only: focus stays in the form, Esc closes it, Enter starts the run", async () => {
+await libCheck("Start a run, keyboard only: its screen takes focus to the first input, Esc goes back, Enter starts the run", async () => {
   await go(`#/workflows/${encodeURIComponent(wf)}`);
-  await tabTo("a.btn.primary", undefined, "Start a run");
+  await tabTo("a.k-btn", undefined, "Start a run");
   await page.keyboard.press("Enter");
-  await until("the form", async () => (await count(".dialog")) === 1);
-  if (!(await focusIs("*", ".dialog"))) throw new Error("focus didn't move into the form");
-  const seen: string[] = [];
-  for (const k of [...Array(14).fill("Tab"), ...Array(5).fill("Shift+Tab")]) {
-    await page.keyboard.press(k);
-    const at = await page.evaluate(() => {
-      let el = document.activeElement as HTMLElement | null;
-      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
-      return `${el?.tagName.toLowerCase()}${el?.className ? "." + String(el.className).split(" ").join(".") : ""}`;
-    });
-    seen.push(at);
-    if (!(await focusIs("*", ".dialog"))) throw new Error(`${k} took focus out of the form, to ${at} (after ${seen.slice(-4, -1).join(" → ")})`);
-  }
+  await until("the form", async () => (await count(".st-form")) === 1);
+  await until("focus in the form", async () => focusIs("*", ".st-form"));
   await page.keyboard.press("Escape");
-  await until("the form to close", async () => (await count(".dialog")) === 0);
-  if (!(await focusIs("a.btn.primary", undefined, "Start a run"))) throw new Error("focus didn't go back to Start a run");
-  await page.keyboard.press("Enter");
-  await until("the form", async () => (await count(".dialog")) === 1);
+  await until("the editor again", async () => (await count(".st-form")) === 0 && !/\/start/.test(page.url()));
+  await page.goto(`${base}/?theme=light#/workflows/${encodeURIComponent(wf)}/start`);
+  await until("the form", async () => (await count(".st-form")) === 1);
   const key = `smoke-${Date.now().toString(36)}`;
-  await tabTo(".keyrow input", ".dialog");
+  await tabTo(".st-key input", ".st-form");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
   await page.keyboard.type(key);
-  await tabTo(".btn.primary", ".dialog");
+  await tabTo("button.k-btn[type=submit]", ".st-form");
   await page.keyboard.press("Enter");
   await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
   started = decodeURIComponent(page.url().split("#/runs/")[1]!);
@@ -297,9 +300,9 @@ await libCheck("the same start key opens the first run, not a second", async () 
   const key = `smoke-again-${Date.now().toString(36)}`;
   for (let i = 0; i < 2; i++) {
     await go(`#/workflows/${encodeURIComponent(wf)}/start`);
-    await until("the form", async () => (await count(".dialog")) === 1);
-    await q(".dialog .keyrow input").fill(key);
-    await q(".dialog .btn.primary").click();
+    await until("the form", async () => (await count(".st-form")) === 1);
+    await q(".st-form .st-key input").fill(key);
+    await q(".st-form button[type=submit]").click();
     await until("the run's page", async () => /#\/runs\/./.test(page.url()), 10000);
   }
   const after = (await eng.runs({ workflow: wf, limit: 500 })).length;

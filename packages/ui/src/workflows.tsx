@@ -1,11 +1,11 @@
-// Workflows: the list, one workflow's page with its graph (read-only), and the form that starts a run of it.
-import type { GraphNode, Json, NodeTypeInfo, PortSpec, RunIndexRow, WorkflowSummary } from "@buffaflow/core";
+// Workflows (every-view screens 4, 5, 6): the list as cards, one workflow in the editor, and the screen that starts a run of it.
+import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphNode, type Json, type NodeTypeInfo, type PortSpec, type RunIndexRow, type RunStatus, type WorkflowSummary } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { deepActive, focusables, trapTab, useFocusTrap } from "./focus.ts";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
-import { GraphCanvas } from "./graph-view.ts";
+import { GraphCanvas, NODE_TYPE_DRAG } from "./graph-view.ts";
+import { typeTitle } from "./graph/model.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
-import { fmtAge, fmtWhen, railTime, shortRun, STATUS_LABEL, stateClass } from "./model.ts";
+import { fmtWhen } from "./model.ts";
 
 export interface PageProps {
   client: Client;
@@ -19,10 +19,61 @@ const nameOf = (w: { id: string; name?: string }) => w.name || w.id;
 
 // ---------- the list ----------
 
-export function WorkflowsPage(p: PageProps) {
+/** A run's status as the design's pills say it. */
+const PILL: Record<RunStatus, [string, string]> = {
+  done: ["pill-done", "Done"],
+  failed: ["pill-bad", "Failed"],
+  waiting: ["pill-wait", "Waiting on you"],
+  running: ["pill-run", "Running"],
+  cancelled: ["pill-cancel", "Cancelled"],
+};
+
+/** "v3" and 3 both read v3; after "Version", just 3. */
+const verName = (v: unknown, bare = false) => { const t = String(v ?? "").replace(/^v/i, ""); return bare ? t : `v${t}`; };
+
+const stepName = (n: GraphNode) => n.label || typeTitle(n.type);
+
+/**
+ * The card's line for its trigger, read as a sentence: "Starts every morning", "Starts Monday 08:00", and for an
+ * event "Starts on PR merged".
+ */
+export const startsLine = (n: GraphNode): string => {
+  const s = stepName(n);
+  if (/^(every|each|daily|hourly|weekly|nightly|monthly)\b/i.test(s)) return `Starts ${s[0]!.toLowerCase()}${s.slice(1)}`;
+  if (/^((mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\d)/i.test(s)) return `Starts ${s}`;
+  return `Starts on ${s}`;
+};
+
+/**
+ * A graph's steps in the order a run meets them: from its event (or whatever nothing leads to), along its wires,
+ * then any left over. The list's strip, and the trigger's name.
+ */
+export function stepOrder(graph: Graph, types: NodeTypeInfo[]): { trigger?: GraphNode; steps: GraphNode[] } {
+  const kind = new Map(types.map((t) => [t.name, t.kind]));
+  const nodes = graph.nodes.filter((n) => n.id !== "state");
+  const into = new Set(graph.wires.map((w) => w.to?.node));
+  const next = new Map<string, string[]>();
+  for (const w of graph.wires) next.set(w.from?.node, [...(next.get(w.from?.node) ?? []), w.to?.node]);
+  const trigger = nodes.find((n) => kind.get(n.type) === "event") ?? nodes.find((n) => !into.has(n.id));
+  const seen = new Set<string>();
+  const queue = trigger ? [trigger.id] : [];
+  for (let i = 0; i < queue.length; i++) for (const t of next.get(queue[i]!) ?? []) if (!queue.includes(t)) queue.push(t);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const steps = [...queue, ...nodes.map((n) => n.id)].filter((id) => byId.has(id) && !seen.has(id) && seen.add(id)).map((id) => byId.get(id)!);
+  return { ...(trigger ? { trigger } : {}), steps };
+}
+
+export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]> }) {
   const { client } = p;
   const now = useNow(30_000);
   const list = useLoad(client, "workflows", () => client.listWorkflows());
+  // each workflow's graph, for its trigger and its strip of steps: the first 24, once a minute
+  const ids = (list.data ?? []).slice(0, 24).map((w) => w.id).join("|");
+  const graphs = useLoad(client, `workflow-graphs:${ids}`, async () => {
+    const all = await Promise.all(ids.split("|").filter(Boolean).map((id) => client.getWorkflow(id).catch(() => undefined)));
+    return Object.fromEntries(all.filter((w): w is WorkflowDetail => !!w).map((w) => [w.id, w.graph]));
+  }, 60_000);
+  const types = client.cached<NodeTypeInfo[]>("node-types")?.data ?? p.types?.data ?? [];
   const [q, setQ] = useState("");
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -30,299 +81,277 @@ export function WorkflowsPage(p: PageProps) {
       .filter((w) => !words || `${w.name ?? ""} ${w.id}`.toLowerCase().includes(words))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [list.data, q]);
-  const [sel, setSel] = useState(0);
-  const onKey = (e: KeyboardEvent) => {
-    const t = e.composedPath()[0] as HTMLElement | undefined;
-    if (t?.tagName === "INPUT" && e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
-    if (e.key === "ArrowDown" || e.key === "j") setSel((i) => Math.min(i + 1, shown.length - 1));
-    else if (e.key === "ArrowUp" || e.key === "k") setSel((i) => Math.max(i - 1, 0));
-    else if (e.key === "Enter" && shown[sel]) p.go(`#/workflows/${encodeURIComponent(shown[sel]!.id)}`);
-    else return;
-    e.preventDefault();
-  };
 
   return (
-    <Page
-      theme={p.theme}
-      phone={p.phone}
-      crumbs={[{ label: "Workflows" }]}
-      loads={[list as Loaded<unknown>]}
-      keys={[
-        ["↑↓", "workflows"],
-        ["⏎", "open"],
-      ]}
-      onKey={onKey}
-      tools={
-        <label class="search">
-          ⌕
-          <input value={q} placeholder="Find a workflow" onInput={(e) => setQ((e.target as HTMLInputElement).value)} aria-label="Find a workflow" />
-        </label>
-      }
-    >
-      <div class="sheet">
-        <div class="sheet-head">
-          <h1>Workflows</h1>
-          {list.data && <span class="count">{list.data.length}</span>}
-        </div>
-        <Stale load={list} />
-        <Pending load={list} what="workflows" skeleton={<SkelRows cols={4} />} />
-        {list.data &&
-          (shown.length === 0 ? (
-            <div class="state">
-              <h3>{q ? "No workflows match" : "No workflows yet"}</h3>
-              <p>{q ? `Nothing is called “${q}”.` : "Save a graph as JSON in the workflows folder (buffaflow dev --workflows <dir>) and it shows here."}</p>
-              {q && (
-                <button class="btn" onClick={() => setQ("")}>
-                  Show all
-                </button>
-              )}
-            </div>
-          ) : (
-            <div class="tbl wf-tbl" aria-label="Workflows">
-              <div class="tr th" aria-hidden="true">
-                <span>Name</span>
-                <span class="num">Nodes</span>
-                <span>Last run</span>
-                <span>Updated</span>
-              </div>
-              {shown.map((w, i) => (
-                <a
-                  key={w.id}
-                  class={`tr${i === sel ? " sel" : ""}`}
-                  href={`#/workflows/${encodeURIComponent(w.id)}`}
-                  onFocus={() => setSel(i)}
-                >
-                  <span class="name">
-                    <b>{nameOf(w)}</b>
-                    {w.name && <span class="mono faint">{w.id}</span>}
-                  </span>
-                  <span class="num">
-                    {w.nodes}
-                    <span class="unit"> nodes</span>
-                  </span>
-                  <span>
-                    <LastRun w={w} now={now} />
-                  </span>
-                  <span class="subtle">
-                    <span class="unit">Updated </span>
-                    {fmtWhen(w.updatedAt, now)}
-                  </span>
-                </a>
-              ))}
-            </div>
-          ))}
+    <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows" }]} loads={[list as Loaded<unknown>]} keys={[["⇥", "workflows"], ["⏎", "open"]]}>
+      <div class="ap-head">
+        <h1>Workflows</h1>
+        {list.data && (
+          <p class="k-meta">
+            {list.data.length} {list.data.length === 1 ? "workflow" : "workflows"}
+          </p>
+        )}
       </div>
+      {(list.data?.length ?? 0) > 3 && (
+        <div class="ap-tools">
+          <input class="ap-search" type="search" value={q} placeholder="Find a workflow" aria-label="Find a workflow" onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+        </div>
+      )}
+      <Stale load={list} />
+      <Pending load={list} what="workflows" skeleton={<SkelRows cols={3} />} />
+      {list.data &&
+        (shown.length === 0 ? (
+          <div class="k-empty">
+            <h2>{q ? "No workflows match" : "No workflows yet"}</h2>
+            <p>{q ? `Nothing is called “${q}”.` : "A workflow is a graph of steps that runs by itself when its trigger fires. Save one as JSON in the workflows folder (buffaflow dev --workflows <dir>) and it shows here."}</p>
+            {q && (
+              <button class="k-btn line" onClick={() => setQ("")}>
+                Show all
+              </button>
+            )}
+          </div>
+        ) : (
+          <ol class="ap-wfs" aria-label="Workflows">
+            {shown.map((w) => (
+              <WorkflowCard key={w.id} w={w} graph={graphs.data?.[w.id]} types={types} now={now} />
+            ))}
+          </ol>
+        ))}
     </Page>
   );
 }
 
-function LastRun({ w, now }: { w: WorkflowSummary; now: number }) {
-  if (!w.lastRun) return <span class="faint">Never run</span>;
+function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Graph; types: NodeTypeInfo[]; now: number }) {
+  const order = useMemo(() => (graph ? stepOrder(graph, types) : undefined), [graph, types]);
+  const MAX = 7;
+  const strip = order?.steps.slice(0, order.steps.length > MAX ? MAX - 1 : MAX) ?? [];
+  const more = (order?.steps.length ?? 0) - strip.length;
   return (
-    <span class={`lastrun ${stateClass(w.lastRun.status)}`}>
-      <span class="dot" />
-      {STATUS_LABEL[w.lastRun.status]} <span class="subtle">· {fmtAge(w.lastRun.startedAt, now) === "now" ? "just now" : `${fmtAge(w.lastRun.startedAt, now)} ago`}</span>
-    </span>
+    <li class="ink ap-wf">
+      <div class="ap-wf-top">
+        <h2>
+          <a class="ap-link" href={`#/workflows/${encodeURIComponent(w.id)}`}>
+            {nameOf(w)}
+          </a>
+        </h2>
+        {w.name && <span class="mono k-meta">{w.id}</span>}
+      </div>
+      {order?.trigger && <p class="ap-trig">{startsLine(order.trigger)}</p>}
+      {strip.length > 0 && (
+        <ol class="ap-strip" aria-label="Steps">
+          {strip.map((n) => (
+            <li key={n.id}>{stepName(n)}</li>
+          ))}
+          {more > 0 && <li class="more">+{more} more</li>}
+        </ol>
+      )}
+      <p class="k-meta">
+        {w.nodes} {w.nodes === 1 ? "step" : "steps"}
+        {graph && <> · {verName(graph.version)}</>} · updated {fmtWhen(w.updatedAt, now)}
+      </p>
+      <p class="k-meta ap-last">
+        {w.lastRun ? (
+          <>
+            Last run {fmtWhen(w.lastRun.startedAt, now)} <span class={`pill ${PILL[w.lastRun.status][0]}`}>{PILL[w.lastRun.status][1]}</span>
+          </>
+        ) : (
+          "Never run"
+        )}
+      </p>
+    </li>
   );
 }
 
-// ---------- one workflow ----------
+// ---------- one workflow: the editor ----------
+
+/** The palette's groups, as the design names them. */
+const GROUPS: Array<[string, (t: NodeTypeInfo) => boolean]> = [
+  ["Triggers", (t) => t.kind === "event"],
+  ["Actions", (t) => t.kind !== "event" && t.kind !== "flow"],
+  ["Flow", (t) => t.kind === "flow"],
+];
 
 export function WorkflowPage(p: PageProps & { id: string; start: boolean; types: Loaded<NodeTypeInfo[]> }) {
   const { client, id } = p;
   const now = useNow(30_000);
   const wf = useLoad(client, `workflow:${id}`, () => client.getWorkflow(id), 30_000);
   const runs = useLoad(client, `workflow-runs:${id}`, () => client.listRunsOf(id), 15_000);
-  const [node, setNode] = useState<string | undefined>();
-  const g = wf.data?.graph;
-  const sel = g?.nodes.find((n) => n.id === node);
   const types = p.types.data ?? [];
   const missing = wf.error instanceof ApiError && wf.error.status === 404;
   const name = nameOf({ id, name: client.cached<WorkflowSummary[]>("workflows")?.data.find((w) => w.id === id)?.name });
 
+  // The canvas keeps its own history: it gets the graph once, and again only when the server's changes and ours
+  // hasn't (a refresh must never throw away an edit).
+  const [graph, setGraph] = useState<Graph | undefined>(wf.data?.graph);
+  const [edited, setEdited] = useState<Graph | undefined>();
+  const [saved, setSaved] = useState<{ at: number; graph?: Graph } | undefined>();
+  const dirty = !!edited && edited !== (saved?.graph ?? graph);
+  useEffect(() => {
+    if (wf.data && !dirty && wf.data.graph !== graph && (!saved || wf.data.updatedAt > saved.at)) setGraph(wf.data.graph);
+  }, [wf.data]);
+  const now_ = edited ?? graph;
+  const problems = useMemo(() => {
+    if (!now_) return [];
+    const lookup = new Map([...FLOW_NODE_TYPES, ...types].map((t) => [t.name, t]));
+    return checkGraph(now_, (n) => lookup.get(n));
+  }, [now_, types]);
+  const [said, setSaid] = useState("");
+
+  const save = async (g: Graph) => {
+    const back = await client.saveWorkflow(id, g);
+    setSaved({ at: Date.now(), graph: g });
+    setSaid(back.length ? `Saved, with ${back.length} ${back.length === 1 ? "problem" : "problems"} to fix` : "Saved");
+    return back;
+  };
+
   const onKey = (e: KeyboardEvent) => {
     const t = e.composedPath()[0] as HTMLElement | undefined;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") || p.start) return;
-    if (e.key === "s" && g) p.go(`#/workflows/${encodeURIComponent(id)}/start`);
-    else if (e.key === "Escape") node ? setNode(undefined) : p.go("#/workflows");
+    if ((t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) || p.start) return;
+    if (e.key === "s" && !e.metaKey && !e.ctrlKey && now_) p.go(`#/workflows/${encodeURIComponent(id)}/start`);
+    else if (e.key === "Escape" && (t?.tagName !== "DIV" || !t.closest?.(".gc"))) p.go("#/workflows");
     else return;
     e.preventDefault();
   };
 
+  if (p.start && !missing)
+    return (
+      <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows", href: "#/workflows" }, { label: name, href: `#/workflows/${encodeURIComponent(id)}` }, { label: "Start a run" }]} loads={[wf as Loaded<unknown>, p.types as Loaded<unknown>]} keys={[["⏎", "start"], ["Esc", "back"]]}>
+        {!wf.data ? (
+          <Pending load={wf} what="workflow" skeleton={<SkelRows n={3} cols={1} />} />
+        ) : (
+          <StartScreen
+            client={client}
+            wf={wf.data}
+            name={name}
+            types={types}
+            runs={runs.data}
+            now={now}
+            onClose={() => p.go(`#/workflows/${encodeURIComponent(id)}`)}
+            onStarted={(run, existing) => {
+              p.say(existing ? "That start key already started a run: opening it" : "Started a run");
+              p.go(`#/runs/${encodeURIComponent(run)}`);
+            }}
+          />
+        )}
+      </Page>
+    );
+
+  const wires = now_?.wires.length ?? 0;
+  const steps = now_?.nodes.length ?? 0;
   return (
-    <Page
-      theme={p.theme}
-      phone={p.phone}
-      crumbs={[{ label: "Workflows", href: "#/workflows" }, { label: name }]}
-      loads={[wf as Loaded<unknown>, p.types as Loaded<unknown>]}
-      keys={[
-        ["S", "start a run"],
-        ["Esc", "back"],
-      ]}
-      onKey={onKey}
-    >
+    <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows", href: "#/workflows" }, { label: name }]} loads={[wf as Loaded<unknown>, p.types as Loaded<unknown>]} keys={[["S", "start a run"], ["⌘S", "save"], ["Esc", "back"]]} onKey={onKey}>
       {missing ? (
-        <div class="state center">
-          <h3>No workflow “{id}”</h3>
+        <div class="k-empty">
+          <h2>No workflow “{id}”</h2>
           <p>It may have been renamed or removed from the workflows folder.</p>
-          <a class="btn" href="#/workflows">
+          <a class="k-btn line" href="#/workflows">
             All workflows
           </a>
         </div>
-      ) : !g ? (
+      ) : !now_ ? (
         <Pending load={wf} what="workflow" skeleton={<GraphSkeleton />} />
       ) : (
-        <div class="wfpage">
-          <div class="head">
-            <a class="btn ghost back" href="#/workflows" aria-label="Back to workflows">
-              ‹ Workflows
-            </a>
+        <>
+          <div class="ap-head ed-head">
             <h1>{name}</h1>
-            <span class="meta">
-              {name !== id && (
-                <>
-                  <span class="mono">{id}</span> ·{" "}
-                </>
-              )}
-              <b>{g.nodes.length}</b> nodes · version <span class="mono">{g.version}</span> · updated {fmtWhen(wf.data!.updatedAt, now)}
-            </span>
-            <div class="actions">
-              <a class="btn" href={`#/runs?workflow=${encodeURIComponent(id)}`}>
-                Runs
+            <p class="k-meta">
+              Version {verName(now_.version, true)}
+              {dirty ? " · unsaved changes" : ` · saved ${fmtWhen(saved?.at ?? wf.data?.updatedAt ?? 0, now)}`} · {steps} {steps === 1 ? "step" : "steps"}, {wires} {wires === 1 ? "wire" : "wires"}
+            </p>
+            <div class="btn-row">
+              <a class="k-btn line" href={`#/runs?workflow=${encodeURIComponent(id)}`}>
+                Runs{runs.data?.length ? <span class="ap-n">{runs.data.length}</span> : null}
               </a>
-              <a class="btn primary" href={`#/workflows/${encodeURIComponent(id)}/start`}>
-                Start a run <kbd>S</kbd>
+              <a class="k-btn" href={`#/workflows/${encodeURIComponent(id)}/start`}>
+                Start a run
               </a>
+              <p class="said" role="status">
+                {said}
+              </p>
             </div>
           </div>
           <Stale load={wf} />
-          <div class="wfbody">
-            <div class="canvas-wrap">
-              <GraphCanvas graph={g} types={types} mode="view" selected={node} onSelect={setNode} phone={p.phone} />
+          <div class={`ed${p.phone ? " ed-phone" : ""}`}>
+            <div class="ed-left">
+              {/* a plain line: the toolbar's problems button is the one that counts them and jumps to the first */}
+              <p class="ed-check">
+                Checked {steps} {steps === 1 ? "step" : "steps"} and {wires} {wires === 1 ? "wire" : "wires"}:{" "}
+                {problems.length ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"}` : "no problems"}
+              </p>
+              {p.phone ? (
+                <p class="ed-hint">Editing needs a wider screen: here the graph is to look at.</p>
+              ) : (
+                <Palette types={types} />
+              )}
             </div>
-            <aside class="side">
-              {sel ? <NodeDetail node={sel} type={types.find((t) => t.name === sel.type)} onClose={() => setNode(undefined)} /> : <RecentRuns runs={runs} now={now} id={id} />}
-            </aside>
+            <div class="ed-canvas">
+              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onChange={setEdited} onSave={save} />
+            </div>
           </div>
-        </div>
-      )}
-      {p.start && g && wf.data && (
-        <StartDialog
-          client={client}
-          wf={wf.data}
-          name={name}
-          types={types}
-          onClose={() => p.go(`#/workflows/${encodeURIComponent(id)}`)}
-          onStarted={(run, existing) => {
-            p.say(existing ? "That start key already started a run: opening it" : "Started a run");
-            p.go(`#/runs/${encodeURIComponent(run)}`);
-          }}
-        />
+          {!p.phone && <p class="ed-hint ed-foot">Click a step to open it · Drag from a port to wire it · Delete removes the picked step</p>}
+        </>
       )}
     </Page>
   );
 }
 
+/** The node types, to drag onto the graph. Enter or a click says how; the canvas's + Node adds one from the keyboard. */
+function Palette({ types }: { types: NodeTypeInfo[] }) {
+  const [said, setSaid] = useState("");
+  const all = useMemo(() => {
+    const seen = new Set<string>();
+    return [...types, ...FLOW_NODE_TYPES].filter((t) => !seen.has(t.name) && seen.add(t.name));
+  }, [types]);
+  return (
+    <div class="ed-pal-wrap">
+      <ol class="ed-pal" aria-label="Node types: drag one onto the graph">
+        {GROUPS.map(([group, has]) => {
+          const list = all.filter(has);
+          return list.length === 0 ? null : (
+            <li key={group}>
+              <span class="k-label">{group}</span>
+              <ul class="ed-types">
+                {list.map((t) => (
+                  <li key={t.name}>
+                    <button
+                      type="button"
+                      class="ed-type"
+                      draggable
+                      title={`${t.name}: drag onto the graph`}
+                      onDragStart={(e) => {
+                        e.dataTransfer!.setData(NODE_TYPE_DRAG, t.name);
+                        e.dataTransfer!.setData("text/plain", t.name);
+                        e.dataTransfer!.effectAllowed = "copy";
+                      }}
+                      onClick={() => setSaid(`Drag ${t.name} onto the graph to add it, or use + Node on the graph (N)`)}
+                    >
+                      {t.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          );
+        })}
+      </ol>
+      <p class="said" role="status">
+        {said}
+      </p>
+    </div>
+  );
+}
+
 function GraphSkeleton() {
   return (
-    <div class="wfpage">
-      <div class="head">
-        <div class="skel" style={{ width: "180px", height: "18px" }} />
-        <div class="skel" style={{ width: "240px" }} />
+    <div class="ed" aria-label="Loading">
+      <div class="ed-left">
+        <div class="skel" style={{ width: "140px", height: "18px" }} />
       </div>
-      <div class="wfbody">
-        <div class="canvas-wrap">
-          <div class="canvas">
-            {Array.from({ length: 4 }, (_, i) => (
-              <div key={i} class="gnode skel" style={{ left: `${24 + i * 268}px`, top: `${24 + (i % 2) * 40}px`, width: "196px", height: "96px", position: "absolute" }} />
-            ))}
-          </div>
-        </div>
-        <aside class="side" />
+      <div class="ed-canvas">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} class="skel" style={{ left: `${24 + i * 230}px`, top: `${24 + (i % 2) * 40}px`, width: "188px", height: "96px", position: "absolute" }} />
+        ))}
       </div>
-    </div>
-  );
-}
-
-function PortList({ ports, empty }: { ports: PortSpec[]; empty: string }) {
-  if (!ports.length) return <p class="faint">{empty}</p>;
-  return (
-    <ul class="ports">
-      {ports.map((x) => (
-        <li key={x.name}>
-          <span class={`pk${x.execution ? " exec" : ""}`} aria-label={x.execution ? "execution" : "data"} />
-          <span class="mono">{x.name}</span>
-          {x.type && <span class="ty">{x.type}</span>}
-          {x.required && <span class="req">required</span>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function NodeDetail({ node, type, onClose }: { node: GraphNode; type?: NodeTypeInfo; onClose: () => void }) {
-  return (
-    <div class="detail">
-      <div class="detail-head">
-        <h2>{node.label ?? node.id}</h2>
-        <button class="btn ghost" onClick={onClose} aria-label="Close">
-          ✕
-        </button>
-      </div>
-      <dl class="kv">
-        <dt>Id</dt>
-        <dd class="mono">{node.id}</dd>
-        <dt>Type</dt>
-        <dd class="mono">{node.type}</dd>
-        <dt>Kind</dt>
-        <dd>{type?.kind ?? <span class="faint">The host doesn't say</span>}</dd>
-        <dt>Timeout</dt>
-        <dd>{node.timeout ?? type?.timeout ?? "60s"}{!node.timeout && <span class="faint"> (type's)</span>}</dd>
-        <dt>Retries</dt>
-        <dd>{node.retry ? `${node.retry.maxAttempts} attempts, from ${node.retry.initialInterval ?? "1s"}` : <span class="faint">None</span>}</dd>
-      </dl>
-      {type && (
-        <>
-          <div class="section-label">Inputs</div>
-          <PortList ports={type.inputs} empty="No inputs." />
-          <div class="section-label">Outputs</div>
-          <PortList ports={type.outputs} empty="No outputs." />
-        </>
-      )}
-      {node.values && Object.keys(node.values).length > 0 && (
-        <>
-          <div class="section-label">Values</div>
-          <pre class="code">{JSON.stringify(node.values, null, 2)}</pre>
-        </>
-      )}
-    </div>
-  );
-}
-
-function RecentRuns({ runs, now, id }: { runs: Loaded<RunIndexRow[]>; now: number; id: string }) {
-  return (
-    <div class="detail">
-      <div class="section-label">Recent runs</div>
-      <Pending load={runs} what="runs" skeleton={<SkelRows n={4} cols={2} />} />
-      {runs.data && runs.data.length === 0 && <p class="subtle">No runs yet. Start one to see it here.</p>}
-      {runs.data && runs.data.length > 0 && (
-        <div class="mini">
-          {runs.data.slice(0, 8).map((r) => (
-            <a key={r.run} class={`r ${stateClass(r.status)}`} href={`#/runs/${encodeURIComponent(r.run)}`}>
-              <span class="dot" />
-              <span class="n">{STATUS_LABEL[r.status]}</span>
-              <span class="mono faint">{shortRun(r.run)}</span>
-              <span class="w">{railTime(r, now)}</span>
-            </a>
-          ))}
-          {runs.data.length > 8 && (
-            <a class="more" href={`#/runs?workflow=${encodeURIComponent(id)}`}>
-              All {runs.data.length} runs ›
-            </a>
-          )}
-        </div>
-      )}
-      <p class="faint hint">Click a node to see its ports and settings.</p>
     </div>
   );
 }
@@ -355,23 +384,19 @@ const toText = (v: Json | undefined, kind: Field["kind"]): string => (v === unde
 
 const newKey = () => `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: Client; wf: WorkflowDetail; name: string; types: NodeTypeInfo[]; onClose: () => void; onStarted: (run: string, existing: boolean) => void }) {
+function StartScreen({ client, wf, name, types, runs, now, onClose, onStarted }: { client: Client; wf: WorkflowDetail; name: string; types: NodeTypeInfo[]; runs?: RunIndexRow[]; now: number; onClose: () => void; onStarted: (run: string, existing: boolean) => void }) {
   const { event, fields } = useMemo(() => startFields(wf, types), [wf, types]);
   const [vals, setVals] = useState<Record<string, string>>(() =>
     Object.fromEntries((fields ?? []).map((f) => [f.port.name, toText(event?.values?.[f.port.name], f.kind)])),
   );
+  // node types that come after the screen opened swap its JSON box for fields: fill the new ones from the event
+  useEffect(() => setVals((v) => ({ ...Object.fromEntries((fields ?? []).map((f) => [f.port.name, toText(event?.values?.[f.port.name], f.kind)])), ...v })), [fields]);
   const [raw, setRaw] = useState("{}");
   const [key, setKey] = useState(newKey);
   const [bad, setBad] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  useFocusTrap(box, first);
-  // Node types that come after the form opened swap its JSON box for fields: focus goes with them.
-  useEffect(() => {
-    const el = box.current;
-    if (el && !el.contains(deepActive())) (first.current ?? focusables(el)[0])?.focus();
-  }, [fields]);
+  useLayoutEffect(() => first.current?.focus({ preventScroll: true }), [!!fields]);
 
   const input = (): Json => {
     if (!fields) {
@@ -401,52 +426,62 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
     return out;
   };
 
-  const submit = () => {
+  const submit = (e?: Event) => {
+    e?.preventDefault();
+    if (busy) return;
     let body: Json;
     try {
       body = input();
-    } catch (e) {
-      return setBad((e as Error).message);
+    } catch (err) {
+      return setBad((err as Error).message);
     }
     setBad(undefined);
     setBusy(true);
     client.startRun({ workflow: wf.id, graph: wf.graph, input: body, ...(key.trim() ? { startKey: key.trim() } : {}) }).then(
       (r) => onStarted(r.run, r.existing),
-      (e: Error) => {
+      (err: Error) => {
         setBusy(false);
-        setBad(e instanceof ApiError ? `${e.where} → ${e.status} ${e.code}: ${e.message}` : e.message);
+        setBad(err instanceof ApiError ? `${err.where} → ${err.status} ${err.code}: ${err.message}` : err.message);
       },
     );
   };
   const onKey = (e: KeyboardEvent) => {
-    e.stopPropagation();
-    trapTab(e, box.current);
-    if (e.key === "Escape") onClose();
-    else if (e.key === "Enter" && ((e.target as HTMLElement).tagName !== "TEXTAREA" || e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      submit();
-    }
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "Enter" && (e.target as HTMLElement).tagName === "TEXTAREA" && (e.metaKey || e.ctrlKey)) submit(e);
   };
 
+  let cliInput: Json = null;
+  try {
+    cliInput = input();
+  } catch {
+    cliInput = null;
+  }
+  const last = runs?.[0];
+  const steps = wf.graph.nodes.length;
   return (
-    <div class="scrim" onClick={onClose} onKeyDown={onKey}>
-      <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="start-title" ref={box} onClick={(e) => e.stopPropagation()}>
-        <h2 id="start-title">Start {name}</h2>
-        <p>
-          {event
-            ? `The run starts at ${event.label ?? event.id} with these values as its outputs.`
-            : "The host doesn't describe this graph's event node, so the input is JSON."}
+    <>
+      <div class="ap-head">
+        <h1>Start {name}</h1>
+        <p class="k-meta">
+          Version {verName(wf.graph.version, true)}
+          {event && <> · starts at {event.label || typeTitle(event.type)}</>} · {steps} {steps === 1 ? "step" : "steps"}
+          {last && <> · last started {fmtWhen(last.startedAt, now)}</>}
         </p>
+      </div>
+      <form class="ink st-form" onSubmit={submit} onKeyDown={onKey} aria-labelledby="start-inputs">
+        <h2 id="start-inputs">Inputs</h2>
+        {!event && <p class="st-pin">The host doesn't describe this graph's event node, so the input is JSON.</p>}
         {fields ? (
           fields.length === 0 ? (
-            <p class="faint">This workflow takes no input.</p>
+            <p class="st-pin">This workflow takes no input.</p>
           ) : (
             fields.map((f, i) => (
-              <label key={f.port.name}>
-                <span class="flabel">
-                  <span class="mono">{f.port.name}</span>
-                  <span class="ty">{f.port.type ?? "text"}</span>
-                  {f.port.required && <span class="req">required</span>}
+              <label key={f.port.name} class="ed-field">
+                <span class="k-label">
+                  <span class="mono">{f.port.name}</span> · {f.port.type ?? "text"}
+                  {f.port.required && " · Required"}
                 </span>
                 {f.kind === "bool" ? (
                   <select value={vals[f.port.name] || "false"} onChange={(e) => setVals((v) => ({ ...v, [f.port.name]: (e.target as HTMLSelectElement).value }))}>
@@ -454,16 +489,12 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
                     <option value="false">false</option>
                   </select>
                 ) : f.kind === "json" ? (
-                  <textarea
-                    ref={i === 0 ? first : undefined}
-                    value={vals[f.port.name]}
-                    placeholder="JSON"
-                    onInput={(e) => setVals((v) => ({ ...v, [f.port.name]: (e.target as HTMLTextAreaElement).value }))}
-                  />
+                  <textarea ref={i === 0 ? first : undefined} value={vals[f.port.name]} placeholder="JSON" onInput={(e) => setVals((v) => ({ ...v, [f.port.name]: (e.target as HTMLTextAreaElement).value }))} />
                 ) : (
                   <input
                     ref={i === 0 ? first : undefined}
                     inputMode={f.kind === "number" ? "decimal" : undefined}
+                    required={f.port.required}
                     value={vals[f.port.name]}
                     onInput={(e) => setVals((v) => ({ ...v, [f.port.name]: (e.target as HTMLInputElement).value }))}
                   />
@@ -472,35 +503,44 @@ function StartDialog({ client, wf, name, types, onClose, onStarted }: { client: 
             ))
           )
         ) : (
-          <label>
-            Input (JSON)
+          <label class="ed-field">
+            <span class="k-label">Input · JSON</span>
             <textarea ref={first} value={raw} onInput={(e) => setRaw((e.target as HTMLTextAreaElement).value)} />
           </label>
         )}
-        <label>
-          <span class="flabel">
-            Start key <span class="faint">Starting again with the same key opens the first run.</span>
-          </span>
-          <span class="keyrow">
-            <input class="mono" value={key} onInput={(e) => setKey((e.target as HTMLInputElement).value)} />
-            <button class="btn ghost" type="button" onClick={() => setKey(newKey())}>
+        <h2>Start key</h2>
+        <label class="ed-field">
+          <span class="k-label">Optional · the same key twice opens the first run</span>
+          <span class="st-key">
+            <input class="mono" name="key" value={key} onInput={(e) => setKey((e.target as HTMLInputElement).value)} />
+            <button class="k-btn quiet" type="button" onClick={() => setKey(newKey())}>
               New key
             </button>
           </span>
         </label>
-        {bad && <div class="errbox">{bad}</div>}
-        <div class="row">
-          <span class="hint">
-            <kbd>⏎</kbd> start · <kbd>Esc</kbd> close
-          </span>
-          <button class="btn" onClick={onClose}>
-            Close
-          </button>
-          <button class="btn primary" onClick={submit} disabled={busy}>
+        <p class="st-pin">The run keeps version {verName(wf.graph.version, true)} of the graph and its node types, even if you edit the workflow while it runs.</p>
+        {bad && (
+          <p class="st-bad" role="alert">
+            {bad}
+          </p>
+        )}
+        <div class="btn-row">
+          <button type="submit" class="k-btn" disabled={busy}>
             {busy ? "Starting…" : "Start run"}
           </button>
+          <a class="k-btn line" href={`#/workflows/${encodeURIComponent(wf.id)}`}>
+            Back to the editor
+          </a>
         </div>
-      </div>
-    </div>
+      </form>
+      <p class="st-cli">
+        From a terminal:{" "}
+        <code>
+          buffaflow run {wf.id}.json --remote {client.base || location.origin} --workflow {wf.id}
+          {cliInput && typeof cliInput === "object" && Object.keys(cliInput).length ? ` --input '${JSON.stringify(cliInput)}'` : ""}
+          {key.trim() ? ` --start-key ${key.trim()}` : ""}
+        </code>
+      </p>
+    </>
   );
 }

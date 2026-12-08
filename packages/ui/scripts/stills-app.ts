@@ -75,7 +75,7 @@ const failedRun = async () => {
 const PAGES: Array<[string, string]> = [
   ["runs-list", "#/runs"],
   ["workflows", "#/workflows"],
-  ["workflow", `#/workflows/${WF}`],
+  ["editor", `#/workflows/${WF}`],
   ["waiting", "#/waiting"],
   ["node-types", "#/node-types"],
   ["settings", "#/settings"],
@@ -95,13 +95,13 @@ for (const w of [1440, 390]) {
       await open(page, base, theme, hash);
       await shot(page, `${name}-${tag}`);
     }
-    if (want("workflow")) {
-      // a node picked: its ports and settings beside the graph
+    if (want("editor")) {
+      // a step picked: the canvas's panel opens beside it, with its settings and inputs (a phone only looks)
       await open(page, base, theme, `#/workflows/${WF}`);
-      await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
+      // a phone opens at the start and only looks: the tap is on a step in view (.gc clips, so nothing scrolls to one)
+      await page.locator("buffaflow-app .gn", { hasText: w > 600 ? "Summarise" : "Get PR" }).first().click();
       await page.waitForTimeout(200);
-      if (w < 600) await page.locator("buffaflow-app .side").scrollIntoViewIfNeeded();
-      await shot(page, `workflow-node-${tag}`);
+      await shot(page, `editor-node-${tag}`);
     }
     if (want("start")) {
       await open(page, base, theme, `#/workflows/${WF}/start`);
@@ -131,6 +131,39 @@ for (const w of [1440, 390]) {
         await page.waitForTimeout(300);
         await shot(page, `run-wait-${tag}`);
       }
+    }
+
+    if (w > 600 && (want("hover") || want("editor") || want("workflows"))) {
+      // hover and keyboard focus: a workflow card, a node type to drag on, a graph node
+      await open(page, base, theme, "#/workflows");
+      await page.locator("buffaflow-app .ap-wf").first().hover();
+      await page.waitForTimeout(250);
+      await shot(page, `hover-workflow-card-${tag}`);
+      await page.mouse.move(1, 1);
+      await page.keyboard.press("Shift");
+      await page.locator("buffaflow-app .ap-wf .ap-link").first().focus();
+      await shot(page, `focus-workflow-card-${tag}`);
+      await open(page, base, theme, `#/workflows/${WF}`);
+      await page.locator("buffaflow-app .ed-type").nth(2).hover();
+      await page.waitForTimeout(150);
+      await shot(page, `hover-node-type-${tag}`);
+      await page.mouse.move(1, 1);
+      await page.keyboard.press("Shift");
+      await page.locator("buffaflow-app .ed-type").nth(3).focus();
+      await shot(page, `focus-node-type-${tag}`);
+      await page.evaluate(() => (document.querySelector("buffaflow-app")!.shadowRoot!.activeElement as HTMLElement | null)?.blur());
+      await page.locator("buffaflow-app .gn", { hasText: "Get PR" }).first().hover();
+      await page.waitForTimeout(250);
+      await shot(page, `hover-graph-node-${tag}`);
+      // from the keyboard a step is reached from the problems button: Enter opens the list, Enter on one picks its
+      // node, centres it left of the panel, and the canvas keeps its ring
+      await page.mouse.move(1, 1);
+      await page.locator("buffaflow-app .gc-bar .btn", { hasText: /problem/ }).focus();
+      await page.keyboard.press("Enter");
+      await page.locator("buffaflow-app .gc-pop .it").first().focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(250);
+      await shot(page, `focus-graph-node-${tag}`);
     }
 
     if (!noStates) {

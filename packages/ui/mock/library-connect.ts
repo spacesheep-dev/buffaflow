@@ -5,9 +5,10 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createContextKey, createContextValues, type ServiceImpl } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { LibraryService } from "@buffaflow/proto";
-import { GetSettingsResponseSchema, GetWorkflowResponseSchema, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema } from "@buffaflow/proto";
+import { GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphProblemSeverity, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema, SaveWorkflowResponseSchema } from "@buffaflow/proto";
 import type { RunIndexRow } from "../../core/src/contract.ts";
-import { graphToProto, nodeTypeToProto, runStatusToProto, timeToProto } from "../../core/src/wire.ts";
+import { checkGraph } from "../../core/src/check.ts";
+import { graphFromProto, graphToProto, nodeTypeToProto, runStatusToProto, timeToProto } from "../../core/src/wire.ts";
 import { nodeTypes, settings, type MockWorkflow } from "./library.ts";
 
 export const LIBRARY_PATH = `/${LibraryService.typeName}/`;
@@ -16,7 +17,7 @@ const FLAGS = createContextKey<Set<string>>(new Set());
 const flagsOf = new WeakMap<IncomingMessage, Set<string>>();
 
 export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: string) => RunIndexRow | undefined) {
-  // Saving and checking are the editor's: unimplemented here, as the mock has nothing to check against.
+  // Saving keeps the graph in memory, checked against the mock's node types, as `buffaflow dev` does on disk.
   const impl: Partial<ServiceImpl<typeof LibraryService>> = {
     listAllNodeTypes: (_, ctx) => {
       const flags = gate(ctx.values.get(FLAGS), "fail-list");
@@ -43,6 +44,17 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       if (!w) throw new ConnectError(`no workflow ${req.id}`, Code.NotFound);
       if (flags.has("fail-run")) throw new ConnectError(`reading ${req.id}.json: unexpected end of JSON (mock)`, Code.Internal);
       return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt) });
+    },
+    saveWorkflow: (req, ctx) => {
+      const flags = gate(ctx.values.get(FLAGS));
+      if (flags.has("fail-run")) throw new ConnectError(`writing ${req.id}.json: disk full (mock)`, Code.Internal);
+      const graph = graphFromProto(req.graph);
+      const updatedAt = Date.now();
+      const w = library.find((x) => x.id === req.id);
+      if (w) Object.assign(w, { graph, updatedAt });
+      else library.push({ id: req.id, graph, updatedAt });
+      const problems = checkGraph(graph, (n) => nodeTypes.find((t) => t.name === n)).map((p) => ({ node: p.node ?? "", port: p.port ?? "", wire: p.wire ?? "", message: p.message, severity: p.severity === "error" ? GraphProblemSeverity.ERROR : GraphProblemSeverity.WARNING }));
+      return create(SaveWorkflowResponseSchema, { id: req.id, updatedAt: timeToProto(updatedAt), problems });
     },
     getSettings: (_, ctx) => {
       const flags = gate(ctx.values.get(FLAGS), "fail-list");

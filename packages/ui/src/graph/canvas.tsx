@@ -1,5 +1,5 @@
 // The graph canvas: one component for looking at a graph (view), changing it (edit) and watching a run on it (run).
-// Nodes are boxes with their ports, execution wires solid, value wires dashed in their type's colour.
+// Nodes are Focus cards with their ports, execution wires thick and ink, value wires thinner in the accent (graph.css).
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
 import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
@@ -12,6 +12,9 @@ import { boxes, buildView, hasState, moveView, NODE_W, STATE, typeClass, typeLoo
 import { Inspector, type Selected } from "./panel.tsx";
 
 export type GraphMode = "view" | "edit" | "run";
+
+/** The drag data type of a node type dragged onto the canvas in edit mode: its value is the type's name. */
+export const NODE_TYPE_DRAG = "application/x-buffaflow-node-type";
 
 export interface GraphCanvasProps {
   graph: Graph;
@@ -219,6 +222,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
           break;
         }
       }
+    // and over a wire too: a map sitting on a run's wires hides where they go
+    if (!allIn && mapRef.current === undefined && !covers) {
+      const box = { l: (mb.l - t.x) / t.k, t: (mb.t - t.y) / t.k, r: (mb.r - t.x) / t.k, b: (mb.b - t.y) / t.k };
+      covers = wiresUnder(viewRef.current, box);
+    }
     if (covers !== el.classList.contains("covers")) el.classList.toggle("covers", covers);
     const open = mapRef.current ?? (!phoneRef.current && !covers);
     if (mapBtn.current && mapBtn.current.getAttribute("aria-pressed") !== String(open)) mapBtn.current.setAttribute("aria-pressed", String(open));
@@ -282,7 +290,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const b = v.bounds;
     const w = widthOf(el);
     const h = heightOf(el);
-    const pad = padOf(el);
+    // the margin gives way before the size does: a graph that fits readable within a narrow margin (the side panel
+    // open beside three columns) is shown whole, not panned with a column under the panel
+    const pad = b.w * READABLE_K <= w - 48 ? Math.min(padOf(el), Math.max(24, (w - b.w * READABLE_K) / 2)) : padOf(el);
     const cap = el.clientWidth < 600 ? 1 : 1.15; // a phone's one column at 100%: two nodes or more on the screen
     const kw = (w - pad * 2) / Math.max(b.w, 1);
     const kh = (h - PAD_Y * 2) / Math.max(b.h, 1);
@@ -301,12 +311,26 @@ export function GraphCanvas(p: GraphCanvasProps) {
     tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0, pad), y: topOf(el) + along(b.h, h, b.y, first ? first.y + first.h / 2 : 0, PAD_Y) };
     paint();
   }, []);
+  /** A node in the middle of what can be seen: left of the side panel, below the toolbar, above the zoom strip. */
   const centre = (n: VNode) => {
     const el = root.current!;
     const t = tf.current;
-    t.x = el.clientWidth / 2 - (n.x + n.w / 2) * t.k;
-    t.y = el.clientHeight / 2 - (n.y + n.h / 2) * t.k;
+    // in edit mode a centred node is being picked, so the side panel is open or about to be
+    t.x = (edit ? Math.max(el.clientWidth - 320, 120) : widthOf(el)) / 2 - (n.x + n.w / 2) * t.k;
+    t.y = topOf(el) + heightOf(el) / 2 - (n.y + n.h / 2) * t.k;
     moved.current = true;
+    paint();
+  };
+  /** The least pan that brings a node out from under the side panel (or off the left edge). */
+  const reveal = (n: VNode) => {
+    const el = root.current!;
+    const t = tf.current;
+    const w = widthOf(el);
+    const l = n.x * t.k + t.x;
+    const r = (n.x + n.w) * t.k + t.x;
+    const dx = r > w - 16 ? Math.max(w - 16 - r, 16 - l) : l < 16 ? 16 - l : 0;
+    if (!dx) return;
+    t.x += dx;
     paint();
   };
   const toWorld = (cx: number, cy: number): Point => {
@@ -342,8 +366,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
     }
   });
   useLayoutEffect(() => {
-    if (!moved.current && ready) home();
-  }, [side]);
+    if (!ready) return;
+    if (!moved.current) home();
+    const n = side && sel.node !== undefined ? viewRef.current.byId.get(sel.node) : undefined;
+    if (n) reveal(n);
+  }, [side, sel.node]);
 
   // the minimap: every node as a dot of its colour
   const miniSig = useRef<unknown[]>([]);
@@ -673,10 +700,12 @@ export function GraphCanvas(p: GraphCanvasProps) {
     }
     return [...groups];
   }, [p.types, query]);
-  const add = (t: NodeTypeInfo) => {
+  /** A node of type `t`, in the middle of the view, or where it was dropped (client px). */
+  const add = (t: NodeTypeInfo, drop?: { x: number; y: number }) => {
     const el = root.current!;
-    const c = toWorld(el.getBoundingClientRect().left + el.clientWidth / 2, el.getBoundingClientRect().top + el.clientHeight / 2);
-    const at = { x: Math.round((c.x - NODE_W / 2) / GRID) * GRID, y: Math.round((c.y - 40) / GRID) * GRID };
+    const box = el.getBoundingClientRect();
+    const c = toWorld(drop?.x ?? box.left + el.clientWidth / 2, drop?.y ?? box.top + el.clientHeight / 2);
+    const at = { x: Math.round((c.x - NODE_W / 2) / GRID) * GRID, y: Math.round((c.y - (drop ? 17 : 40)) / GRID) * GRID };
     while (viewRef.current.nodes.some((n) => Math.abs(n.x - at.x) < 12 && Math.abs(n.y - at.y) < 12)) (at.x += GRID), (at.y += GRID);
     const r = addNode(histRef.current.now, t, at);
     change(r.graph, { node: r.id });
@@ -684,18 +713,26 @@ export function GraphCanvas(p: GraphCanvasProps) {
     setQuery("");
     el.focus({ preventScroll: true });
   };
+  // A node type dragged in from outside (the editor's list of types: NODE_TYPE_DRAG), dropped where it lands.
+  const dragType = (e: DragEvent): boolean => edit && !!e.dataTransfer?.types.includes(NODE_TYPE_DRAG);
+  const onDragOver = (e: DragEvent) => {
+    if (!dragType(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = "copy";
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!dragType(e)) return;
+    e.preventDefault();
+    const name = e.dataTransfer!.getData(NODE_TYPE_DRAG);
+    const t = FLOW_NODE_TYPES.find((x) => x.name === name) ?? p.types.find((x) => x.name === name);
+    if (t) add(t, { x: e.clientX, y: e.clientY });
+  };
   const addField = () => {
     const g = histRef.current.now;
     const fields = g.state ?? [];
     change({ ...g, state: [...fields, { name: `field_${fields.length + 1}`, type: "string" }] }, { node: STATE });
     setPop(null);
   };
-
-  const legendTypes = useMemo(() => {
-    const out = new Map<string, string>();
-    for (const w of still.wires) if (!w.exec && w.type && out.size < 5 && typeClass(w.type) !== "t-any") out.set(w.type.split("<")[0]!, typeClass(w.type));
-    return [...out];
-  }, [still]);
 
   const cls = `gc ${mode}${p.phone ? " phone" : ""}${mapAsk ? " map-on" : mapAsk === false || p.phone ? " no-map" : ""}${link ? " linking" : ""}${side ? " has-side" : ""}`;
 
@@ -711,6 +748,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onKeyDown={onKey}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     >
       <div class="gc-grid" ref={grid} />
       <div class="gc-world" ref={world}>
@@ -803,6 +842,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
                   if (n) centre(n);
                   select(pr.node && n ? { node: n.id } : w ? { wire: w.index } : {});
                   setPop(null);
+                  // the list goes, so the keyboard goes back to the canvas, as Esc does
+                  root.current!.focus({ preventScroll: true });
                 }}
               >
                 <span class={`dot ${pr.severity === "error" ? "s-failed" : "s-waiting"}`} />
@@ -821,18 +862,12 @@ export function GraphCanvas(p: GraphCanvasProps) {
           </svg>
           runs next
         </span>
-        <span class="t-any">
+        <span>
           <svg width="22" height="6">
             <path d="M1 3H21" class="gw data" />
           </svg>
           value
         </span>
-        {legendTypes.map(([name, c]) => (
-          <span key={name} class={c}>
-            <i />
-            {name}
-          </span>
-        ))}
       </div>
       <div class="gc-zoom">
         <button class="btn" onClick={() => zoomBy(0.8)} aria-label="Zoom out">
@@ -889,6 +924,41 @@ interface NodeBoxProps {
   snap: string | undefined;
 }
 
+/** Each wire's route as its points (route.ts writes only x,y pairs: M, L, Q, C), and its bounds. Once per layout. */
+type WireGeo = { pts: number[]; l: number; t: number; r: number; b: number };
+const geoCache = new WeakMap<View, WireGeo[]>();
+const wireGeo = (v: View): WireGeo[] => {
+  let g = geoCache.get(v);
+  if (g) return g;
+  g = v.wires.map((w) => {
+    const pts = (w.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 1 < pts.length; i += 2) {
+      l = Math.min(l, pts[i]!);
+      r = Math.max(r, pts[i]!);
+      t = Math.min(t, pts[i + 1]!);
+      b = Math.max(b, pts[i + 1]!);
+    }
+    return { pts, l, t, r, b };
+  });
+  geoCache.set(v, g);
+  return g;
+};
+/**
+ * Whether any wire runs under a box, in the graph's own pixels. Its route is taken as straight lines between its
+ * points, curves' control points included: a little wide on a bend, never short.
+ */
+const wiresUnder = (v: View, box: { l: number; t: number; r: number; b: number }): boolean => {
+  for (const g of wireGeo(v)) {
+    if (g.r < box.l || g.l > box.r || g.b < box.t || g.t > box.b) continue;
+    for (let i = 0; i + 3 < g.pts.length; i += 2) {
+      const [x1, y1, x2, y2] = [g.pts[i]!, g.pts[i + 1]!, g.pts[i + 2]!, g.pts[i + 3]!];
+      if (Math.max(x1, x2) >= box.l && Math.min(x1, x2) <= box.r && Math.max(y1, y2) >= box.t && Math.min(y1, y2) <= box.b) return true;
+    }
+  }
+  return false;
+};
+
 /**
  * At most how wide a text is drawn, in px: a guess from its letters that errs on the wide side. A label is only
  * clipped (and ends in …) when it may not fit: a clip on every label of 500 nodes is 3,500 clips for Chromium to
@@ -901,7 +971,20 @@ const textWidth = (text: string, px: number, mono = false) => {
 };
 /** Room for a port's name (.gp is at most 60% of the node, less its padding) and for a header's title and id. */
 const PORT_ROOM = NODE_W * 0.6 - 11;
-const HEAD_ROOM = NODE_W - 2 - 20 - 16 - 7;
+const HEAD_ROOM = NODE_W - 4 - 18 - 16 - 7; // borders, padding, a run's dot and its gap, the gap before the tag
+
+/**
+ * The word in a node's header, as the design's graph has it: "event" for a trigger, the flow's own name ("for each"),
+ * else the type's family, the part before its last ("spacesheep.record.get" -> "record", "github.list_commits" -> "github").
+ * The node's id stays in its title and the side panel.
+ */
+const kindTag = (n: VNode): string => {
+  if (n.kind === "state") return "";
+  if (n.kind === "event") return "event";
+  if (n.flow || n.kind === "flow") return typeTitle(n.type).toLowerCase();
+  const parts = n.type.split(".");
+  return parts.length > 1 ? parts[parts.length - 2]!.replace(/_/g, " ") : n.kind;
+};
 
 const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: NodeBoxProps) {
   const port = (q: VPort) => {
@@ -917,14 +1000,18 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
       </div>
     );
   };
-  const cut = textWidth(n.title, 13) + (n.kind !== "state" ? textWidth(n.id, 10.5, true) : 0) > HEAD_ROOM ? "cut" : undefined;
+  // the kind stays whole and the title gives way first; only a kind too long for its own cap (.gn-id) is cut too
+  const tag = kindTag(n);
+  const tagW = textWidth(tag, 10.5, true);
+  const cut = textWidth(n.title, 14) + tagW > HEAD_ROOM ? "cut" : undefined;
+  const tagCut = tagW > HEAD_ROOM * 0.55;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
   return (
-    <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text}>
+    <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text ?? (n.kind === "state" ? undefined : `${n.id} · ${n.type}`)}>
       <div class="gn-h">
-        {status ? <span class="dot" /> : <i class="gn-k" />}
+        {status && <span class="dot" />}
         <b class={cut}>{n.title}</b>
-        {n.kind !== "state" && <span class={cut ? "gn-id cut" : "gn-id"}>{n.id}</span>}
+        {tag && <span class={tagCut ? "gn-id cut" : "gn-id"}>{tag}</span>}
       </div>
       {n.ins.map(port)}
       {n.outs.map(port)}
