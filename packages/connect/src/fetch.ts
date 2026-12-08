@@ -28,7 +28,7 @@ export function fetchTransport(to: { fetch(req: Request): Promise<Response> | Re
     useBinaryFormat: !options.json,
     // Only what a call is made of: the browser options connect-web adds (redirect: "error", mode, credentials) are
     // refused by workerd and mean nothing to a binding.
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
+    fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
       to.fetch(input instanceof Request ? input : new Request(input, { method: init?.method, headers: init?.headers, body: init?.body, signal: init?.signal }))) as typeof fetch,
   });
 }
