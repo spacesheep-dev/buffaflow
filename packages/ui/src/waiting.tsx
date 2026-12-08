@@ -22,6 +22,16 @@ export interface Choice {
 
 const KIND: Record<string, string> = { answer: "Ask", event: "Event", job: "Job", time: "Timer" };
 /** The chips' words, in the design's voice. */
+/** A card's pill, by what it waits on: the real card and the one drawn while its view is on the way share it. */
+const pillClass = (on: string) => (on === "answer" ? "pill pill-wait" : on === "time" ? "pill pill-run" : "pill pill-part");
+const pillText = (on: string) => (on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`);
+/** "Asked 09:12 · waiting 6h": since when a step has waited, and for how long. */
+function sinceText(on: string, since: number | undefined, now: number): string {
+  const at = since === undefined ? undefined : now - since < 20 * 3600e3 ? fmtClock(since) : new Date(since).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return `${at ? `${on === "answer" ? "Asked" : "Since"} ${at} · ` : ""}waiting ${fmtDur(now - (since ?? now))}`;
+}
+/** What a deadline `left` ms away reads as (undefined: there is none). */
+const outText = (left: number | undefined) => (left === undefined ? "No deadline" : left <= 0 ? "Timed out: wakes on its next check" : `Times out in ${fmtDur(left)}`);
 const KINDS: Record<string, string> = { answer: "Questions", event: "Events", job: "Jobs", time: "Sleeping" };
 
 /** Every waiting step: asks first (they need a person), then events and jobs, timers last; soonest deadline first in each. */
@@ -239,17 +249,38 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]>; name
               {shown.map((w) => (
                 <WaitCard key={`${w.view.index.run}/${w.step.step}`} client={client} w={w} types={p.types.data ?? []} names={p.names} now={now} say={p.say} onDone={load.reload} />
               ))}
-              {filling.map((r) => (
-                <article key={r.run} class="ink ap-ask ap-filling" aria-busy="true" aria-label={`${workflowLabel(r.workflow, p.names) || "(no workflow)"}, loading`}>
-                  <p class="ap-src">
-                    <a class="ap-link" href={`#/runs/${encodeURIComponent(r.run)}`}>
-                      <b>{workflowLabel(r.workflow, p.names) || "(no workflow)"}</b> · <span class="mono">{shortRun(r.run)}</span>
-                    </a>
-                  </p>
-                  <p class="k-meta">{r.summary ? prettySummary(r.summary) : "Waiting"}</p>
-                  <div class="skel" />
-                </article>
-              ))}
+              {filling.map((r) => {
+                // As tall as the card that takes its place, so the list holds still as cards fill in: the same lines
+                // (source and pill, heading, one line under it for all but a timer, the times, a row of buttons), each
+                // an empty one of the real card's own elements, so it is as tall as theirs.
+                const on = waitKind(r);
+                return (
+                  <article key={r.run} class="ink ap-ask ap-filling" aria-busy="true" aria-label={`${workflowLabel(r.workflow, p.names) || "(no workflow)"}, loading`}>
+                    <p class="ap-src">
+                      <a class="ap-link" href={`#/runs/${encodeURIComponent(r.run)}`}>
+                        <b>{workflowLabel(r.workflow, p.names) || "(no workflow)"}</b> · <span class="mono">{shortRun(r.run)}</span>
+                      </a>
+                      <span class="fr-sep" aria-hidden="true">
+                        {" · "}
+                      </span>
+                      <span class={`${pillClass(on)} fr-kind`}>{pillText(on)}</span>
+                    </p>
+                    <h2 class="ap-fill" aria-hidden="true">
+                      <span class="skel" />
+                    </h2>
+                    {on !== "time" && (
+                      <p class={`ap-fill${on === "answer" ? " ap-node" : ""}`} aria-hidden="true">
+                        <span class="skel" />
+                      </p>
+                    )}
+                    {/* the row says when the run last moved, which is when it began to wait, and its soonest deadline */}
+                    <p class="k-meta">{on === "time" ? (r.summary ? prettySummary(r.summary) : "Waiting") : `${sinceText(on, r.updatedAt, now)} · ${outText(r.deadline === undefined ? undefined : r.deadline - now)}`}</p>
+                    <div class="ap-fill btn-row" aria-hidden="true">
+                      <span class="skel" />
+                    </div>
+                  </article>
+                );
+              })}
               {more > 0 && (
                 <p class="ap-note">
                   Showing {Math.min(show, total)} of {total}.{" "}
@@ -347,21 +378,10 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
   };
 
   const left = w.step.deadline ? w.step.deadline - now : undefined;
-  const when =
-    on === "time"
-      ? wait?.until
-        ? `Wakes in ${fmtDur(wait.until - now)}`
-        : "Wakes on time"
-      : left === undefined
-        ? "No deadline"
-        : left <= 0
-          ? "Timed out: wakes on its next check"
-          : `Times out in ${fmtDur(left)}`;
+  const when = on === "time" ? (wait?.until ? `Wakes in ${fmtDur(wait.until - now)}` : "Wakes on time") : outText(left);
 
-  const pill = on === "answer" ? "pill pill-wait" : on === "time" ? "pill pill-run" : "pill pill-part";
+  const pill = pillClass(on);
   const soon = left !== undefined && left < 3600e3 && on !== "time";
-  const asked = w.step.startedAt ? new Date(w.step.startedAt) : undefined;
-  const askedAt = asked ? (now - asked.getTime() < 20 * 3600e3 ? fmtClock(asked.getTime()) : asked.toLocaleDateString("en-GB", { day: "numeric", month: "short" })) : undefined;
 
   return (
     <article ref={article} class="ink ap-ask" data-run={run} data-step={w.step.step} aria-label={`${question ?? title}, ${KIND[on]}`}>
@@ -375,7 +395,7 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
         {answered !== undefined ? (
           <span class="pill pill-done fr-kind">{on === "answer" ? "Answered" : "Sent"}</span>
         ) : (
-          <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
+          <span class={`${pill} fr-kind`}>{pillText(on)}</span>
         )}
       </p>
       <h2>{question ?? title}</h2>
@@ -394,7 +414,7 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
       {isAsking(w.step) && <p>The step's last try may or may not have worked. Retry it, skip it, or fail the run.</p>}
       {approval && <p>Yes lets this change go ahead. No fails the step and changes nothing.</p>}
       <p class="k-meta">
-        {askedAt ? `${on === "answer" ? "Asked" : "Since"} ${askedAt} · ` : ""}waiting {fmtDur(now - (w.step.startedAt ?? now))} · <span class={`timer${soon ? " soon" : ""}`}>{when}</span>
+        {sinceText(on, w.step.startedAt, now)} · <span class={`timer${soon ? " soon" : ""}`}>{when}</span>
       </p>
       {answered !== undefined && (
         <p class="ap-answered" role="status">

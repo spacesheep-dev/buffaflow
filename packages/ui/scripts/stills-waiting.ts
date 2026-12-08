@@ -1,4 +1,4 @@
-// Stills of a long Waiting on you: the card drawn from its list row while its view is on the way, and the
+// Stills of a long Waiting on you: the card drawn from its list row while its view is on the way, the same card once it is, and the
 // "Showing 20 of N. Show 20 more" line at rest, under the pointer and with keyboard focus. 1440 and 390 wide,
 // light and dark.
 //
@@ -60,7 +60,12 @@ try {
       const file = join(out, `filling-screen-${tag}.png`);
       await page.screenshot({ path: file });
       shots.push(file);
+      const run = await page.locator(".ap-filling").first().locator(".ap-link").getAttribute("href");
       await closeUp(page, page.locator(".ap-filling").first(), `filling-card-${tag}`);
+      // the same card once its view is back: it should stand where the placeholder stood, as tall
+      const card = page.locator(`.ap-ask:not(.ap-filling):has(.ap-link[href="${run}"])`);
+      await card.waitFor({ timeout: 30000 });
+      await closeUp(page, card, `filled-card-${tag}`);
       await page.close();
 
       // the line under the 20 cards

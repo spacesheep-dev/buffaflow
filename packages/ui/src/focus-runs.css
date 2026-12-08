@@ -91,7 +91,13 @@
 .ap-ask { padding: 20px 22px; display: grid; gap: 8px; }
 .ap-ask h2 { font-size: 19px; margin: 0; }
 .ap-ask p { margin: 0; }
-.ap-filling .skel { height: 14px; width: 40%; }
+/* a card whose view is on the way: the real card's own lines, each empty with a bar in it, so it is as tall as the card that takes its place */
+.ap-fill { position: relative; }
+.ap-fill::before { content: "\00a0"; }
+.ap-fill .skel { position: absolute; left: 0; top: 50%; translate: 0 -50%; height: 14px; width: 40%; }
+.ap-fill.ap-node .skel, p.ap-fill .skel { height: 10px; width: 24%; }
+.ap-fill.btn-row { min-height: 44px; }
+.ap-fill.btn-row .skel { height: 100%; width: 96px; border-radius: 8px; }
 .ap-ask .btn-row { margin-top: 6px; }
 .ap-ask .said:empty { display: none; }
 .ap-ask .fr-kind { justify-self: start; }
