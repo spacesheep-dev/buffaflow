@@ -23,8 +23,9 @@
 #    wasm first on even). Each with the run object's own account: its calls to the limiter, how many steps ran on a
 #    kept slot, how long it waited for the limiter, and what is left of the run's time.
 #    split only: then both redeployed with no limit on bench.step (so no limiter calls for it), and the same again.
-# 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and Durable
-#    Object namespaces and says whether anything of either is still there.
+# 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and deletes
+#    through the API any of the two wrangler left (a deploy that failed after its upload), and says whether anything
+#    of either, or a Durable Object namespace of theirs, is still there.
 # Prints results only: wrangler's own output goes to a temp log, shown only when a step fails. The token is never
 # printed: it's exported for wrangler, and curl reads it from a pipe (printf is a builtin, so it isn't in ps either).
 set -uo pipefail
@@ -72,7 +73,18 @@ cleanup() {
   if [ -n "${ACCOUNT:-}" ]; then
     # A refused or failed list is no proof they're gone: say so instead of "none".
     ok='if .success != true then "CHECK FAILED: Cloudflare didn'"'"'t answer the list" else empty end'
-    left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r "$ok"', (.result[]?.id | select(. == "'"${NAMES[0]}"'" or . == "'"${NAMES[1]}"'"))' 2>&1)
+    # wrangler can refuse a Worker that is there: one whose deploy failed after its upload (the script exists, the
+    # rest of the deploy doesn't), or while Cloudflare's API is failing. So the list decides, not wrangler: whatever
+    # of ours it still shows is deleted through the API itself, and looked for again, up to 5 times 5 s apart.
+    for try in 1 2 3 4 5 6; do
+      left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r "$ok"', (.result[]?.id | select(. == "'"${NAMES[0]}"'" or . == "'"${NAMES[1]}"'"))' 2>&1)
+      [ -n "$left" ] && [ $try -lt 6 ] || break
+      [ $try = 1 ] || sleep 5
+      for n in "${NAMES[@]}"; do
+        printf '%s\n' "$left" | grep -qFx "$n" || continue
+        if [ "$(api DELETE "/accounts/$ACCOUNT/workers/scripts/$n?force=true" | jq -r '.success' 2>/dev/null)" = true ]; then echo "deleted $n through the API (try $try)"; else echo "delete $n through the API: refused (try $try)"; fi
+      done
+    done
     echo "Workers still there: ${left:-none}"
     ns=$(api GET "/accounts/$ACCOUNT/workers/durable_objects/namespaces?per_page=1000" | jq -r --arg a "${NAMES[0]}" --arg b "${NAMES[1]}" "$ok"', (.result[]? | select(.script == $a or .script == $b) | "\(.id) \(.script) \(.class)")' 2>&1)
     echo "Durable Object namespaces still there: ${ns:-none}"
