@@ -1,0 +1,84 @@
+//! Types that don't fit: the cases of packages/core/test/check.test.ts, with their words. A save refuses them
+//! (check_graph's error); compile still takes them, so a run already going isn't failed.
+use buffaflow_core::testing::test_node_type;
+use buffaflow_core::{check_graph, compile, is_type_mismatch, GraphProblem, NodeTypeInfo};
+use serde_json::{json, Value};
+
+fn n(id: &str, ty: &str, values: Value) -> Value {
+    json!({ "id": id, "type": ty, "values": values })
+}
+/// "a.out" to "b.in": the first dot ends the node.
+fn w(from: &str, to: &str) -> Value {
+    let (f, t) = (from.split_once('.').unwrap(), to.split_once('.').unwrap());
+    json!({ "from": { "node": f.0, "port": f.1 }, "to": { "node": t.0, "port": t.1 } })
+}
+fn g(mut nodes: Vec<Value>, wires: Vec<Value>) -> Value {
+    nodes.insert(0, json!({ "id": "ev", "type": "test.event" }));
+    json!({ "version": "1", "nodes": nodes, "wires": wires, "state": [{ "name": "count", "type": "number" }] })
+}
+fn typed() -> Value {
+    json!({
+        "t.typed": {
+            "inputs": [{ "name": "run", "execution": true }, { "name": "to", "type": "string", "required": true }, { "name": "n", "type": "number" }],
+            "outputs": [{ "name": "then", "execution": true }, { "name": "text", "type": "string" }, { "name": "n", "type": "number" }],
+        },
+        "s.find": { "kind": "action", "inputs": [{ "name": "run", "execution": true }], "outputs": [{ "name": "then", "execution": true }, { "name": "id", "type": "string" }, { "name": "session", "type": "session" }, { "name": "raw", "type": "json" }, { "name": "loose" }] },
+        "s.message": { "kind": "action", "inputs": [{ "name": "run", "execution": true }, { "name": "session", "type": "session" }], "outputs": [{ "name": "then", "execution": true }] },
+    })
+}
+fn check(graph: &Value) -> (Vec<GraphProblem>, Option<String>) {
+    let extra = typed();
+    let types = |name: &str| -> Option<NodeTypeInfo> { test_node_type(Some(&extra), name) };
+    (check_graph(graph, &types), compile(graph, &types).error)
+}
+
+#[test]
+fn ports_a_type_doesnt_have_and_types_that_dont_fit() {
+    let graph = g(
+        vec![n("a", "t.typed", json!({ "to": "x" })), n("b", "t.typed", json!({ "to": "x" }))],
+        vec![w("ev.then", "a.run"), w("a.then", "b.go"), w("a.text", "b.n"), w("a.nope", "b.to"), w("a.n", "b.run")],
+    );
+    let (problems, error) = check(&graph);
+    let said: Vec<_> = problems.iter().map(|p| (p.wire.as_deref().unwrap_or(""), p.severity.as_str(), p.message.as_str())).collect();
+    assert_eq!(
+        said,
+        [
+            ("a.then->b.go", "warning", "b has no input called go"),
+            ("a.text->b.n", "error", "a.text gives string, but b.n takes number"),
+            ("a.nope->b.to", "warning", "a has no output called nope"),
+            ("a.n->b.run", "warning", "a.n is a value, but b.run starts the node: use an execution output"),
+        ]
+    );
+    // two declared types that don't fit refuse a save, but a run already going (or an old saved workflow) still runs
+    assert_eq!(problems.iter().filter(|p| is_type_mismatch(p)).map(|p| p.wire.as_deref().unwrap_or("")).collect::<Vec<_>>(), ["a.text->b.n"]);
+    assert_eq!(error, None);
+}
+
+#[test]
+fn a_string_wired_into_a_session_port_is_refused_at_save_untyped_any_and_json_still_fit_it() {
+    let via = |port: &str| g(vec![n("f", "s.find", json!({})), n("m", "s.message", json!({}))], vec![w("ev.then", "f.run"), w("f.then", "m.run"), w(&format!("f.{port}"), "m.session")]);
+    let (problems, error) = check(&via("id"));
+    assert_eq!(serde_json::to_value(&problems).unwrap(), json!([{ "node": "m", "port": "session", "wire": "f.id->m.session", "severity": "error", "message": "f.id gives string, but m.session takes session" }]));
+    assert_eq!(error, None);
+    for port in ["session", "raw", "loose"] {
+        assert_eq!(check(&via(port)), (vec![], None), "{port}");
+    }
+}
+
+#[test]
+fn a_value_set_into_a_state_field_of_another_type_is_refused_at_save_too() {
+    let graph = g(vec![n("a", "t.typed", json!({ "to": "x" }))], vec![w("ev.then", "a.run"), w("a.text", "state.set count")]);
+    let (problems, error) = check(&graph);
+    assert_eq!(problems.iter().filter(|p| is_type_mismatch(p)).map(|p| p.message.as_str()).collect::<Vec<_>>(), ["a.text gives string, but state field count is number"]);
+    assert_eq!(error, None);
+}
+
+#[test]
+fn only_an_error_that_says_gives_but_takes_or_is_is_a_type_mismatch() {
+    let p = |severity: &str, message: &str| GraphProblem { severity: severity.into(), message: message.into(), ..Default::default() };
+    assert!(is_type_mismatch(&p("error", "a.text gives string, but b.n takes number")));
+    assert!(is_type_mismatch(&p("error", "a.text gives string, but state field count is number")));
+    assert!(!is_type_mismatch(&p("warning", "a.text gives string, but b.n takes number")));
+    assert!(!is_type_mismatch(&p("error", "b has no input called go")));
+    assert!(!is_type_mismatch(&p("error", "a gives , but b takes ")));
+}

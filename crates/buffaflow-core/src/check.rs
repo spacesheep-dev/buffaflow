@@ -1,6 +1,8 @@
 //! Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
-//! rules (plan.rs), one for one and with the same words; the warnings are what `compile` lets through but a person
-//! should see. A port of packages/core/src/check.ts. Pure, like `compile`.
+//! rules (plan.rs), one for one and with the same words, but for one: two declared types that don't fit
+//! (is_type_mismatch) refuse a save while compile lets them run, so a run already going, or a workflow saved before a
+//! host retyped a port, isn't failed by it. The warnings are what `compile` lets through but a person should see.
+//! A port of packages/core/src/check.ts. Pure, like `compile`.
 use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
 use crate::refs::{ref_input, ref_problems, refs_in, runs_before, RefSources};
@@ -48,6 +50,17 @@ fn route_ports(node: &Value) -> Vec<&str> {
 
 /// Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
 /// the outer type of the other ("list" and "list<number>").
+/// An error of check_graph's that compile doesn't make: two declared types that don't fit. A save refuses it; a run
+/// doesn't. TS's typeMismatch: / gives .+, but .+ (takes|is) /.
+pub fn is_type_mismatch(p: &GraphProblem) -> bool {
+    let after = |text: &str, word: &str| text.char_indices().skip(1).find(|(i, _)| text[*i..].starts_with(word)).map(|(i, _)| i + word.len());
+    let m = &p.message;
+    let Some(a) = m.find(" gives ") else { return false };
+    let rest = &m[a + " gives ".len()..];
+    let fits = |rest: &str| after(rest, ", but ").is_some_and(|b| after(&rest[b..], " takes ").is_some() || after(&rest[b..], " is ").is_some());
+    p.severity == "error" && fits(rest)
+}
+
 pub fn types_fit(from: Option<&str>, to: Option<&str>) -> bool {
     let open = |t: Option<&str>| matches!(t, None | Some("" | "any" | "json"));
     let outer = |t: &str| t.split('<').next().unwrap_or("").to_string();
@@ -235,7 +248,9 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
                 Some(s) if s.execution => format!("{said} is a value, but {}.{to_port} starts the node: use an execution output", n.id),
                 None if n.flow == Some(Flow::Join) => format!("{said} is a value, and a Join takes only execution wires"),
                 None if declares(&n.ty.inputs, false) => format!("{} has no input called {to_port}", n.id),
-                Some(s) if !types_fit(from_type, s.ty.as_deref()) => format!("{said} gives {}, but {}.{to_port} takes {}", from_type.unwrap_or(""), n.id, s.ty.as_deref().unwrap_or("")),
+                Some(s) if !types_fit(from_type, s.ty.as_deref()) => {
+                    return out.err(format!("{said} gives {}, but {}.{to_port} takes {}", from_type.unwrap_or(""), n.id, s.ty.as_deref().unwrap_or("")), Some(n.id), Some(to_port), wire);
+                }
                 _ => return,
             };
             out.warn(message, Some(n.id), Some(to_port), wire);
@@ -268,7 +283,7 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
                     nodes[from].read = true;
                     let gives = nodes[from].data_out(from_port).and_then(|o| o.ty.as_deref());
                     if !exec && !types_fit(gives, *field_type) {
-                        out.warn(format!("{from_node}.{from_port} gives {}, but state field {field} is {}", gives.unwrap_or(""), field_type.unwrap_or("")), at.0, at.1, wire);
+                        out.err(format!("{from_node}.{from_port} gives {}, but state field {field} is {}", gives.unwrap_or(""), field_type.unwrap_or("")), at.0, at.1, wire);
                     }
                 }
             }
