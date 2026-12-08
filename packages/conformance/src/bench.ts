@@ -1,5 +1,5 @@
 // Store benchmarks: appends a second, and replaying a 10,000-entry journal. Any RunStore can be measured.
-import type { RunStore } from "@graph-engine/core";
+import type { RunStore } from "@buffaflow/core";
 import { indexRow, runId, sampleEntries } from "./helpers.ts";
 
 export interface BenchTarget {

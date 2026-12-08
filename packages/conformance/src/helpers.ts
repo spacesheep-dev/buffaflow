@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import type { Clock, Json, Lock, NewEntry, RunId, RunIndexRow, RunStatus } from "@graph-engine/core";
+import type { Clock, Json, Lock, NewEntry, RunId, RunIndexRow, RunStatus } from "@buffaflow/core";
 import type { LockHolder } from "./types.ts";
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

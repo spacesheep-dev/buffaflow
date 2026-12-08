@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { axe, describeFindings } from "./axe.ts";
 import { readFileSync } from "node:fs";
-import type { Graph } from "@graph-engine/core";
+import type { Graph } from "@buffaflow/core";
 import { engineAt, type Json } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));

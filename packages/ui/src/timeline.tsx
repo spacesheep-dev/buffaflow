@@ -1,7 +1,7 @@
 // Design B's timeline: one row per step, bars on a time axis, long quiet waits squashed behind a break mark.
-import type { RunView } from "@graph-engine/core";
+import type { RunView } from "@buffaflow/core";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { StepView } from "@graph-engine/core";
+import type { StepView } from "@buffaflow/core";
 import { busyMs, buildScale, fmtClockS, fmtDur, itemRanges, stateClass, stepTitle, type Row, type Scale, type Seg, statusWord } from "./model.ts";
 
 export interface Selection {

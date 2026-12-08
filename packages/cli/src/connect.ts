@@ -2,15 +2,15 @@
 // workflow folder, node types, checks and settings as the HTTP routes. Graphs and node types cross with core's mappers (wire.ts).
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type ConnectRouter, type Interceptor, type ServiceImpl } from "@connectrpc/connect";
-import { connectError } from "@graph-engine/connect";
+import { connectError } from "@buffaflow/connect";
 import {
   BODY_MAX, checkGraph, graphFromProto, graphShape, graphToProto, nodeTypeToProto, runStatusToProto, timeToProto,
   type EngineApi, type Graph, type GraphProblem, type SettingsView,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 import {
   CheckGraphResponseSchema, GraphProblemSeverity, GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphSchema, LibraryService, ListAllNodeTypesResponseSchema,
   ListWorkflowsResponseSchema, SaveWorkflowResponseSchema, type Graph as ProtoGraph,
-} from "@graph-engine/proto";
+} from "@buffaflow/proto";
 import { saveWorkflow, workflowId, workflowSummaries, type Library } from "./server.ts";
 
 /** A saved graph as the proto message. One the mapping can't read (a timeout of "soon") is a bad file, not a bad call. */

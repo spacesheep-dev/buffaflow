@@ -1,6 +1,6 @@
 // Edit mode's side panel: the selected node's settings and input values, or the selected wire's ends.
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
-import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json } from "@graph-engine/core";
+import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json } from "@buffaflow/core";
 import { useState } from "preact/hooks";
 import { parseValue, patchNode, patchWire, removeNode, removeWire, renameNode, setValue, showValue } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";

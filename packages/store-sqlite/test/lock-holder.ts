@@ -1,5 +1,5 @@
 // A second process for the cross-process lock tests: node lock-holder.ts <db> <run> <holdMs> <leaseMs>
-import { holdLock } from "@graph-engine/conformance";
+import { holdLock } from "@buffaflow/conformance";
 import { openSqlite } from "../src/index.ts";
 
 const [path, run, holdMs, leaseMs] = process.argv.slice(2);

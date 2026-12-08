@@ -1,8 +1,8 @@
 // The library's logic: routes, the start form's fields, Waiting on you's order and answers, and paging a run's events.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { create, toJson } from "@bufbuild/protobuf";
-import { journalEntryToProto, runViewToProto, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@graph-engine/core";
-import { GetRunResponseSchema, ListRunEventsResponseSchema } from "@graph-engine/proto";
+import { journalEntryToProto, runViewToProto, type JournalEntry, type NodeTypeInfo, type RunView, type StepView } from "@buffaflow/core";
+import { GetRunResponseSchema, ListRunEventsResponseSchema } from "@buffaflow/proto";
 import { Client, MAX_EVENTS } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";

@@ -1,5 +1,5 @@
-import { ConflictError } from "@graph-engine/core";
-import type { BlobRef, JournalEntry, Json, NewEntry, RunId, RunIndexRow } from "@graph-engine/core";
+import { ConflictError } from "@buffaflow/core";
+import type { BlobRef, JournalEntry, Json, NewEntry, RunId, RunIndexRow } from "@buffaflow/core";
 
 /** SQLite in a Durable Object keeps a value up to 2 MB: blobs are kept in parts below that. */
 const BLOB_PART = 1024 * 1024;

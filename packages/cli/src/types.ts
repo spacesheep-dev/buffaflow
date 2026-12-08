@@ -1,5 +1,5 @@
 // Node types read off a graph, so stand-in hosts need no registry: a type's ports are the ones its nodes use.
-import type { Graph, GraphNode, NodeKind, NodeTypeInfo, PortSpec } from "@graph-engine/core";
+import type { Graph, GraphNode, NodeKind, NodeTypeInfo, PortSpec } from "@buffaflow/core";
 
 /** Execution outputs every action has, and the one a wait adds. */
 const EXEC_OUTPUTS = new Set(["then", "failed", "timeout"]);

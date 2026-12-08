@@ -4,8 +4,8 @@ import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Graph, JournalEntry } from "@graph-engine/core";
-import { openSqlite } from "@graph-engine/store-sqlite";
+import type { Graph, JournalEntry } from "@buffaflow/core";
+import { openSqlite } from "@buffaflow/store-sqlite";
 import type { CallLogLine } from "../src/host.ts";
 import { hasEngine, runIdIn, tmp } from "./helpers.ts";
 

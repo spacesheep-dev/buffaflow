@@ -1,7 +1,7 @@
 // Long journals and big payloads in the real Worker: every read is a page, and the pages add up to the journal.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { EVENTS_PAGE_MAX, type Graph, type JournalEntry } from "@graph-engine/core";
+import { EVENTS_PAGE_MAX, type Graph, type JournalEntry } from "@buffaflow/core";
 import { engine, runObject, sleep } from "./helpers.ts";
 
 const http = (path: string) => engine.fetch(new Request(`https://engine${path}`));

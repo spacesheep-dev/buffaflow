@@ -1,7 +1,7 @@
 // Hosts for running graphs on a laptop: canned answers from a fixtures file, or a real host over HTTP.
 import { appendFileSync, readFileSync } from "node:fs";
-import type { Graph, GraphNode, Host, Json, NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
-import { testNodeTypes } from "@graph-engine/core";
+import type { Graph, GraphNode, Host, Json, NodeTypeInfo, StepRequest, StepResult } from "@buffaflow/core";
+import { testNodeTypes } from "@buffaflow/core";
 import { inferNodeTypes } from "./types.ts";
 import { parseDuration, sleep } from "./util.ts";
 

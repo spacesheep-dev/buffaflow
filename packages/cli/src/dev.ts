@@ -1,7 +1,7 @@
 // `graph-engine dev`: the HTTP API and the runs UI over the runs file, waking runs when they're due.
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
-import type { Graph, LimitConfig, NodeTypeInfo, RunId, RunIndexRow } from "@graph-engine/core";
+import type { Graph, LimitConfig, NodeTypeInfo, RunId, RunIndexRow } from "@buffaflow/core";
 import { fileExists, openEnv, type Env } from "./env.ts";
 import { FixtureHost, mergeInfo, type Fixtures } from "./host.ts";
 import { hostSpec } from "./hosts.ts";

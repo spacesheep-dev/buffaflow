@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { JournalEntry, RunView } from "@graph-engine/core";
+import type { JournalEntry, RunView } from "@buffaflow/core";
 import { engine, asking, chain, ledger, untilStatus } from "./helpers.ts";
 
 const http = (path: string, init?: RequestInit) => engine.fetch(new Request(`https://engine${path}`, init));

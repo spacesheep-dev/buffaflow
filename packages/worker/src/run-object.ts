@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { connectHost, fetchTransport, type ConnectHost } from "@graph-engine/connect";
-import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@graph-engine/core";
+import { connectHost, fetchTransport, type ConnectHost } from "@buffaflow/connect";
+import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, apply, cannedHost, compile, createEngine, entryLine, indexRowOf } from "@buffaflow/core";
 import type {
   CannedHost,
   EngineApi,
@@ -20,12 +20,12 @@ import type {
   StartRequest,
   StepId,
   Timer,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import { parseLimits, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
-import { traceContextTelemetry } from "@graph-engine/otel/propagate";
+import { traceContextTelemetry } from "@buffaflow/otel/propagate";
 
 /** A node type fetched from the host is fetched again after this long, so a long-lived run sees new versions. */
 const NODE_TYPE_TTL_MS = 5 * 60_000;

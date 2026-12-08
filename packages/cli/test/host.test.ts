@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import type { Graph, StepRequest } from "@graph-engine/core";
+import type { Graph, StepRequest } from "@buffaflow/core";
 import { FixtureHost, HttpHost, fill } from "../src/host.ts";
 import { inferNodeTypes } from "../src/types.ts";
 

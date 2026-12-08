@@ -1,4 +1,4 @@
-# @graph-engine/ui
+# @buffaflow/ui
 
 The runs inspector: design B, the Timeline. One `<graph-runs>` custom element (Preact inside a shadow root) that
 talks to the engine's HTTP API (`packages/core/src/contract.ts`, "HTTP for the runs UI").

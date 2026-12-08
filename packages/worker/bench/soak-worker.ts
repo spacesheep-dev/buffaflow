@@ -2,7 +2,7 @@
 // a host whose steps park on an event that never comes, and a fetch that passes /v1 to the Engine entrypoint, as
 // Spacesheep does. Not deployed.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
+import type { NodeTypeInfo, StepRequest, StepResult } from "@buffaflow/core";
 export * from "../src/index.ts";
 
 const exec = (name: string) => ({ name, execution: true });

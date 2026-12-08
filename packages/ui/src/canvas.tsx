@@ -1,5 +1,5 @@
 // What a run's steps say about each node, for the graph canvas (./graph) in run mode.
-import type { StepView } from "@graph-engine/core";
+import type { StepView } from "@buffaflow/core";
 
 /** One state per node for a run: the worst of its steps (a For each's body runs once per item). */
 export function nodeStates(

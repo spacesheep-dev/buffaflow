@@ -4,8 +4,8 @@ import { createClient } from "@connectrpc/connect";
 import {
   journalEntryFromProto, listRunsToProto, runIndexRowFromProto, runViewFromProto, signalToProto, startToProto, valueFromProto,
   type Graph, type JournalEntry, type Json, type ListRunsQuery, type RunIndexRow, type RunView, type Signal,
-} from "@graph-engine/core";
-import { EngineService } from "@graph-engine/proto";
+} from "@buffaflow/core";
+import { EngineService } from "@buffaflow/proto";
 import { callAs, transportTo } from "./connect-base.ts";
 
 export interface StartRun {

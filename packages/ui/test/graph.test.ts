@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { checkGraph, compile, testNodeTypes, type Graph } from "@graph-engine/core";
+import { checkGraph, compile, testNodeTypes, type Graph } from "@buffaflow/core";
 import { addNode, canConnect, commit, connect, freePort, moveNodes, newId, parseValue, patchWire, redo, removeNode, renameNode, setValue, showValue, startHistory, undo, type End } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";

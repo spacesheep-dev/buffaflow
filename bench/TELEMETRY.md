@@ -6,7 +6,7 @@ The cost check (main against unset) runs first, on its own, so the recording var
 
 - main: `main` at `2ee29d2`; this branch: `811e870`
 - Machine: Apple M4 Max × 16, 128 GB, Node v26.12.1, on battery
-- unset: no telemetry option. off: @graph-engine/otel with no SDK. context: trace context only (the Worker's).
+- unset: no telemetry option. off: @buffaflow/otel with no SDK. context: trace context only (the Worker's).
   on: the OpenTelemetry SDK recording every span and metric, spans exported in batches to nowhere.
 
 ## linear: main vs unset: 1,000 host steps, 100 rounds

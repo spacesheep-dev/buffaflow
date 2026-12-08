@@ -343,7 +343,7 @@ export interface EngineOptions {
   onAppend?: (run: RunId, entries: JournalEntry[]) => void;
   /** A run whose journal would pass this many entries fails with code "journal_full" (default MAX_JOURNAL_ENTRIES). */
   maxJournalEntries?: number;
-  /** Spans and metrics (OpenTelemetry through @graph-engine/otel). Off when unset: a no-op, no cost. */
+  /** Spans and metrics (OpenTelemetry through @buffaflow/otel). Off when unset: a no-op, no cost. */
   telemetry?: Telemetry;
 }
 
@@ -367,7 +367,7 @@ export interface SpanHandle {
 }
 
 /**
- * What the engine reports. Core knows only this; @graph-engine/otel maps it to @opentelemetry/api,
+ * What the engine reports. Core knows only this; @buffaflow/otel maps it to @opentelemetry/api,
  * and the host app picks the SDK and exporter. Telemetry must never fail or slow a run: an
  * implementation catches its own errors, and the engine never awaits anything but `span`'s fn.
  */

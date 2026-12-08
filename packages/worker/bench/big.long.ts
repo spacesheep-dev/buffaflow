@@ -4,7 +4,7 @@
 // `npx vitest run -c vitest.big.config.ts --silent=false --reporter=verbose` in this folder; results print as BIG lines.
 import { env } from "cloudflare:workers";
 import { it } from "vitest";
-import type { Graph, RunId } from "@graph-engine/core";
+import type { Graph, RunId } from "@buffaflow/core";
 import type { Remote } from "../src/env.ts";
 import type { Engine } from "../src/index.ts";
 import type { RunObject } from "../src/run-object.ts";

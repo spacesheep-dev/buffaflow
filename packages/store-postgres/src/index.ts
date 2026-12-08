@@ -18,7 +18,7 @@ import {
   type RunStatus,
   type RunStore,
   type Timer,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 
 // ---------- the driver: what we need from a Postgres client ----------
 

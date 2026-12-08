@@ -1,5 +1,5 @@
 // What the screens show, worked out from the engine's answers: pure functions, tested in test/model.test.ts.
-import type { GraphNode, JournalEntry, RunIndexRow, RunStatus, RunView, StepView } from "@graph-engine/core";
+import type { GraphNode, JournalEntry, RunIndexRow, RunStatus, RunView, StepView } from "@buffaflow/core";
 
 // ---------- formatting ----------
 

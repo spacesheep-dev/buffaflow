@@ -1,10 +1,10 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest, StepId } from "@graph-engine/core";
+import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Signal, StartRequest, StepId } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import type { RunObject } from "./run-object.ts";
-import { signalRequest, startRequest } from "@graph-engine/core";
-import { engineRoutes, fetchHandler, isConnectPath } from "@graph-engine/connect";
+import { signalRequest, startRequest } from "@buffaflow/core";
+import { engineRoutes, fetchHandler, isConnectPath } from "@buffaflow/connect";
 import { serveHttp, HttpError } from "./http.ts";
 import { newRunId, RUN_ID } from "./ids.ts";
 

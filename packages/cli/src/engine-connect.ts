@@ -1,6 +1,6 @@
 // EngineService over Connect on the dev server: the same engine and the same guards as the /v1 JSON routes.
-import { TooManyWatchersError, WATCHERS_PER_RUN_MAX, EngineError, watchAfter, type EngineApi, type JournalEntry } from "@graph-engine/core";
-import { engineRoutes, type EngineCalls } from "@graph-engine/connect";
+import { TooManyWatchersError, WATCHERS_PER_RUN_MAX, EngineError, watchAfter, type EngineApi, type JournalEntry } from "@buffaflow/core";
+import { engineRoutes, type EngineCalls } from "@buffaflow/connect";
 import type { ConnectRouter } from "@connectrpc/connect";
 import type { ServeOptions } from "./server.ts";
 

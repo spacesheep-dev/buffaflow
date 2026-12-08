@@ -2,7 +2,7 @@
 // canned host and a golden graph's .host.json, and every other request is proxied to the engine's Engine entrypoint,
 // as Spacesheep proxies the runs UI's routes. Not deployed.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { cannedHost, testNodeTypes, type CannedHost, type HostFile, type NodeTypeInfo, type StepRequest, type StepResult } from "@graph-engine/core";
+import { cannedHost, testNodeTypes, type CannedHost, type HostFile, type NodeTypeInfo, type StepRequest, type StepResult } from "@buffaflow/core";
 
 // The golden graph whose canned answers this host gives (wrangler bundles JSON imports).
 import approvalResume from "../../../testdata/graphs/approval_resume.host.json";

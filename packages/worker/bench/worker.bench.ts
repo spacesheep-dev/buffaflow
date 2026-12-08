@@ -2,7 +2,7 @@
 // Each result is printed as a `BENCH {json}` line; bench/worker.ts at the repo root collects them.
 import { env } from "cloudflare:workers";
 import { it } from "vitest";
-import type { Graph, RunId } from "@graph-engine/core";
+import type { Graph, RunId } from "@buffaflow/core";
 import type { Remote } from "../src/env.ts";
 import type { Engine } from "../src/index.ts";
 import type { RunObject } from "../src/run-object.ts";

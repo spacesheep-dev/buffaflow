@@ -13,10 +13,10 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { engineRoutes, type EngineCalls } from "@graph-engine/connect";
-import { EngineService } from "@graph-engine/proto";
+import { engineRoutes, type EngineCalls } from "@buffaflow/connect";
+import { EngineService } from "@buffaflow/proto";
 import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus, Signal, StartRequest } from "../../core/src/contract.ts";
-import { EngineError } from "@graph-engine/core";
+import { EngineError } from "@buffaflow/core";
 import { deriveView, payloadOf, type MockRun } from "./derive.ts";
 import { fixtureRuns, graphs, Journal, runId } from "./fixtures.ts";
 import { extraRuns, nodeTypes, settings, workflows } from "./library.ts";
@@ -436,7 +436,7 @@ function staticFile(res: ServerResponse, path: string): void {
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html");
   if (!existsSync(file)) {
     res.writeHead(404, { "content-type": "text/plain" });
-    return void res.end("dist/ isn't built: pnpm --filter @graph-engine/ui build");
+    return void res.end("dist/ isn't built: pnpm --filter @buffaflow/ui build");
   }
   res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
   res.end(readFileSync(file));

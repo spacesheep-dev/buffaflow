@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { JournalEntry, RunIndexRow } from "@graph-engine/core";
+import type { JournalEntry, RunIndexRow } from "@buffaflow/core";
 import { deriveView } from "../mock/derive.ts";
 import { fixtureRuns } from "../mock/fixtures.ts";
 import {

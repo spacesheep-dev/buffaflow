@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { FLOW_NODE_TYPES, type Graph, type LimitConfig, type NodeTypeInfo, type SettingsView } from "@graph-engine/core";
+import { FLOW_NODE_TYPES, type Graph, type LimitConfig, type NodeTypeInfo, type SettingsView } from "@buffaflow/core";
 
 /** A workflow's id, and so its file's name (`<id>.json`). */
 export const WORKFLOW_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;

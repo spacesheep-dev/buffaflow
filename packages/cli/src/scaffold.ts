@@ -2,7 +2,7 @@
 // with fixtures that answer for every node and an input.
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { Graph } from "@graph-engine/core";
+import type { Graph } from "@buffaflow/core";
 import type { Fixtures } from "./host.ts";
 import type { Io } from "./main.ts";
 import { need, UsageError, type Parsed } from "./util.ts";

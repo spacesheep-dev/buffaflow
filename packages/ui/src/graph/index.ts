@@ -1,6 +1,6 @@
 // The graph canvas, for the pages that mount it. It must sit inside `.ge` (it uses the tokens in styles.css) in a
 // parent that has a height, with `graphCss` in the same shadow root.
-import type { Graph, GraphProblem } from "@graph-engine/core";
+import type { Graph, GraphProblem } from "@buffaflow/core";
 import css from "./graph.css?inline";
 
 export { GraphCanvas, type GraphCanvasProps, type GraphMode } from "./canvas.tsx";

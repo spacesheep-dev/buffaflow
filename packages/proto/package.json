@@ -1,5 +1,5 @@
 {
-  "name": "@graph-engine/proto",
+  "name": "@buffaflow/proto",
   "version": "0.0.0",
   "private": true,
   "type": "module",

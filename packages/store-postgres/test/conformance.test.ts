@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { afterAll, beforeAll } from "vitest";
-import { lockHolderFromChild, runConformance, type OpenContext } from "@graph-engine/conformance";
+import { lockHolderFromChild, runConformance, type OpenContext } from "@buffaflow/conformance";
 import pg from "pg";
 import { fromPool, openPostgres } from "../src/index.ts";
 

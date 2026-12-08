@@ -1,4 +1,4 @@
-# @graph-engine/worker
+# @buffaflow/worker
 
 The engine as a Cloudflare Worker. One Durable Object per run holds its journal; Spacesheep reaches it only
 through a service binding. No D1, no R2, no secrets, no public route.

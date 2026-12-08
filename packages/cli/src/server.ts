@@ -7,10 +7,10 @@ import {
   BODY_MAX, HTTP_PREFIX, TooLargeError, TooManyWatchersError, WATCHERS_PER_RUN_MAX, cancelBody, checkGraph, errorAnswer, graphShape, parseBody, pathParts, resetBody,
   retryBody, signalRequest, startRequest, traceContext, wholeNumber,
   type EngineApi, type Graph, type GraphProblem, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView, type Signal, type WorkflowSummary,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 import type { ConnectRouter } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { isConnectPath } from "@graph-engine/connect";
+import { isConnectPath } from "@buffaflow/connect";
 import { libraryRoutes } from "./connect.ts";
 import { devEngineRoutes } from "./engine-connect.ts";
 import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
@@ -363,7 +363,7 @@ const PLACEHOLDER = `<!doctype html>
 code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}code{background:#222}}</style>
 </head><body>
 <h1>graph-engine dev</h1>
-<p>The API is up. The runs UI isn't built yet: run <code>pnpm --filter @graph-engine/ui build</code>, then reload.</p>
+<p>The API is up. The runs UI isn't built yet: run <code>pnpm --filter @buffaflow/ui build</code>, then reload.</p>
 <p>Meanwhile: <a href="/v1/runs?failedFirst=1">/v1/runs</a></p>
 <ul id="runs"></ul>
 <script>

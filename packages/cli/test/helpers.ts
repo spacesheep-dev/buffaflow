@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as core from "@graph-engine/core";
+import * as core from "@buffaflow/core";
 import { main, type Io } from "../src/main.ts";
 
 /** Whether the core's createEngine has landed: the end-to-end tests need it. */

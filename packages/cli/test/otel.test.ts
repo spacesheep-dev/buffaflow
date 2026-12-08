@@ -4,7 +4,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { EngineApi, StartRequest, StepRequest } from "@graph-engine/core";
+import type { EngineApi, StartRequest, StepRequest } from "@buffaflow/core";
 import { HttpHost } from "../src/host.ts";
 import { createApiServer } from "../src/server.ts";
 import { cli, hasEngine, tmp } from "./helpers.ts";

@@ -1,5 +1,5 @@
 {
-  "name": "@graph-engine/conformance",
+  "name": "@buffaflow/conformance",
   "version": "0.0.0",
   "type": "module",
   "description": "The tests every RunStore, Timer, Lock and Limiter must pass, and their benchmarks.",
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@graph-engine/core": "workspace:*"
+    "@buffaflow/core": "workspace:*"
   },
   "peerDependencies": {
     "vitest": "*"

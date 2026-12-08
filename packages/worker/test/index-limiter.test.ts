@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { RunIndexRow, RunStatus } from "@graph-engine/core";
+import type { RunIndexRow, RunStatus } from "@buffaflow/core";
 import type { Remote } from "../src/env.ts";
 import type { IndexObject } from "../src/index-object.ts";
 import type { LimiterObject } from "../src/limiter-object.ts";

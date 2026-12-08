@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   ConflictError, FakeClock, cannedHost, countingIds, createEngine, indexRowOf, replay, type Graph, type HostFile,
-} from "@graph-engine/core";
-import { runId, sampleEntries, sleep, waitFor } from "@graph-engine/conformance";
+} from "@buffaflow/core";
+import { runId, sampleEntries, sleep, waitFor } from "@buffaflow/conformance";
 import { openSqlite } from "../src/index.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ge-sqlite-x-"));

@@ -1,5 +1,5 @@
 // Workflows: the list, one workflow's page with its graph (read-only), and the form that starts a run of it.
-import type { GraphNode, Json, NodeTypeInfo, PortSpec, RunIndexRow, WorkflowSummary } from "@graph-engine/core";
+import type { GraphNode, Json, NodeTypeInfo, PortSpec, RunIndexRow, WorkflowSummary } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { deepActive, focusables, trapTab, useFocusTrap } from "./focus.ts";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";

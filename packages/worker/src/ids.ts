@@ -1,4 +1,4 @@
-import type { RunId } from "@graph-engine/core";
+import type { RunId } from "@buffaflow/core";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 

@@ -7,7 +7,7 @@
 // golden's order. engine.test.ts covers the binding.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { T0, parseDuration, type Graph, type HostFile, type RunId } from "@graph-engine/core";
+import { T0, parseDuration, type Graph, type HostFile, type RunId } from "@buffaflow/core";
 import type { Remote } from "../src/env.ts";
 import type { LimiterObject } from "../src/limiter-object.ts";
 import { engine, runObject, sleep } from "./helpers.ts";

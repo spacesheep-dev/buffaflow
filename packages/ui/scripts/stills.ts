@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
-import type { RunStatus } from "@graph-engine/core";
+import type { RunStatus } from "@buffaflow/core";
 import { engineAt } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));

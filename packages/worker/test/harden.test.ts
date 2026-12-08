@@ -1,7 +1,7 @@
 // The Worker's /v1 under bad input and slow readers: body limits (413), shapes (400 with the field), one error
 // shape with no internals, live views that are bounded and capped, and random JSON at every route.
 import { describe, expect, it } from "vitest";
-import { BODY_MAX, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, mutated, randomJson, seeded, type Graph } from "@graph-engine/core";
+import { BODY_MAX, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, mutated, randomJson, seeded, type Graph } from "@buffaflow/core";
 import { engine, asking, chain, runObject, sleep, until, untilStatus } from "./helpers.ts";
 
 const http = (path: string, init?: RequestInit) => engine.fetch(new Request(`https://engine${path}`, init));

@@ -3,7 +3,7 @@
 // sends each call where the Worker itself would. Not run here: the timer (the object's alarm), the lock (the
 // object itself) and the limiter (its own tests), and listing across scopes, which the Worker doesn't have.
 import { env } from "cloudflare:workers";
-import { ConflictError, type RunId, type RunIndexRow, type RunStore } from "@graph-engine/core";
+import { ConflictError, type RunId, type RunIndexRow, type RunStore } from "@buffaflow/core";
 import { runConformance } from "../../conformance/src/index.ts";
 import type { Remote } from "../src/env.ts";
 import type { IndexObject } from "../src/index-object.ts";

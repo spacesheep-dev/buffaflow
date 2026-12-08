@@ -1,6 +1,6 @@
 // What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
 // graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
-import { FLOW_PORTS, typesFit, type Graph, type GraphNode, type GraphWire, type Json, type NodeTypeInfo } from "@graph-engine/core";
+import { FLOW_PORTS, typesFit, type Graph, type GraphNode, type GraphWire, type Json, type NodeTypeInfo } from "@buffaflow/core";
 import { STATE, type Point, type View, type VNode, type VPort } from "./model.ts";
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;

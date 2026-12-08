@@ -5,8 +5,8 @@ import { createConnectTransport } from "@connectrpc/connect-node";
 import {
   createEngine, createMemoryBackend, journalEntryFromProto, runViewFromProto, startToProto, valueFromProto, valueToProto,
   type Graph, type GraphWire, type Host, type JournalEntry, type NodeTypeInfo, type RunView, type StepResult,
-} from "@graph-engine/core";
-import { EngineService, RunStatus } from "@graph-engine/proto";
+} from "@buffaflow/core";
+import { EngineService, RunStatus } from "@buffaflow/proto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApiServer } from "../src/server.ts";
 

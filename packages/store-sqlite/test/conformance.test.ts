@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll } from "vitest";
-import { lockHolderFromChild, runConformance, type OpenContext } from "@graph-engine/conformance";
+import { lockHolderFromChild, runConformance, type OpenContext } from "@buffaflow/conformance";
 import { openSqlite } from "../src/index.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ge-sqlite-"));

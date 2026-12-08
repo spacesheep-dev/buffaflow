@@ -1,6 +1,6 @@
 // Timers for a local process: wakes runs in this process, and passes each wake to a stored timer (when there is one)
 // so a later `resume` or `dev` finds it.
-import type { RunId, Timer } from "@graph-engine/core";
+import type { RunId, Timer } from "@buffaflow/core";
 
 /** setTimeout's longest delay; longer waits re-arm. */
 const MAX_DELAY = 2 ** 31 - 1;

@@ -1,8 +1,8 @@
 // EngineService over Connect, through the service binding's fetch: every call, in binary and in proto JSON.
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
-import { fetchTransport } from "@graph-engine/connect";
-import { journalEntryFromProto, runViewFromProto, startToProto, valueToProto, type JournalEntry } from "@graph-engine/core";
-import { EngineService, RunStatus } from "@graph-engine/proto";
+import { fetchTransport } from "@buffaflow/connect";
+import { journalEntryFromProto, runViewFromProto, startToProto, valueToProto, type JournalEntry } from "@buffaflow/core";
+import { EngineService, RunStatus } from "@buffaflow/proto";
 import { describe, expect, it } from "vitest";
 import { asking, chain, engine, ledger, runObject, until, untilStatus } from "./helpers.ts";
 

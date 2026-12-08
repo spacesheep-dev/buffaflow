@@ -1,6 +1,6 @@
 // Trace context with nothing recorded: every span gets a new span id in the run's trace (a new trace when there is
 // no parent), so the host's own spans join it. For a runtime with no OpenTelemetry SDK, such as a Worker.
-import type { SpanHandle, Telemetry, TraceContext } from "@graph-engine/core";
+import type { SpanHandle, Telemetry, TraceContext } from "@buffaflow/core";
 
 const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 

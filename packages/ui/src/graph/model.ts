@@ -1,7 +1,7 @@
 // What the canvas draws: each node as a box with its ports at known places, each wire between two of them. Sizes are
 // fixed numbers, so wires and hit tests come from this model alone and nothing is measured in the DOM.
 import { routeWires } from "./route.ts";
-import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortSpec } from "@graph-engine/core";
+import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortSpec } from "@buffaflow/core";
 
 export const NODE_W = 188;
 export const HEAD_H = 34;

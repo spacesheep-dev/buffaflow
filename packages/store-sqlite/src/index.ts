@@ -19,7 +19,7 @@ import {
   type RunStatus,
   type RunStore,
   type Timer,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 
 /** Limits per node type, per scope. "*" covers types not named; a type with neither is unlimited. */
 export type LimitConfig = Record<string, { concurrent?: number; perMinute?: number }>;

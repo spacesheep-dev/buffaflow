@@ -44,27 +44,27 @@ importers:
       '@bufbuild/protobuf':
         specifier: ^2.17.0
         version: 2.17.0
+      '@buffaflow/connect':
+        specifier: workspace:*
+        version: link:../connect
+      '@buffaflow/core':
+        specifier: workspace:*
+        version: link:../core
+      '@buffaflow/otel':
+        specifier: workspace:*
+        version: link:../otel
+      '@buffaflow/proto':
+        specifier: workspace:*
+        version: link:../proto
+      '@buffaflow/store-sqlite':
+        specifier: workspace:*
+        version: link:../store-sqlite
       '@connectrpc/connect':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)
       '@connectrpc/connect-node':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))
-      '@graph-engine/connect':
-        specifier: workspace:*
-        version: link:../connect
-      '@graph-engine/core':
-        specifier: workspace:*
-        version: link:../core
-      '@graph-engine/otel':
-        specifier: workspace:*
-        version: link:../otel
-      '@graph-engine/proto':
-        specifier: workspace:*
-        version: link:../proto
-      '@graph-engine/store-sqlite':
-        specifier: workspace:*
-        version: link:../store-sqlite
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -89,7 +89,7 @@ importers:
 
   packages/conformance:
     dependencies:
-      '@graph-engine/core':
+      '@buffaflow/core':
         specifier: workspace:*
         version: link:../core
       vitest:
@@ -105,31 +105,31 @@ importers:
       '@bufbuild/protobuf':
         specifier: ^2.17.0
         version: 2.17.0
+      '@buffaflow/core':
+        specifier: workspace:*
+        version: link:../core
+      '@buffaflow/proto':
+        specifier: workspace:*
+        version: link:../proto
       '@connectrpc/connect':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)
       '@connectrpc/connect-web':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))
-      '@graph-engine/core':
-        specifier: workspace:*
-        version: link:../core
-      '@graph-engine/proto':
-        specifier: workspace:*
-        version: link:../proto
 
   packages/core:
     dependencies:
       '@bufbuild/protobuf':
         specifier: ^2.17.0
         version: 2.17.0
-      '@graph-engine/proto':
+      '@buffaflow/proto':
         specifier: workspace:*
         version: link:../proto
 
   packages/otel:
     dependencies:
-      '@graph-engine/core':
+      '@buffaflow/core':
         specifier: workspace:*
         version: link:../core
       '@opentelemetry/api':
@@ -151,19 +151,19 @@ importers:
 
   packages/store-postgres:
     dependencies:
-      '@graph-engine/core':
+      '@buffaflow/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
+      '@buffaflow/conformance':
+        specifier: workspace:*
+        version: link:../conformance
       '@electric-sql/pglite':
         specifier: ^0.6.2
         version: 0.6.2
       '@electric-sql/pglite-socket':
         specifier: ^0.3.2
         version: 0.3.2(@electric-sql/pglite-age@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite-pg_hashids@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite-pg_ivm@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite-pg_textsearch@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite-pg_uuidv7@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite-pgtap@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite-pgvector@0.1.2(@electric-sql/pglite@0.6.2))(@electric-sql/pglite@0.6.2)
-      '@graph-engine/conformance':
-        specifier: workspace:*
-        version: link:../conformance
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
@@ -173,11 +173,11 @@ importers:
 
   packages/store-sqlite:
     dependencies:
-      '@graph-engine/core':
+      '@buffaflow/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
-      '@graph-engine/conformance':
+      '@buffaflow/conformance':
         specifier: workspace:*
         version: link:../conformance
 
@@ -186,28 +186,28 @@ importers:
       '@bufbuild/protobuf':
         specifier: ^2.17.0
         version: 2.17.0
+      '@buffaflow/core':
+        specifier: workspace:*
+        version: link:../core
+      '@buffaflow/proto':
+        specifier: workspace:*
+        version: link:../proto
       '@connectrpc/connect':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)
       '@connectrpc/connect-web':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))
-      '@graph-engine/core':
-        specifier: workspace:*
-        version: link:../core
-      '@graph-engine/proto':
-        specifier: workspace:*
-        version: link:../proto
       preact:
         specifier: ^11.3.0
         version: 11.3.0
     devDependencies:
+      '@buffaflow/connect':
+        specifier: workspace:*
+        version: link:../connect
       '@connectrpc/connect-node':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))
-      '@graph-engine/connect':
-        specifier: workspace:*
-        version: link:../connect
       axe-core:
         specifier: ^4.14.1
         version: 4.14.1
@@ -220,19 +220,22 @@ importers:
 
   packages/worker:
     dependencies:
-      '@graph-engine/connect':
+      '@buffaflow/connect':
         specifier: workspace:*
         version: link:../connect
-      '@graph-engine/core':
+      '@buffaflow/core':
         specifier: workspace:*
         version: link:../core
-      '@graph-engine/otel':
+      '@buffaflow/otel':
         specifier: workspace:*
         version: link:../otel
     devDependencies:
       '@bufbuild/protobuf':
         specifier: ^2.17.0
         version: 2.17.0
+      '@buffaflow/proto':
+        specifier: workspace:*
+        version: link:../proto
       '@cloudflare/vitest-plugin':
         specifier: 1.10.4
         version: 1.10.4(@types/node@26.6.11)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)))
@@ -242,9 +245,6 @@ importers:
       '@connectrpc/connect':
         specifier: ^2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.17.0)
-      '@graph-engine/proto':
-        specifier: workspace:*
-        version: link:../proto
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15))

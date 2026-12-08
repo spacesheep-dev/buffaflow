@@ -77,7 +77,7 @@ graph-engine history <run>      # the journal, one line per entry
 **5. Open the runs UI.** Build it once, then serve it:
 
 ```sh
-pnpm --filter @graph-engine/ui build
+pnpm --filter @buffaflow/ui build
 graph-engine dev                # open http://127.0.0.1:7420
 ```
 

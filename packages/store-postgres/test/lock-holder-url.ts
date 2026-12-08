@@ -1,6 +1,6 @@
 // The cross-process lock holder for a real Postgres: node lock-holder-url.ts <url> <schema> <run> <holdMs> <leaseMs>
 import pg from "pg";
-import { holdLock } from "@graph-engine/conformance";
+import { holdLock } from "@buffaflow/conformance";
 import { fromPool, openPostgres } from "../src/index.ts";
 
 const [url, schema, run, holdMs, leaseMs] = process.argv.slice(2);

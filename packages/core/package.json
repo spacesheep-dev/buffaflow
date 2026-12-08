@@ -1,5 +1,5 @@
 {
-  "name": "@graph-engine/core",
+  "name": "@buffaflow/core",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@graph-engine/proto": "workspace:*"
+    "@buffaflow/proto": "workspace:*"
   }
 }

@@ -4,8 +4,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   FakeClock, cannedHost, countingIds, createEngine, indexRowOf, replay, type Graph, type HostFile, type RunStore,
-} from "@graph-engine/core";
-import { runId, sampleEntries, waitFor } from "@graph-engine/conformance";
+} from "@buffaflow/core";
+import { runId, sampleEntries, waitFor } from "@buffaflow/conformance";
 import { openPostgres } from "../src/index.ts";
 
 let db: PGlite;

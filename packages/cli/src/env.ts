@@ -1,8 +1,8 @@
 // The engine, wired for a laptop: a SQLite file (or memory), the CLI's hosts, a real clock.
 import { existsSync } from "node:fs";
-import type { Clock, EngineOptions, Ids, JournalEntry, RunId, Telemetry, Timer } from "@graph-engine/core";
-import { createEngine, watchAfter, type Engine } from "@graph-engine/core";
-import { openSqlite } from "@graph-engine/store-sqlite";
+import type { Clock, EngineOptions, Ids, JournalEntry, RunId, Telemetry, Timer } from "@buffaflow/core";
+import { createEngine, watchAfter, type Engine } from "@buffaflow/core";
+import { openSqlite } from "@buffaflow/store-sqlite";
 import { RoutingHost, sqliteRunHosts, type RunHosts } from "./hosts.ts";
 import { LocalTimer } from "./timer.ts";
 import { newRunId } from "./util.ts";

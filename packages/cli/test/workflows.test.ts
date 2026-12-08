@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkGraph, type EngineApi, type Graph } from "@graph-engine/core";
+import { checkGraph, type EngineApi, type Graph } from "@buffaflow/core";
 import { startDev, type DevServer } from "../src/dev.ts";
 import { scaffold } from "../src/scaffold.ts";
 import { createApiServer } from "../src/server.ts";

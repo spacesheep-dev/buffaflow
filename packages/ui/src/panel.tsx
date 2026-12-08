@@ -1,5 +1,5 @@
 // The step panel under the timeline: the selected step, its input and its output (GetPayload), its attempts.
-import type { JournalEntry, Json, RunView, StepView } from "@graph-engine/core";
+import type { JournalEntry, Json, RunView, StepView } from "@buffaflow/core";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, OfflineError, type Client } from "./api.ts";
 import { fmtClockS, fmtDur, itemRanges, stepTitle, type Seg } from "./model.ts";

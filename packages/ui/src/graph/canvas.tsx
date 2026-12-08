@@ -2,7 +2,7 @@
 // Nodes are boxes with their ports, execution wires solid, value wires dashed in their type's colour.
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
-import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@graph-engine/core";
+import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { memo } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { stateClass } from "../model.ts";

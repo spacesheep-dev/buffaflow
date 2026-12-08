@@ -2,7 +2,7 @@
 // Kept in the runs file, in the CLI's own table (cli_runs): the journal itself doesn't name a host.
 import type { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, resolve } from "node:path";
-import type { Graph, Host, NodeTypeInfo, RunId, StepRequest, StepResult } from "@graph-engine/core";
+import type { Graph, Host, NodeTypeInfo, RunId, StepRequest, StepResult } from "@buffaflow/core";
 import { openHost, type CallCounter, type LocalHost } from "./host.ts";
 
 export interface RunHosts {

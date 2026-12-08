@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ConflictError, type JournalEntry, type ListRunsQuery, type RunId, type RunIndexRow, type RunStatus } from "@graph-engine/core";
+import { ConflictError, type JournalEntry, type ListRunsQuery, type RunId, type RunIndexRow, type RunStatus } from "@buffaflow/core";
 import { indexRow, runId, sampleEntries, sha256Hex, sleep, TestClock, waitFor } from "./helpers.ts";
 import type { Backend, ConformanceTarget, LimitConfig, OpenContext } from "./types.ts";
 

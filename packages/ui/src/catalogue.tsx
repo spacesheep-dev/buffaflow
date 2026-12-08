@@ -1,6 +1,6 @@
 // Node types (the host's catalogue, with each type's ports, timeout and version) and Settings (read-only limits and
 // telemetry, as the host runs with them).
-import type { NodeKind, NodeTypeInfo, PortSpec, SettingsView } from "@graph-engine/core";
+import type { NodeKind, NodeTypeInfo, PortSpec, SettingsView } from "@buffaflow/core";
 import { useMemo, useState } from "preact/hooks";
 import { Page, Pending, SkelRows, Stale, useLoad, type Loaded } from "./library.tsx";
 import type { PageProps } from "./workflows.tsx";

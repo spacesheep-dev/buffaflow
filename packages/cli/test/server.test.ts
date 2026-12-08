@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { request } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
-import { ConflictError, type EngineApi, type JournalEntry, type ListRunsQuery, type RunView } from "@graph-engine/core";
+import { ConflictError, type EngineApi, type JournalEntry, type ListRunsQuery, type RunView } from "@buffaflow/core";
 import { createApiServer, type ServeOptions } from "../src/server.ts";
 
 const entry = (seq: number): JournalEntry => ({ seq, at: 1000 + seq, type: "signal_received", signal: { id: `s${seq}`, name: "x" } });

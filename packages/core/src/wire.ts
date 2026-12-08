@@ -8,7 +8,7 @@
 // - key order inside a graph node, wire or wait that isn't the order here; a node's `at` is whole numbers.
 import { create, fromJson, toJson } from "@bufbuild/protobuf";
 import { type Duration, type Timestamp, type Value, ValueSchema, durationFromMs, durationMs, timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
-import * as pb from "@graph-engine/proto";
+import * as pb from "@buffaflow/proto";
 import type {
   BlobRef, Graph, GraphNode, GraphStateField, GraphWire, JournalEntry, Json, ListRunsQuery, NodeKind, NodeTypeInfo, PortSpec, RetryPolicy, RunIndexRow,
   RunStatus, RunView, Signal, StartRequest, StepRequest, StepResult, StepView, TraceContext, WaitSpec,

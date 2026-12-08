@@ -3,7 +3,7 @@
 // ListRuns and StartRun pinned to one scope, as Spacesheep pins a page's runs to its space. GraphSteps answers each
 // step as `graph-engine dev` does for the seed workflows: the CLI's FixtureHost, one per workflow. Not deployed.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { Graph, GraphNode, NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
+import type { Graph, GraphNode, NodeTypeInfo, StepRequest, StepResult } from "@buffaflow/core";
 import { FixtureHost, mergeInfo, type Fixtures } from "../../../cli/src/host.ts";
 
 import approval from "../../../ui/scripts/real/approval.json";

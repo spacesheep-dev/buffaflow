@@ -5,12 +5,12 @@ import {
   BODY_MAX, cancelBody, journalEntryToProto, listRunsFromProto, resetBody, retryBody, runIndexRowToProto, runViewToProto, signalFromProto, signalRequest,
   startFromProto, startRequest, traceContext, valueFromProto, valueToProto, EngineError,
   type EngineApi, type JournalEntry,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 import {
   CancelRunResponseSchema, EngineService, ExportJournalResponseSchema, GetPayloadResponseSchema, GetRunResponseSchema, ListRunEventsResponseSchema,
   ListRunsResponseSchema, ResetToNodeResponseSchema, RetryStepResponseSchema, SendSignalResponseSchema, StartRunResponseSchema, WakeRunResponseSchema,
   WatchRunResponseSchema, type ExportJournalResponse, type WatchRunResponse,
-} from "@graph-engine/proto";
+} from "@buffaflow/proto";
 import { connectError } from "./errors.ts";
 
 /** What the routes call: an engine (core's, or the Worker's entrypoint with its watch stream turned into entries). */

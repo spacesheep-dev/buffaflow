@@ -4,7 +4,7 @@
 //   main A, main B   main's core (`git show <ref>:packages/core/src`, default ref main), two copies loaded apart: their
 //                    gap is the noise between two module copies of the same code, which is what unset is to main
 //   unset            this branch, no telemetry option
-//   off              this branch, @graph-engine/otel on the OpenTelemetry API with no SDK (every call a no-op)
+//   off              this branch, @buffaflow/otel on the OpenTelemetry API with no SDK (every call a no-op)
 //   context          this branch, trace context only (the Worker's: a span id per span, nothing recorded)
 //   on               this branch, the SDK recording every span and metric, spans exported in batches to nowhere
 // Variants take turns, round by round, so a slow patch of the machine hits each one alike.
@@ -197,7 +197,7 @@ if (WRITE) {
     "",
     `- main: \`${REF}\` at \`${main.sha}\`; this branch: \`${execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: here, encoding: "utf8" }).trim()}\``,
     `- Machine: ${cpus()[0]?.model ?? "?"} × ${cpus().length}, ${Math.round(totalmem() / 2 ** 30)} GB, Node ${process.version}${battery ? `, ${battery}` : ""}`,
-    "- unset: no telemetry option. off: @graph-engine/otel with no SDK. context: trace context only (the Worker's).",
+    "- unset: no telemetry option. off: @buffaflow/otel with no SDK. context: trace context only (the Worker's).",
     "  on: the OpenTelemetry SDK recording every span and metric, spans exported in batches to nowhere.",
     "",
   ];

@@ -1,5 +1,5 @@
 import { Code, ConnectError } from "@connectrpc/connect";
-import { errorAnswer } from "@graph-engine/core";
+import { errorAnswer } from "@buffaflow/core";
 
 const BY_STATUS: Record<number, Code> = {
   400: Code.InvalidArgument,

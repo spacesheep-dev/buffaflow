@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ConflictError } from "@graph-engine/core";
-import { lockHolderFromChild, runConformance, runId, sampleEntries, sleep, waitFor } from "@graph-engine/conformance";
+import { ConflictError } from "@buffaflow/core";
+import { lockHolderFromChild, runConformance, runId, sampleEntries, sleep, waitFor } from "@buffaflow/conformance";
 import { fromPool, openPostgres } from "../src/index.ts";
 
 let db: PGlite;

@@ -8,7 +8,7 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider, type Readabl
 import { AggregationTemporality, MeterProvider, MetricReader, type DataPoint, type Histogram, type MetricData } from "@opentelemetry/sdk-metrics";
 import {
   ATTR, cannedHost, createEngine, createMemoryBackend, runFixture, type Graph, type HostFile, type JournalEntry, type Telemetry,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 import { childContext, otelTelemetry, parseTraceContext, traceContextTelemetry } from "../src/index.ts";
 
 const root = fileURLToPath(new URL("../../../testdata/", import.meta.url));
@@ -95,7 +95,7 @@ const sum = (m: MetricData | undefined, attrs: Record<string, unknown> = {}): nu
     .filter((p) => Object.entries(attrs).every(([k, v]) => p.attributes[k] === v))
     .reduce((n, p) => n + p.value, 0);
 
-describe("@graph-engine/otel", () => {
+describe("@buffaflow/otel", () => {
   let providers: TracerProvider[] = [];
   afterEach(async () => {
     for (const p of providers) await p.shutdown();

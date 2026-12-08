@@ -2,8 +2,8 @@
 // starts and follows a run there, `replay --remote <url> <run>` reads its journal from there.
 import { Code, ConnectError, createClient, type Client } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
-import { journalEntryFromProto, runViewFromProto, startToProto, type RunStatus, type RunView, type StartRequest } from "@graph-engine/core";
-import { EngineService } from "@graph-engine/proto";
+import { journalEntryFromProto, runViewFromProto, startToProto, type RunStatus, type RunView, type StartRequest } from "@buffaflow/core";
+import { EngineService } from "@buffaflow/proto";
 import type { Io } from "./main.ts";
 import { JournalPrinter } from "./print.ts";
 import { sleep, UsageError } from "./util.ts";

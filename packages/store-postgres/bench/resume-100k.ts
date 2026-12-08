@@ -1,7 +1,7 @@
 // Resume of a 100,000-entry run on Postgres (PGlite, in this process): a new backend and a new engine wake it.
 // `node packages/store-postgres/bench/resume-100k.ts`. The same run as bench/resume-100k.ts at the repo root.
 import { PGlite } from "@electric-sql/pglite";
-import { createEngine, replay, FakeClock, countingIds, testNodeTypes, type EngineOptions, type Graph, type JournalEntry, type StepRequest, type StepResult } from "@graph-engine/core";
+import { createEngine, replay, FakeClock, countingIds, testNodeTypes, type EngineOptions, type Graph, type JournalEntry, type StepRequest, type StepResult } from "@buffaflow/core";
 import { openPostgres } from "../src/index.ts";
 
 const body = ["a", "b", "c", "d"];

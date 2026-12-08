@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { abortAllDurableObjects } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { JournalEntry, RunView } from "@graph-engine/core";
+import type { JournalEntry, RunView } from "@buffaflow/core";
 import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
 
 describe("a run in its Durable Object", () => {

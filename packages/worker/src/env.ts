@@ -1,4 +1,4 @@
-import type { NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@graph-engine/core";
+import type { NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@buffaflow/core";
 import type { IndexObject } from "./index-object.ts";
 import type { LimiterObject } from "./limiter-object.ts";
 import type { RunObject } from "./run-object.ts";

@@ -23,7 +23,7 @@ The journal matches the golden except for the run id and the times (`at`, `deadl
 ## The runs UI on the engine
 
 `pnpm dev:ui` runs the same engine behind a different stand-in (`dev/ui/`): it serves the built UI (`ui/dist`, so
-`pnpm --filter @graph-engine/ui build` first) and proxies the UI's Connect calls to the engine, pinning ListRuns and
+`pnpm --filter @buffaflow/ui build` first) and proxies the UI's Connect calls to the engine, pinning ListRuns and
 StartRun to one scope as Spacesheep pins a page's runs to its space. Spacesheep sets the scope from the space the person opened and
 overrides whatever the browser sends, so the UI has no scope setting. Its `GraphSteps` answers from the UI's seed
 workflows (`ui/scripts/real`), as `graph-engine dev` does. No LibraryService here (Spacesheep keeps the workflows):

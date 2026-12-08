@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { JournalEntry } from "@graph-engine/core";
+import type { JournalEntry } from "@buffaflow/core";
 import { JournalPrinter, runTable } from "../src/print.ts";
 import { formatDuration, parseArgs, parseDuration, ulid } from "../src/util.ts";
 import { inferNodeTypes } from "../src/types.ts";

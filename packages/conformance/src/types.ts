@@ -1,4 +1,4 @@
-import type { Clock, Limiter, Lock, RunId, RunStore, Timer } from "@graph-engine/core";
+import type { Clock, Limiter, Lock, RunId, RunStore, Timer } from "@buffaflow/core";
 
 /**
  * Limits per node type, applied per scope. "*" is the default for types not named.

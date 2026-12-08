@@ -22,11 +22,11 @@ journals in `testdata/golden`: a port of the core to another language passes whe
 ## Telemetry (OpenTelemetry)
 
 The engine reports through `EngineOptions.telemetry` (contract.ts). Unset, nothing is called and nothing costs:
-`node bench/telemetry.ts` checks that against main (`bench/TELEMETRY.md`). `@graph-engine/otel` maps the hook onto
+`node bench/telemetry.ts` checks that against main (`bench/TELEMETRY.md`). `@buffaflow/otel` maps the hook onto
 `@opentelemetry/api`; the app picks the SDK and the exporter.
 
 ```ts
-import { otelTelemetry } from "@graph-engine/otel";
+import { otelTelemetry } from "@buffaflow/otel";
 const engine = createEngine({ ...opts, telemetry: otelTelemetry() }); // the global tracer and meter
 ```
 
@@ -40,7 +40,7 @@ const engine = createEngine({ ...opts, telemetry: otelTelemetry() }); // the glo
 - **Long runs:** every later activation (a wake, a signal, an answer days on) is the root of its own trace, with a
   span link to the start, so no trace stays open for the life of the run. Every span carries `graph.run.id`: search
   for it to see the whole run.
-- **The Worker** has no SDK: it passes W3C trace context only (`@graph-engine/otel/propagate`). With no spans to
+- **The Worker** has no SDK: it passes W3C trace context only (`@buffaflow/otel/propagate`). With no spans to
   carry a link, every host call stays in the run's trace, so Spacesheep's spans for a run sit together.
   `TRACE_CONTEXT = "0"` turns it off.
 

@@ -1,5 +1,5 @@
 // The runs inspector: the runs list (rail), a run's timeline and its step panel, the actions, and the four states.
-import type { JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, StepView } from "@graph-engine/core";
+import type { JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, StepView } from "@buffaflow/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { trapTab, useFocusTrap } from "./focus.ts";
 import { ApiError, OfflineError, type Client, type RunDetail } from "./api.ts";

@@ -1,7 +1,7 @@
 // The engine with its host over Connect (HOST_PROTOCOL = "connect"): steps, node types, a resume, a cancelled job.
 import { env } from "cloudflare:workers";
-import { connectHost, fetchTransport } from "@graph-engine/connect";
-import type { JournalEntry } from "@graph-engine/core";
+import { connectHost, fetchTransport } from "@buffaflow/connect";
+import type { JournalEntry } from "@buffaflow/core";
 import { describe, expect, it } from "vitest";
 import { FAKE_TYPES } from "../fake-steps.ts";
 import { asking, chain, engine, handOff, ledger, start, until, untilStatus } from "../helpers.ts";

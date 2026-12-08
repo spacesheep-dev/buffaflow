@@ -1,7 +1,7 @@
 // A second process for the cross-process lock tests, talking to the parent's PGlite through pglite-socket:
 // node lock-holder.ts <socket dir> <schema> <run> <holdMs> <leaseMs>
 import pg from "pg";
-import { holdLock } from "@graph-engine/conformance";
+import { holdLock } from "@buffaflow/conformance";
 import { openPostgres } from "../src/index.ts";
 import { inlineDriver } from "./inline-driver.ts";
 

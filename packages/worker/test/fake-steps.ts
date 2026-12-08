@@ -1,6 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import type { Json, NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@graph-engine/core";
-import { fetchHandler, hostRoutes } from "@graph-engine/connect";
+import type { Json, NodeTypeInfo, RunId, StepId, StepRequest, StepResult } from "@buffaflow/core";
+import { fetchHandler, hostRoutes } from "@buffaflow/connect";
 import type { Env } from "../src/env.ts";
 
 export interface TestEnv extends Env {

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Json, ListRunsQuery, RunId, RunIndexRow, RunStatus } from "@graph-engine/core";
+import type { Json, ListRunsQuery, RunId, RunIndexRow, RunStatus } from "@buffaflow/core";
 import type { Env } from "./env.ts";
 
 const DEFAULT_LIMIT = 50;

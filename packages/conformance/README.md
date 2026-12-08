@@ -1,10 +1,10 @@
-# @graph-engine/conformance
+# @buffaflow/conformance
 
 The tests every `RunStore`, `Timer`, `Lock` and `Limiter` must pass, and the store benchmarks.
 
 ```ts
 // packages/<your store>/test/conformance.test.ts
-import { runConformance } from "@graph-engine/conformance";
+import { runConformance } from "@buffaflow/conformance";
 
 runConformance({
   name: "memory",

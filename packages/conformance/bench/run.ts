@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import * as core from "@graph-engine/core";
+import * as core from "@buffaflow/core";
 import { benchStore, resultsTable, type BenchResult, type BenchTarget } from "../src/bench.ts";
 import { openSqlite } from "../../store-sqlite/src/index.ts";
 import { openPostgres } from "../../store-postgres/src/index.ts";

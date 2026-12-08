@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
-import { JournalEntrySchema, RunStepRequestSchema, RunStepResponseSchema, RunViewSchema, StartRunRequestSchema } from "@graph-engine/proto";
+import { JournalEntrySchema, RunStepRequestSchema, RunStepResponseSchema, RunViewSchema, StartRunRequestSchema } from "@buffaflow/proto";
 import { describe, expect, it } from "vitest";
 import {
   durationFromProto, durationToProto, journalEntryFromProto, journalEntryToProto, listRunsFromProto, listRunsToProto, nodeTypeFromProto, nodeTypeToProto,

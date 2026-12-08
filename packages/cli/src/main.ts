@@ -1,7 +1,7 @@
 // `graph-engine`: run graphs on a laptop, on a SQLite file, with stand-in nodes.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Graph, Json, RunId, RunStatus, RunView, Signal, StartRequest } from "@graph-engine/core";
+import type { Graph, Json, RunId, RunStatus, RunView, Signal, StartRequest } from "@buffaflow/core";
 import { dbPath, fileExists, NotReadyError, openEnv, type Env, type EnvOptions } from "./env.ts";
 import type { Fixtures } from "./host.ts";
 import { defaultFixtures, hostSpec } from "./hosts.ts";

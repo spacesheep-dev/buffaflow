@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   BODY_MAX, WATCHERS_PER_RUN_MAX, createEngine, createMemoryBackend, mutated, randomJson, seeded, testNodeTypes,
   type FakeClock, type Graph, type StepRequest, type StepResult,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 import { createApiServer } from "../src/server.ts";
 import { WorkflowFolder } from "../src/workflows.ts";
 

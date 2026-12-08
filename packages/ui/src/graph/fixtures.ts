@@ -1,5 +1,5 @@
 // Graphs for the canvas's own page, its stills, its tests and its speed test. Not shipped in the element.
-import type { Graph, GraphNode, GraphWire, NodeTypeInfo, StepView } from "@graph-engine/core";
+import type { Graph, GraphNode, GraphWire, NodeTypeInfo, StepView } from "@buffaflow/core";
 
 const ex = (...names: string[]) => names.map((name) => ({ name, execution: true }));
 

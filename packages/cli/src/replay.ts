@@ -2,8 +2,8 @@
 // The host answers each step as the journal says it did, the clock reads each entry's time, and the run is driven by
 // the same outside calls (signals, wakes, cancel, retry, reset) in the same order.
 import { existsSync, readFileSync } from "node:fs";
-import { openSqlite } from "@graph-engine/store-sqlite";
-import { JOURNAL_FORMAT, testNodeTypes, type BlobRef, type Json, type NodeTypeInfo, type Graph, type JournalEntry, type RunId, type StepRequest, type StepResult } from "@graph-engine/core";
+import { openSqlite } from "@buffaflow/store-sqlite";
+import { JOURNAL_FORMAT, testNodeTypes, type BlobRef, type Json, type NodeTypeInfo, type Graph, type JournalEntry, type RunId, type StepRequest, type StepResult } from "@buffaflow/core";
 import { openEnv, type Env } from "./env.ts";
 import { LocalHost, type Fixtures } from "./host.ts";
 import { readJsonFile, type Io } from "./main.ts";

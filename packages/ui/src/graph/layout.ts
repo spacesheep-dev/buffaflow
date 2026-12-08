@@ -1,6 +1,6 @@
 // Left to right, by itself: for a graph nobody has arranged. Columns by how far a node is from the start over any
 // wire, rows ordered so wires cross less, values pulled next to what reads them. Pure and the same every time.
-import type { Graph } from "@graph-engine/core";
+import type { Graph } from "@buffaflow/core";
 import { STATE, type Point, type VNode } from "./model.ts";
 
 export const COL_GAP = 84;

@@ -1,6 +1,6 @@
 // Waiting on you: every waiting step across runs, soonest deadline first. Answer an ask with its choices, send an
 // event or a job's result as JSON, and see when each timer wakes or times out.
-import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@graph-engine/core";
+import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@buffaflow/core";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";

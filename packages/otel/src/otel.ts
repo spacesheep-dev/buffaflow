@@ -6,14 +6,14 @@ import {
 } from "@opentelemetry/api";
 import {
   METRICS, SPAN_APPEND, SPAN_STEP, type MetricName, type SpanHandle, type SpanParent, type Telemetry, type TelemetryAttrs, type TraceContext,
-} from "@graph-engine/core";
+} from "@buffaflow/core";
 
-export const SCOPE_NAME = "@graph-engine/core";
+export const SCOPE_NAME = "@buffaflow/core";
 
 export interface OtelOptions {
-  /** Default: trace.getTracer("@graph-engine/core") from the global provider. */
+  /** Default: trace.getTracer("@buffaflow/core") from the global provider. */
   tracer?: Tracer;
-  /** Default: metrics.getMeter("@graph-engine/core") from the global provider. */
+  /** Default: metrics.getMeter("@buffaflow/core") from the global provider. */
   meter?: Meter;
 }
 

@@ -1,5 +1,5 @@
 {
-  "name": "@graph-engine/worker",
+  "name": "@buffaflow/worker",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,16 +12,16 @@
     "dev:ui": "wrangler dev -c dev/ui/wrangler.toml -c wrangler.toml --local"
   },
   "dependencies": {
-    "@graph-engine/connect": "workspace:*",
-    "@graph-engine/core": "workspace:*",
-    "@graph-engine/otel": "workspace:*"
+    "@buffaflow/connect": "workspace:*",
+    "@buffaflow/core": "workspace:*",
+    "@buffaflow/otel": "workspace:*"
   },
   "devDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "@cloudflare/vitest-plugin": "1.10.4",
     "@cloudflare/workers-types": "^5.20261203.1",
     "@connectrpc/connect": "^2.3.0",
-    "@graph-engine/proto": "workspace:*",
+    "@buffaflow/proto": "workspace:*",
     "vitest": "^5.1.2",
     "wrangler": "4.171.1"
   }

@@ -1,7 +1,7 @@
 // The Worker the bench runs: the real one, plus a host that answers every step at once.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { fetchHandler, hostRoutes } from "@graph-engine/connect";
-import type { NodeTypeInfo, StepRequest, StepResult } from "@graph-engine/core";
+import { fetchHandler, hostRoutes } from "@buffaflow/connect";
+import type { NodeTypeInfo, StepRequest, StepResult } from "@buffaflow/core";
 export * from "../src/index.ts";
 export { default } from "../src/index.ts";
 

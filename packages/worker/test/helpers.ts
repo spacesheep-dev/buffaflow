@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import type { Graph, GraphWire, Json, RunId, RunView } from "@graph-engine/core";
+import type { Graph, GraphWire, Json, RunId, RunView } from "@buffaflow/core";
 import type { Remote } from "../src/env.ts";
 import type { RunObject } from "../src/run-object.ts";
 import type { Engine } from "../src/index.ts";

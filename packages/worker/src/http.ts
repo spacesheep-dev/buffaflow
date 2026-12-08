@@ -1,7 +1,7 @@
 import {
   BODY_MAX, HTTP_PREFIX, TooLargeError, cancelBody, errorAnswer, parseBody, pathParts, resetBody, retryBody, signalRequest, startRequest, traceContext, wholeNumber,
-} from "@graph-engine/core";
-import type { EngineApi, ListRunsQuery, RunStatus } from "@graph-engine/core";
+} from "@buffaflow/core";
+import type { EngineApi, ListRunsQuery, RunStatus } from "@buffaflow/core";
 
 /** What the routes call: the Engine entrypoint's methods, with watchRun as a byte stream of JSON lines. */
 export type HttpApi = Omit<EngineApi, "watchRun" | "wake"> & {

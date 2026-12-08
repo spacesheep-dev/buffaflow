@@ -3,7 +3,7 @@
 // (engine-connect.ts), the library's LibraryService (library-client.ts).
 import { engineOverConnect, type EngineCalls, type StartRun } from "./engine-connect.ts";
 import { libraryOverConnect, type LibraryCalls } from "./library-client.ts";
-import type { Graph, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@graph-engine/core";
+import type { Graph, JournalEntry, Json, NodeTypeInfo, RunIndexRow, RunView, SettingsView, Signal, WorkflowSummary } from "@buffaflow/core";
 
 /** A request that got an answer, and the answer was an error. */
 export class ApiError extends Error {

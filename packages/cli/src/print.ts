@@ -1,5 +1,5 @@
 // One line per journal entry, with its time: what `run`, `resume` and `history` print.
-import type { Json, JournalEntry, RunIndexRow, RunView, WaitSpec } from "@graph-engine/core";
+import type { Json, JournalEntry, RunIndexRow, RunView, WaitSpec } from "@buffaflow/core";
 import { clockTime, formatDuration } from "./util.ts";
 
 export interface Style {

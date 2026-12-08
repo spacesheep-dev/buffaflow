@@ -1,5 +1,5 @@
 // The mock's stand-in for the engine's read calls: a run's index row and RunView, worked out from its journal.
-// Only for the mock server: the real ones come from @graph-engine/core.
+// Only for the mock server: the real ones come from @buffaflow/core.
 import type { BlobRef, Graph, JournalEntry, Json, RunIndexRow, RunView, StepView, WaitSpec } from "../../core/src/contract.ts";
 
 export interface MockRun {

@@ -1,5 +1,5 @@
 {
-  "name": "graph-engine",
+  "name": "buffaflow",
   "private": true,
   "type": "module",
   "engines": {

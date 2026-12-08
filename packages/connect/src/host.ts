@@ -1,8 +1,8 @@
 // HostService (host.proto): the engine's side, a Host that calls it, and a host's side for one written in JS.
 import { create } from "@bufbuild/protobuf";
 import { createClient, type ConnectRouter, type Transport } from "@connectrpc/connect";
-import { nodeTypeFromProto, nodeTypeToProto, stepRequestFromProto, stepRequestToProto, stepResultFromProto, stepResultToProto, type Host, type NodeTypeInfo, type StepRequest, type StepResult } from "@graph-engine/core";
-import { CancelJobResponseSchema, HostService, ListNodeTypesResponseSchema } from "@graph-engine/proto";
+import { nodeTypeFromProto, nodeTypeToProto, stepRequestFromProto, stepRequestToProto, stepResultFromProto, stepResultToProto, type Host, type NodeTypeInfo, type StepRequest, type StepResult } from "@buffaflow/core";
+import { CancelJobResponseSchema, HostService, ListNodeTypesResponseSchema } from "@buffaflow/proto";
 import { connectError } from "./errors.ts";
 
 /** A Host over Connect. Its registry is asked for with loadNodeTypes(); nodeType() answers from what it has learnt. */

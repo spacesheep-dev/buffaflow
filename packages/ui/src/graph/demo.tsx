@@ -1,7 +1,7 @@
 // The canvas on a page of its own: `vite` then /graph.html. For building it, for stills and for the speed test.
 //   ?graph=<name in testdata/graphs | demo | big>  &mode=view|edit|run  &theme=light|dark  &n=500 (big)
 //   &base=<engine url>&workflow=<id>: load GET /v1/workflows/:id and /v1/node-types, and Save with PUT
-import { testNodeTypes, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@graph-engine/core";
+import { testNodeTypes, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import styles from "../styles.css?inline";
