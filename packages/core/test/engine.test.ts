@@ -370,6 +370,23 @@ describe("payloads and views", () => {
     expect(await blobbed(wide)).toBe(true);
   });
 
+  it("counts a number as the characters JSON writes for it: a long list of long numbers is a blob", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    const g = graph([EV, { id: "a" }], [...chain("ev", "a"), "ev.v -> a.v"]);
+    const blobbed = async (v: number[]) => {
+      const { run } = await t.engine.start({ scope: "s", input: { v }, graph: g });
+      await t.engine.settled();
+      return isBlobRef(((await t.b.store.read(run))[0] as { input: unknown }).input);
+    };
+    const long = Array.from({ length: 1000 }, (_, i) => -1.2345678901234567e-300 * (i + 1)); // 23 to 24 characters each
+    expect(JSON.stringify({ v: long }).length).toBeGreaterThan(STORE_INLINE_LIMIT);
+    expect(await blobbed(long)).toBe(true);
+    const at = [...Array.from({ length: (STORE_INLINE_LIMIT - '{"v":[10]}'.length) / 2 }, () => 0), 10]; // "0," each, then 10]
+    expect(JSON.stringify({ v: at }).length).toBe(STORE_INLINE_LIMIT);
+    expect(await blobbed(at)).toBe(false);
+    expect(await blobbed([...at.slice(0, -1), 100])).toBe(true);
+  });
+
   it("removes secrets from payloads at any depth, and only there", async () => {
     const t = setup({ steps: { a: { echo: true } } });
     const input = { apiKey: "k", api_token: "t", Password: "p", nested: [{ client_secret: "s", name: "ok" }], keyboard: "fine", monkey: "fine", authorization: "Bearer x", key: "k2" };

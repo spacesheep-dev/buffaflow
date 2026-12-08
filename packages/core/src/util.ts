@@ -105,7 +105,8 @@ export function roughChars(v: Json, stop: number): number {
     case "string":
       return v.length + 2;
     case "number":
-      return 1;
+      // As JSON writes it: counted as 1, a list of long numbers (up to 24 characters each) passed the limit unseen.
+      return Number.isFinite(v) ? String(v).length : 4;
     case "boolean":
       return 4;
   }
