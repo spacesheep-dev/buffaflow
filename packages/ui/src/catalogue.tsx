@@ -1,7 +1,6 @@
 // Node types (the host's catalogue, with each type's ports, timeout and version) and Settings (read-only limits and
 // telemetry, as the host runs with them).
 import type { NodeKind, NodeTypeInfo, PortSpec, SettingsView } from "@buffaflow/core";
-import { Fragment } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { Page, Pending, SkelRows, Stale, useLoad, type Loaded } from "./library.tsx";
 import type { PageProps } from "./workflows.tsx";
@@ -20,7 +19,7 @@ const KIND_SAYS: Record<NodeKind, string> = {
 function Ports({ ports }: { ports: PortSpec[] }) {
   if (!ports.length) return <span class="ty-none">none</span>;
   return (
-    <>
+    <span class="ty-ps">
       {ports.map((p) => (
         <span key={p.name} class="ty-p" title={p.execution ? "Execution port" : `Data port${p.type ? `: ${p.type}` : ""}${p.required ? ", required" : ""}`}>
           <span class={p.execution ? "fp-ge" : "fp-gd"} aria-hidden="true" />
@@ -33,7 +32,21 @@ function Ports({ ports }: { ports: PortSpec[] }) {
           )}
         </span>
       ))}
-    </>
+    </span>
+  );
+}
+
+/** The first three workflows, then "+N more" that opens the rest in place. */
+function UsedIn({ names }: { names: string[] }) {
+  const [all, setAll] = useState(false);
+  if (names.length <= 3 || all) return <span>{names.join(", ")}</span>;
+  return (
+    <span>
+      {names.slice(0, 3).join(", ")}{" "}
+      <button type="button" class="ty-more" onClick={() => setAll(true)} aria-label={`Show ${names.length - 3} more workflows`}>
+        +{names.length - 3} more
+      </button>
+    </span>
   );
 }
 
@@ -155,7 +168,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
                           {waits || "–"}
                         </td>
                         <td data-label="Used in" class={uses?.length ? undefined : "ty-empty"}>
-                          {uses?.length ? uses.join(", ") : used ? <span class="ty-none">none</span> : "–"}
+                          {uses?.length ? <UsedIn names={uses} /> : used ? <span class="ty-none">none</span> : "–"}
                         </td>
                       </tr>
                     );
@@ -197,72 +210,82 @@ export function SettingsPage(p: PageProps) {
         </div>
       )}
       {s && (
-        <div class="se-grid">
-          <section class="ink se-card" aria-labelledby="se-limits">
+        <>
+          <section class="ink se-limits se-sec" aria-labelledby="se-limits">
             <h2 id="se-limits">Limits</h2>
             {limits.length === 0 ? (
               <p class="ap-note">No limits: every node type runs as fast as the host allows.</p>
             ) : (
-              <dl>
-                {limits.map(([type, l]) => (
-                  <Fragment key={type}>
-                    <div class="se-row">
-                      <dt>{type === "*" ? "Steps at once, any type" : <>Steps at once, <span class="mono">{type}</span></>}</dt>
-                      <dd>{limitWord(l.concurrent)}</dd>
-                    </div>
-                    <div class="se-row">
-                      <dt>{type === "*" ? "Starts a minute, any type" : <>Starts a minute, <span class="mono">{type}</span></>}</dt>
-                      <dd>{limitWord(l.perMinute)}</dd>
-                    </div>
-                  </Fragment>
-                ))}
-              </dl>
+              <table class="k-table ap-table">
+                <thead>
+                  <tr>
+                    <th>Node type</th>
+                    <th class="num">Steps at once</th>
+                    <th class="num">Starts a minute</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {limits.map(([type, l]) => (
+                    <tr key={type}>
+                      <td>{type === "*" ? "Any type" : <span class="mono">{type}</span>}</td>
+                      <td data-label="Steps at once" class="num">
+                        {limitWord(l.concurrent)}
+                      </td>
+                      <td data-label="Starts a minute" class="num">
+                        {limitWord(l.perMinute)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
             <p class="ap-note">Per space. A step over a limit waits its turn.</p>
           </section>
-          <section class="ink se-card" aria-labelledby="se-host">
-            <h2 id="se-host">Host</h2>
-            <dl>
-              <div class="se-row">
-                <dt>Engine at</dt>
-                <dd class="mono">{client.base}</dd>
-              </div>
-              <div class="se-row">
-                <dt>Node types</dt>
-                <dd>
-                  {types.data ? (
-                    <a class="ap-link se-link" href="#/node-types">
-                      {types.data.length}
-                    </a>
-                  ) : (
-                    "–"
-                  )}
-                </dd>
-              </div>
-            </dl>
-          </section>
-          <section class="ink se-card" aria-labelledby="se-traces">
-            <h2 id="se-traces">Traces</h2>
-            <dl>
-              <div class="se-row">
-                <dt>Status</dt>
-                <dd>{s.telemetry.endpoint ? <span class="pill pill-done">Sending</span> : <span class="pill pill-notrun">Off</span>}</dd>
-              </div>
-              <div class="se-row">
-                <dt>Sent to</dt>
-                <dd class="mono">{s.telemetry.endpoint ?? "Not set"}</dd>
-              </div>
-              <div class="se-row">
-                <dt>Service name</dt>
-                <dd class="mono">{s.telemetry.service ?? "Not set"}</dd>
-              </div>
-            </dl>
-            <p class="ap-note">
-              Set <span class="mono">OTEL_EXPORTER_OTLP_ENDPOINT</span> and <span class="mono">OTEL_SERVICE_NAME</span> where the engine runs. Headers and keys are
-              never shown here.
-            </p>
-          </section>
-        </div>
+          <div class="se-quiet">
+            <section class="se-sec" aria-labelledby="se-host">
+              <h2 id="se-host">Host</h2>
+              <dl>
+                <div class="se-row">
+                  <dt>Engine at</dt>
+                  <dd class="mono">{client.base}</dd>
+                </div>
+                <div class="se-row">
+                  <dt>Node types</dt>
+                  <dd>
+                    {types.data ? (
+                      <a class="ap-link se-link" href="#/node-types">
+                        {types.data.length}
+                      </a>
+                    ) : (
+                      "–"
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+            <section class="se-sec" aria-labelledby="se-traces">
+              <h2 id="se-traces">Traces</h2>
+              <dl>
+                <div class="se-row">
+                  <dt>Status</dt>
+                  <dd>{s.telemetry.endpoint ? <span class="pill pill-done">Sending</span> : <span class="pill pill-notrun">Off</span>}</dd>
+                </div>
+                <div class="se-row">
+                  <dt>Sent to</dt>
+                  <dd class="mono">{s.telemetry.endpoint ?? "Not set"}</dd>
+                </div>
+                <div class="se-row">
+                  <dt>Service name</dt>
+                  <dd class="mono">{s.telemetry.service ?? "Not set"}</dd>
+                </div>
+              </dl>
+              <p class="ap-note">
+                Set <span class="mono">OTEL_EXPORTER_OTLP_ENDPOINT</span> and <span class="mono">OTEL_SERVICE_NAME</span> where the engine runs. Headers and keys are
+                never shown here.
+              </p>
+            </section>
+          </div>
+        </>
       )}
     </Page>
   );
