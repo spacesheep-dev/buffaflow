@@ -2,8 +2,10 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { Graph, JournalEntry, StepRequest, StepResult } from "@buffaflow/core";
+import { openEnv } from "../src/env.ts";
 import { parseJournal, replay } from "../src/replay.ts";
-import type { Fixtures } from "../src/host.ts";
+import { LocalHost, type Fixtures } from "../src/host.ts";
 import { cli, runIdIn, tmp } from "./helpers.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -71,5 +73,61 @@ describe("replay of side-by-side steps", () => {
     const r = await cli("replay", file, "--db", db);
     expect(r.out, r.err).toContain("✓");
     expect(r.code).toBe(0);
+  });
+});
+
+/** slow answers only when the test says; ask waits for a "go" signal, then is done. */
+class HandHost extends LocalHost {
+  release: (() => void) | undefined;
+  protected async answer(req: StepRequest): Promise<StepResult> {
+    if (req.step === "slow") return new Promise((resolve) => (this.release = () => resolve({ done: { outputs: { n: 1 } } })));
+    if (req.step === "ask") return req.resume ? { done: { outputs: { by: "james" } } } : { wait: { on: "event", match: { name: "go" }, timeout: "1d" } };
+    return { done: { outputs: {} } };
+  }
+}
+
+describe("replay of a signal while a side-by-side step is out", () => {
+  it("gives the held answer after the signal, where the journal has it", { timeout: 20_000 }, async () => {
+    const graph: Graph = {
+      version: "1",
+      nodes: [{ id: "ev", type: "test.event" }, { id: "fan", type: "flow.parallel" }, { id: "ask", type: "test.action" }, { id: "slow", type: "test.action" }, { id: "ship", type: "test.action" }],
+      wires: [
+        { from: { node: "ev", port: "then" }, to: { node: "fan", port: "run" } },
+        { from: { node: "fan", port: "one" }, to: { node: "ask", port: "run" } },
+        { from: { node: "fan", port: "two" }, to: { node: "slow", port: "run" } },
+        { from: { node: "ask", port: "then" }, to: { node: "ship", port: "run" } },
+      ],
+    };
+    const run = "run_signal_while_held";
+    const env = await openEnv({ nextRunId: () => run });
+    const host = new HandHost();
+    host.learn(graph);
+    env.hosts.runs.set(run, "hand");
+    env.hosts.use("hand", host);
+    const seen: JournalEntry[] = [];
+    env.onAppend((r, entries) => r === run && seen.push(...entries));
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 2000 && !ok(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(ok()).toBe(true);
+    };
+    let text: string;
+    try {
+      await env.engine.start({ scope: "test", graph });
+      await until(() => seen.some((e) => e.type === "step_waiting" && e.step === "ask"));
+      await env.engine.signal(run, { id: "s1", name: "go" });
+      await until(() => seen.some((e) => e.type === "step_done" && e.step === "ship"));
+      host.release!();
+      await env.settled(run);
+      text = await env.engine.exportJournal(run);
+    } finally {
+      await env.close();
+    }
+    const entries = parseJournal(text).entries;
+    const order = entries.flatMap((e) => (e.type === "signal_received" ? ["signal"] : e.type === "step_done" ? [e.step] : []));
+    expect(order).toEqual(["ev", "fan", "signal", "ask", "ship", "slow"]);
+    expect(entries.at(-1)).toMatchObject({ type: "run_ended", status: "done" });
+    const r = await replay(parseJournal(text));
+    expect(r.diff, JSON.stringify(r.diff)).toBeUndefined();
+    expect(r.matched).toBe(r.expected);
   });
 });
