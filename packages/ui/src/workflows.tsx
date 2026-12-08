@@ -87,8 +87,8 @@ export function starterGraph(types: NodeTypeInfo[]): Graph {
   return { version: "", nodes: trigger ? [{ id: "start", type: trigger.name }] : [], wires: [] };
 }
 
-/** Name a new workflow; Create opens the editor on it (#/workflows/<id>?new), still unsaved. */
-function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; onClose: () => void; onCreate: (id: string) => void }) {
+/** Name a new workflow; Create opens the editor on it (#/workflows/<id>?new&name=<name>), still unsaved. */
+function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; onClose: () => void; onCreate: (id: string, name: string) => void }) {
   const [name, setName] = useState("");
   const [tried, setTried] = useState(false);
   const first = useRef<HTMLInputElement>(null);
@@ -98,7 +98,7 @@ function NewWorkflowDialog({ taken, onClose, onCreate }: { taken: Set<string>; o
   const bad = !id ? "Give it a name with a letter or a number in it." : taken.has(id) ? `There's a workflow called “${id}” already.` : "";
   const submit = () => {
     setTried(true);
-    if (!bad) onCreate(id);
+    if (!bad) onCreate(id, name.trim());
   };
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation();
@@ -211,9 +211,9 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
         <NewWorkflowDialog
           taken={new Set((list.data ?? []).map((w) => w.id))}
           onClose={() => setMaking(false)}
-          onCreate={(id) => {
+          onCreate={(id, name) => {
             setMaking(false);
-            p.go(`#/workflows/${encodeURIComponent(id)}?new`);
+            p.go(`#/workflows/${encodeURIComponent(id)}?new&name=${encodeURIComponent(name)}`);
           }}
         />
       )}
@@ -278,7 +278,7 @@ function paletteGroups(all: NodeTypeInfo[]): Array<[string, NodeTypeInfo[]]> {
   return out.filter(([, list]) => list.length > 0);
 }
 
-export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?: boolean; types: Loaded<NodeTypeInfo[]> }) {
+export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?: boolean; freshName?: string; types: Loaded<NodeTypeInfo[]> }) {
   const { client, id } = p;
   const now = useNow(30_000);
   const wf = useLoad(client, `workflow:${id}`, () => client.getWorkflow(id), 30_000);
@@ -288,7 +288,8 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   const fresh = !!p.fresh && wf.error instanceof ApiError && wf.error.status === 404;
   const [saved, setSaved] = useState<{ at: number; graph?: Graph } | undefined>();
   const missing = !fresh && !saved && wf.error instanceof ApiError && wf.error.status === 404;
-  const name = nameOf({ id, name: client.cached<WorkflowSummary[]>("workflows")?.data.find((w) => w.id === id)?.name });
+  // its own name, else the list's, else (a new one) the name typed for it in New workflow
+  const name = nameOf({ id, name: wf.data?.name || client.cached<WorkflowSummary[]>("workflows")?.data.find((w) => w.id === id)?.name || (p.fresh ? p.freshName : undefined) });
 
   // The canvas keeps its own history: it gets the graph once, and again only when the server's changes and ours
   // hasn't (a refresh must never throw away an edit).
@@ -314,7 +315,8 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   const [said, setSaid] = useState("");
 
   const save = async (g: Graph) => {
-    const back = await client.saveWorkflow(id, g);
+    // a new one's first save gives it its name; after that, no name keeps it
+    const back = await client.saveWorkflow(id, g, p.fresh ? p.freshName : undefined);
     setSaved({ at: Date.now(), graph: g });
     if (p.fresh) {
       // made: from here on it's the workflow's own page, and the list has it

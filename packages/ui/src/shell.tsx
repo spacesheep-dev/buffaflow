@@ -13,20 +13,22 @@ import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
 export type Route =
   | { page: "runs"; run?: string; workflow?: string }
   | { page: "workflows" }
-  | { page: "workflow"; id: string; start: boolean; fresh?: boolean }
+  | { page: "workflow"; id: string; start: boolean; fresh?: boolean; name?: string }
   | { page: "waiting" }
   | { page: "node-types" }
   | { page: "settings" };
 
-/** "#/workflows/release/start" -> {page: "workflow", id: "release", start: true}; "#/workflows/x?new" is a new one, not
- *  saved yet (fresh). Unknown: the runs. */
+/** "#/workflows/release/start" -> {page: "workflow", id: "release", start: true}; "#/workflows/x?new&name=X" is a new
+ *  one, not saved yet (fresh), with the name typed for it. Unknown: the runs. */
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const q = new URLSearchParams(query);
   switch (parts[0]) {
     case "workflows":
-      return parts[1] ? { page: "workflow", id: parts[1], start: parts[2] === "start", ...(q.has("new") ? { fresh: true } : {}) } : { page: "workflows" };
+      return parts[1]
+        ? { page: "workflow", id: parts[1], start: parts[2] === "start", ...(q.has("new") ? { fresh: true, ...(q.get("name") ? { name: q.get("name")! } : {}) } : {}) }
+        : { page: "workflows" };
     case "waiting":
       return { page: "waiting" };
     case "node-types":
@@ -139,7 +141,7 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
       case "workflows":
         return <WorkflowsPage {...props} hosted={!rail} />;
       case "workflow":
-        return <WorkflowPage key={route.id} {...props} id={route.id} start={route.start} fresh={route.fresh} types={types} />;
+        return <WorkflowPage key={route.id} {...props} id={route.id} start={route.start} fresh={route.fresh} freshName={route.name} types={types} />;
       case "waiting":
         return <WaitingPage {...props} types={types} />;
       case "node-types":
