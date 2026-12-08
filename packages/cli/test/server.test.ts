@@ -156,10 +156,9 @@ describe("HTTP API", () => {
 
   it("does the four changes and the signal, preparing the run's host first", async () => {
     const s = await serve();
-    const sig = await s.call("POST", "/v1/runs/run_A/signal", { name: "answer", payload: { ok: true } });
-    expect(sig.json.ok).toBe(true);
-    expect(s.calls[0]).toMatchObject(["signal", "run_A", { name: "answer", payload: { ok: true } }]);
-    expect((s.calls[0]![2] as { id: string }).id).toMatch(/^sig_/);
+    const sig = await s.call("POST", "/v1/runs/run_A/signal", { id: "sig_1", name: "answer", payload: { ok: true } });
+    expect(sig.json).toEqual({ ok: true, id: "sig_1" });
+    expect(s.calls[0]).toEqual(["signal", "run_A", { id: "sig_1", name: "answer", payload: { ok: true } }]);
     await s.call("POST", "/v1/runs/run_A/cancel", { reason: "stop" });
     await s.call("POST", "/v1/runs/run_A/retry", { step: "send" });
     await s.call("POST", "/v1/runs/run_A/reset", { node: "greet" });
@@ -170,6 +169,10 @@ describe("HTTP API", () => {
     ]);
     expect(s.changed).toEqual(["run_A", "run_A", "run_A", "run_A"]);
     expect((await s.call("POST", "/v1/runs/run_A/signal", {})).status).toBe(400);
+    // The sender's id is required, as on the Worker and over Connect: the server doesn't make one up.
+    const noId = await s.call("POST", "/v1/runs/run_A/signal", { name: "answer" });
+    expect([noId.status, noId.json.error.message]).toEqual([400, "id: is required"]);
+    expect(s.calls).toHaveLength(4);
     expect((await s.call("POST", "/v1/runs/run_A/retry", {})).status).toBe(400);
   });
 

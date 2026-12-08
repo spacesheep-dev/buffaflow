@@ -80,7 +80,7 @@ describe.skipIf(!hasEngine)("an engine somewhere else, over Connect", () => {
     expect(replayed.out).toMatch(new RegExp(`✓ ${run}: the engine wrote the same \\d+ entries`));
 
     // Answered there and carried on to the end (a retry on the way): the whole journal replays too.
-    await fetch(`${http}/v1/runs/${run}/signal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "answer", payload: { step: "approve", ok: true } }) });
+    await fetch(`${http}/v1/runs/${run}/signal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "sig_remote_1", name: "answer", payload: { step: "approve", ok: true } }) });
     for (let i = 0; i < 100; i++) {
       if (((await (await fetch(`${http}/v1/runs/${run}`)).json()) as RunView).index.status === "done") break;
       await new Promise((ok) => setTimeout(ok, 100));

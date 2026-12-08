@@ -531,9 +531,10 @@ export class RunObject extends DurableObject<Env> {
     });
     if (stale.length === 0) return;
     try {
-      // Over Connect the host lists every type it has (ListNodeTypes takes no names): keep the ones this graph uses.
+      // Over Connect too the host is asked for these names only. A host that ignores them lists every type it has:
+      // keep the ones asked for.
       const remote = this.connectHost();
-      const infos = remote ? (await remote.loadNodeTypes()).filter((t) => stale.includes(t.name)) : await this.env.HOST.nodeTypes(stale);
+      const infos = remote ? (await remote.loadNodeTypes(stale)).filter((t) => stale.includes(t.name)) : await this.env.HOST.nodeTypes(stale);
       for (const info of infos) {
         this.db.putNodeType(info.name, info as unknown as Json, now);
         this.types.set(info.name, info);

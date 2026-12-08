@@ -112,7 +112,7 @@ describe.skipIf(!hasEngine)("a run end to end", () => {
         throw new Error(`run never got to ${status}`);
       };
       await waitFor("waiting");
-      await post(`/v1/runs/${run}/signal`, { name: "answer", payload: { step: "approve", ok: true } });
+      await post(`/v1/runs/${run}/signal`, { id: "sig_cli_1", name: "answer", payload: { step: "approve", ok: true } });
       // send fails once and retries a second later: the dev timer loop wakes it.
       const done = await waitFor("done");
       expect(done.steps.find((s: { step: string }) => s.step === "send")).toMatchObject({ status: "done", attempts: 2 });

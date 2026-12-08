@@ -246,6 +246,12 @@ export declare const CancelJobResponseSchema: GenMessage<CancelJobResponse>;
  * @generated from message graphengine.v1.ListNodeTypesRequest
  */
 export declare type ListNodeTypesRequest = Message<"graphengine.v1.ListNodeTypesRequest"> & {
+  /**
+   * Only these types; a name the host doesn't have is left out of the answer. Empty: every type.
+   *
+   * @generated from field: repeated string names = 1;
+   */
+  names: string[];
 };
 
 /**

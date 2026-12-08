@@ -9,7 +9,7 @@ import { asking, chain, engine, handOff, ledger, start, until, untilStatus } fro
 describe("the host over Connect, through the HOST binding", () => {
   it("is what this Worker is set to", () => expect((env as unknown as { HOST_PROTOCOL?: string }).HOST_PROTOCOL).toBe("connect"));
 
-  it("runs a graph: node types from ListNodeTypes, each step by RunStep with its trace context", async () => {
+  it("runs a graph: its node types from ListNodeTypes, by name, each step by RunStep with its trace context", async () => {
     const { run } = await start(chain, { x: 1 }, "space_connect_host");
     const view = await untilStatus(run, ["done"]);
     expect(view.steps.map((s) => [s.step, s.status])).toEqual([["ev", "done"], ["a", "done"], ["b", "done"]]);
@@ -20,6 +20,10 @@ describe("the host over Connect, through the HOST binding", () => {
     for (const c of calls) expect(c.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
     const first = ((await engine.listRunEvents(run, 0, 1)) as JournalEntry[])[0] as Extract<JournalEntry, { type: "run_started" }>;
     expect(first.nodeTypes).toEqual({ "test.start": "1", "test.echo": "1", "test.add": "1" });
+    // The engine asked for the graph's types, not the whole registry.
+    const asks = (await ledger().typeAsks()).map((names) => [...names].sort());
+    expect(asks).toContainEqual(["test.add", "test.echo", "test.start"]);
+    expect(asks).not.toContainEqual([]);
   });
 
   it("parks on the host's wait and resumes it with the signal", async () => {
@@ -51,6 +55,9 @@ describe("the host over Connect, through the HOST binding", () => {
       const host = connectHost(fetchTransport(env.HOST, { baseUrl: "https://host", json }));
       expect(host.nodeType("test.echo")).toBeUndefined();
       expect((await host.loadNodeTypes()).map((t) => t.name).sort()).toEqual(Object.keys(FAKE_TYPES).sort());
+      expect(host.nodeType("test.echo")).toEqual(FAKE_TYPES["test.echo"]);
+      // By name: only those, a name the host doesn't have is left out, and the types learnt before stay.
+      expect(await host.loadNodeTypes(["test.add", "test.nothing"])).toEqual([FAKE_TYPES["test.add"]]);
       expect(host.nodeType("test.echo")).toEqual(FAKE_TYPES["test.echo"]);
       const key = `run_x/${json ? "j" : "b"}`;
       const req = { run: "run_x", step: "a", node: { id: "a", type: "test.add" }, input: { a: 2, b: 3 }, key, attempt: 1, deadline: Date.now() + 1000, scope: "s" };
