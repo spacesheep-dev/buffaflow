@@ -334,7 +334,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
       // doesn't: the start in view, a third of the way in, without showing empty space before the graph
       return clamp(room / 3 - at * k, room - pad - (lo + size) * k, pad - lo * k);
     };
-    tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0, pad), y: topOf(el) + along(b.h, h, b.y, first ? first.y + first.h / 2 : 0, PAD_Y) };
+    // a phone's box is short: a graph taller than it starts with its first step's top under the usual pad, so the
+    // step's title says what is being looked at (a third of the way in, a tall first step's title is above the box)
+    const tall = b.h * k > h - PAD_Y * 2 + 0.5;
+    const y = phoneRef.current && first && tall ? PAD_Y - first.y * k : along(b.h, h, b.y, first ? first.y + first.h / 2 : 0, PAD_Y);
+    tf.current = { k, x: along(b.w, w, b.x, first ? first.x + first.w / 2 : 0, pad), y: topOf(el) + y };
     paint();
   }, []);
   /** A node in the middle of what can be seen: left of the side panel, below the toolbar, above the zoom strip. */

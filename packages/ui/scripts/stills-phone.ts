@@ -98,7 +98,12 @@ try {
         await page.setViewportSize({ width, height: 560 });
         await page.waitForTimeout(300);
         const short = await page.evaluate(() => Math.round(document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(".ed-canvas")!.getBoundingClientRect().height));
-        console.log(`short-${width}-${theme}: at 560 tall the box is ${short} px`);
+        const firstTop = await page.evaluate(() => {
+          const r = document.querySelector("buffaflow-app")!.shadowRoot!;
+          return Math.round((r.querySelector(".gn.k-event") ?? r.querySelector(".gn"))!.getBoundingClientRect().top - r.querySelector(".gc")!.getBoundingClientRect().top);
+        });
+        await shot("short");
+        console.log(`short-${width}-${theme}: at 560 tall the box is ${short} px, the first step's top ${firstTop} px under the box's`);
         const before = await lined();
         await page.evaluate(() => document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(".pbody")!.scrollTo(0, 114));
         await page.waitForTimeout(300);

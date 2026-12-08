@@ -560,6 +560,20 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const o = await opened(page);
   check("phone: opened readable, it asks for no height", (await page.evaluate(() => document.documentElement.dataset.whole)) === "");
   check("phone: opens readable, one column, at its start", o.font >= 11 && o.start && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn:not(.k-state)")].map((n) => (n as HTMLElement).style.left)).size)) === 1, JSON.stringify(o));
+  // a box too short for the first step at a third of the way in: its title is still in the box, under the usual pad
+  {
+    const short = await browser.newContext({ viewport: { width: 390, height: 200 }, hasTouch: true, isMobile: true });
+    const sp = await short.newPage();
+    await open(sp, "graph=demo&mode=edit&theme=light");
+    const at = await sp.evaluate(() => {
+      const r = document.querySelector(".gc")!.getBoundingClientRect();
+      const e = (document.querySelector(".gn.k-event") ?? document.querySelector(".gn"))!;
+      const head = (e.firstElementChild ?? e).getBoundingClientRect();
+      return { top: Math.round(e.getBoundingClientRect().top - r.top), title: head.top >= r.top && head.bottom <= r.bottom };
+    });
+    check("phone: opened readable, the first step's title is in the box, its top 30 px under the box's", at.title && at.top === 30, JSON.stringify(at));
+    await short.close();
+  }
   await page.locator(".gc-zoom .btn", { hasText: "Fit" }).tap();
   check("phone: Fit shows the whole graph", await allInView(page));
   check("phone: after Fit the zoom bar covers no node", (await covered(page)).length === 0, (await covered(page)).join(", "));
