@@ -19,6 +19,8 @@ commit it was measured on.
 | Tried, not kept: `wasm-opt -Oz`; core at opt-level "s" | 226,771 bytes gzipped, first run's end 11.07 ms | 223,451, 12.35 ms; 209,808, 9.91 ms, warm 8% to 45% slower | on 3923c0e (table under "the first run") |
 | Local, not Cloudflare: index rows pushed to the index object in a For each 10,000 | 46 / 450 | 16 / 17 | 969c9c8 |
 | Speed check, 2026-12-08 15:40 UTC, local `wrangler dev` (`bench/dev.ts`), TypeScript / wasm: linear 1,000; For each 10,000 at concurrency 20; For each 1,000 under a limit of 4; first 10-step run; the same warm | | 950 / 1,008 ms; 3,790 / 4,024 ms; 1,089 / 1,086 ms; 45 / 70 ms; 31 / 46 ms | ae38f16 (3 reps; 5 new `wrangler dev` for the first run) |
+| Correction to the line above (PROJ-99): its first-run and warm figures were read every 10 ms, which charged wasm a whole look more. Read every 1 ms, TypeScript / wasm: first 10-step run; the same warm | 45 / 70 ms; 31 / 46 ms (10 ms looks) | 48, 45 / 57, 58 ms; 32 / 33 ms. The 10 to 12 ms left on the first run is V8 compiling the module's functions on their first call | df3ffd8 with `bench/dev.ts` asking every 1 ms (2 rounds of 8 new `wrangler dev` each, the engines in turn) |
+| Tried again, not kept (PROJ-99): `wasm-opt -Oz` and `-O3` on the shipped module | 600,841 bytes, 228,961 gzipped; a new process's first run 9.2 to 9.5 ms; For each 10,000 through the API 112 to 113 ms | `-Oz` 525,975 / 226,773, 11.5 to 11.6 ms, 109 to 112 ms; `-O3` 530,910 / 226,766, 11.4 ms, 111 ms: the first run is 2 ms slower, warm level | on df3ffd8 (binaryen 132; `crates/wasm-cold.mjs`, 2 rounds of 31 processes; `crates/wasm-api-bench.mjs`, 2 rounds) |
 | Speed check, 2026-12-08 16:00 UTC, TypeScript engine in memory against 54fba36 (medians of 8 rounds, the two taken in turn): linear 1,000; For each 10,000; the same at concurrency 100; resume 10,001 entries | 5.58, 75.5, 61.2 ms against 4.99, 69.3, 54.4: 9 to 13% slower (ae38f16; the cause is 3b67ec1) | 5.18, 70.5, 55.6, 17.5 ms against 5.06, 70.1, 55.0, 17.7: +2.3%, +0.6%, +1.0%, -1.1% | 454dc99 |
 | The same check, Rust: native, as wasm, and through the wasm API | | native and wasm level or faster than this file's tables; the API 3 to 7% slower, the first run 3% (inside the spread) | ae38f16 |
 | Soak after 454dc99: seeds 101 and 202 × 10,000, in memory | | 0 differences | 454dc99 |
@@ -241,6 +243,8 @@ Tried and not kept, each against the same module in the same run of the script:
 |---|---|---|---|---|---|
 | As built (core at opt-level 2) | 593,709 | 226,771 | 11.07 | as above | |
 | `wasm-opt -Oz --converge` (binaryen 132) | 519,799 | 223,451 | 12.35 | flat | 12% fewer raw bytes, 1.5% gzipped, and the first run is slower, not faster; `-O3` 524,199 raw, the same |
+| The same on df3ffd8's module (600,841 raw, 228,961 gzipped; first run 9.20 and 9.50 in two rounds): `-Oz` | 525,975 | 226,773 | first run 11.53, 11.59 | flat (for_each 109 to 112 against 112 to 113) | the first run is 2 ms slower again; binaryen needs `--enable-bulk-memory` and the other features rustc now emits |
+| `-O3` on the same | 530,910 | 226,766 | first run 11.44, 11.37 | flat (111) | the same |
 | Core and hashbrown at opt-level "s" | 544,282 | 209,808 | 9.91 | 8% to 45% slower (linear 13.2 against 12.3, for_each 127 against 110, capped 20.0 against 12.5, resume 13.3 against 9.2) | trades speed |
 | Core and hashbrown at opt-level "z" | 440,718 | 179,389 | 8.82 | slower again (a warm 10-step run 0.54 against 0.42) | trades speed |
 | Core at opt-level 1 | 591,977 | 227,253 | 10.99 | not run | no smaller |
