@@ -2,7 +2,7 @@
 :host{display:block;height:100%;min-height:0;contain:content}
 .ge{
   color-scheme: light;
-  --bg:#f8f7f4; --chrome:#ffffff; --surface:#ffffff; --muted:#f4f2ee; --soft:#eeecea; --hover:#f1efeb;
+  --bg:#ffffff; --chrome:#ffffff; --surface:#ffffff; --muted:#f4f2ee; --soft:#eeecea; --hover:#f1efeb;
   --text:#1a1a1f; --text-muted:#3a3a42; --text-subtle:#6b6b78; --text-faint:#6b6862;
   --border:#e0ddd8; --border-strong:#d0cdc8; --border-soft:#eeecea;
   --brand:#5a5ae6; --brand-text:#5a5ae6; --brand-tint:#eeeeff; --brand-tint-border:#cfcff7;

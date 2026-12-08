@@ -14,6 +14,9 @@ interface Props {
   items?: number[];
 }
 
+/** What a step waits on, in words: "an answer", as Waiting on you says it. */
+const WAITS_ON = { answer: "an answer", event: "an event", job: "a job", time: "a timer" } as const;
+
 export function Panel({ client, view, events, step, segs, items }: Props) {
   if (!step) {
     return (
@@ -49,7 +52,7 @@ export function Panel({ client, view, events, step, segs, items }: Props) {
           <div class="errbox">
             <b>
               {step.error ?? "Failed"}
-              {sameMsg ? `, ${failedTries.length} times` : ""}
+              {sameMsg ? `, ${failedTries.length} tries` : ""}
             </b>
             <span class="mono">
               {node?.type ?? step.node}
@@ -60,8 +63,8 @@ export function Panel({ client, view, events, step, segs, items }: Props) {
         {step.status === "waiting" && step.waitingOn && (
           <div class="errbox" style={{ borderColor: "var(--warn-border)", background: "var(--warn-tint)", color: "var(--warn-text)" }}>
             <b>
-              Waits on {step.waitingOn.on}
-              {step.waitingOn.match ? ` “${step.waitingOn.match.name}”` : ""}
+              Waits on {WAITS_ON[step.waitingOn.on]}
+              {step.waitingOn.match && step.waitingOn.match.name !== step.waitingOn.on ? ` “${step.waitingOn.match.name}”` : ""}
               {step.waitingOn.job ? ` ${step.waitingOn.job}` : ""}
             </b>
             <span class="mono">{step.deadline ? `until ${new Date(step.deadline).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` : "no deadline"}</span>
@@ -106,7 +109,7 @@ export function Panel({ client, view, events, step, segs, items }: Props) {
         {attempts.length > 0 && (
           <div>
             <div class="section-label" style={{ marginBottom: "2px" }}>
-              Attempts
+              Tries
             </div>
             {attempts.map((g, i) => (
               <div class="attempt" key={i}>
@@ -142,7 +145,7 @@ function noOutput(step: StepView, fails: number): string {
     case "timed_out":
       return fails > 1 ? `No output: every try failed (${fails}).` : "No output: it failed.";
     case "waiting":
-      return `No output yet: it waits on ${step.waitingOn?.on ?? "a signal"}.`;
+      return `No output yet: it waits on ${step.waitingOn ? WAITS_ON[step.waitingOn.on] : "a signal"}.`;
     case "running":
       return "No output yet: it's running.";
     case "cancelled":

@@ -1,1 +1,144 @@
-/* Focus: the runs screens (every-view design). Loaded after focus.css. */
+/* Focus: the runs screens (every-view design 1 Runs, 2 Run, 3 Waiting on you). Loaded after focus.css.
+   The design's own names (.fo-*, .ap-asks, .ap-ask, .ap-src) are kept as on the page; .fr-* are this app's parts the
+   page doesn't draw (the tab bar, the action row, the step panel, the timeline). */
+
+/* ---------- the runs screens' frame: a column, the list scrolls, a run fills the height ---------- */
+.ge.fr { display: flex; flex-direction: column; position: relative; height: 100%; min-height: 0; font-size: 15px; line-height: 1.45; background: var(--brand-ground); color: var(--brand-ink); }
+.ge.fr:focus { outline: none; }
+.ge.fr > .progress { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: 2px; z-index: 5; }
+.ge.fr .mono { font-family: var(--font-mono); font-size: .9em; }
+.ge.fr .banner { font-size: 14px; padding: 10px 28px; background: var(--wait-tint); color: var(--wait); border-bottom: 1px solid color-mix(in srgb, var(--wait) 30%, transparent); }
+.ge.fr .banner .k-btn { margin-left: auto; min-height: 36px; }
+.fr-live { display: inline-flex; align-items: center; gap: 6px; }
+.fr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
+.fr-dot.on { background: var(--ok); } .fr-dot.off { background: var(--wait); }
+.fr-stale { margin: 0 28px 16px; }
+.fr-note { margin: 0; padding: 10px 24px; font-size: 14px; color: var(--wait); background: var(--wait-tint); }
+
+/* ---------- 1 · Runs ---------- */
+.fr-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding-bottom: 32px; }
+.fr-list .ap-head .k-meta { margin: 0; }
+.ap-full > .ink, .ap-full > .k-empty { margin: 0 28px; }
+.fr-table .ap-link { display: inline-block; padding: 4px 0; border-radius: 4px; }
+.fr-table .ap-link:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.fr-table tr.cur td { background: color-mix(in srgb, var(--brand-accent) 7%, transparent); }
+.fr-table tbody tr:hover td { background: color-mix(in srgb, var(--brand-ink) 6%, transparent); }
+.fr-table .fr-now { color: var(--brand-muted); max-width: 42ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fr-table td .skel { height: 12px; }
+.fr-sel { appearance: none; padding-right: var(--s3); background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+.fr-sel.on { background-color: var(--brand-tint); border-color: var(--brand-accent); }
+.fr-sel option { color: var(--brand-ink); background: var(--brand-surface); }
+
+/* ---------- 2 · Run ---------- */
+.fr-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.fr-bar .k-chip[aria-selected="true"] { background: var(--brand-accent); border-color: var(--brand-accent); color: var(--brand-on-accent); }
+.fr-run { --drawer-h: clamp(180px, 24vh, 280px); flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.fr-run > * { flex: none; }
+.fo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 16px 24px; border-bottom: 1px solid var(--line-soft); }
+.fo-head h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+.fo-head h1 .mono { font-weight: 600; font-size: .8em; color: var(--brand-muted); }
+.fo-head .k-meta { margin: 0 0 0 auto; }
+.fr-back { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px 0 6px; margin-left: -6px; border-radius: 8px; color: var(--brand-muted); font-weight: 600; font-size: 14px; text-decoration: none; }
+.fr-back:hover { color: var(--brand-ink); background: color-mix(in srgb, var(--brand-ink) 6%, transparent); }
+.fr-back:focus-visible, .fr-pick:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.fr-pad { padding: 24px; }
+.fr-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line-soft); }
+.fr-actions .k-btn { min-height: 40px; font-size: 15px; }
+
+/* the graph takes what the head, bar and step panel leave (the panel scrolls), so a short screen keeps it readable */
+.fo-stage { flex: 1 1 auto !important; min-height: 260px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 20px; padding: 16px 24px; }
+.fo-stage.has-call { grid-template-columns: minmax(0, 1fr) 340px; }
+.fr-graph, .fr-tl { grid-row: 1; grid-column: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; background: var(--brand-ground); }
+.fr-graph > :not(.sr) { flex: 1 1 auto; min-height: 0; }
+.fr-tl.k-empty { border-style: dashed; justify-content: center; }
+.fr-tl .wf { flex: 1 1 auto; }
+.ge.fr .fr-tl .legend { position: static; flex: none; height: auto; padding: 8px 16px; font-size: 13px; }
+
+/* the step that needs you, brought forward: beside the graph here (the design points it at its node) */
+.fo-call { grid-row: 1; grid-column: 2; align-self: start; padding: 18px 20px; display: grid; gap: 10px; }
+.fo-call h2 { font-size: 17px; margin: 0; }
+.fo-call p { margin: 0; font-size: 15px; color: var(--brand-muted); }
+.fo-call .fo-err { color: var(--bad); font-weight: 600; }
+.fo-call.is-bad { border-top: 6px solid var(--bad); }
+.fo-call.is-wait { border-top: 6px solid var(--wait); }
+.fr-pick { all: unset; cursor: pointer; border-radius: 4px; }
+.fr-pick:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* the step panel: what the picked step took, gave and tried */
+.ge.fr .drawer { height: var(--drawer-h); flex: none; overflow: hidden; border-top: 1px solid var(--line-soft); background: var(--brand-surface); font-size: 14px; }
+.ge.fr .drawer > * { min-height: 0; overflow: auto; padding: 16px 24px; border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 10px; }
+.ge.fr .drawer > :last-child { border-right: 0; }
+.ge.fr .drawer h2 { font-size: 17px; font-weight: 700; }
+.ge.fr .section-label { font-size: 12px; letter-spacing: .04em; color: var(--brand-muted); }
+.ge.fr .kv { font-size: 14px; grid-template-columns: 96px 1fr; }
+.ge.fr .attempt { font-size: 14px; }
+.ge.fr .code { font-size: 13px; background: color-mix(in srgb, var(--brand-ink) 4%, var(--brand-surface)); border-color: var(--line-soft); }
+.ge.fr .errbox { border-radius: 8px; background: var(--bad-tint); color: var(--bad); border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); }
+
+.fo-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0; padding: 12px 24px; border-top: 1px solid var(--line-soft); font-size: 14px; color: var(--brand-muted); }
+
+/* dialogs: an ink card */
+.ge .dialog.fr-dialog { border: 2px solid var(--brand-ink); border-radius: 10px; box-shadow: 5px 5px 0 var(--brand-ink); padding: 22px; gap: 12px; font-size: 15px; }
+.ge .dialog.fr-dialog h2 { font-size: 19px; }
+.ge .dialog.fr-dialog label { font-size: 13px; color: var(--brand-muted); }
+.ge .dialog.fr-dialog :is(input, textarea) { font-size: 15px; border: 2px solid var(--brand-ink); border-radius: 8px; padding: 8px 10px; background: var(--brand-surface); }
+.ge .dialog.fr-dialog :is(input, textarea):focus { border-color: var(--brand-accent); box-shadow: none; outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.ge .dialog.fr-dialog .row .k-btn { min-height: 40px; }
+
+/* ---------- 3 · Waiting on you ---------- */
+.fw .ap-head .k-meta { margin: 0; }
+.ap-asks { display: grid; gap: 22px; padding: 0 28px; max-width: 760px; }
+.ap-ask { padding: 20px 22px; display: grid; gap: 8px; }
+.ap-ask h2 { font-size: 19px; margin: 0; }
+.ap-ask p { margin: 0; }
+.ap-ask .btn-row { margin-top: 6px; }
+.ap-ask .said:empty { display: none; }
+.ap-ask .fr-kind { justify-self: start; }
+.ap-ask .k-meta .soon { color: var(--bad); font-weight: 600; }
+.ap-src { font-size: 13.5px; color: var(--brand-muted); }
+.ap-src .ap-link { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.ap-src .ap-link:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+.fw .ap-note { padding: 0 28px; margin: 4px 0 0; }
+.fw > .k-empty, .fw > .fr-stale, .fw > .state { margin: 0 28px 16px; }
+.fw .sigform { display: grid; gap: 10px; }
+.fw .sigform label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--brand-muted); }
+.fw .sigform :is(input, textarea) { font: inherit; font-size: 15px; color: inherit; border: 2px solid var(--brand-ink); border-radius: 8px; padding: 8px 10px; background: var(--brand-surface); }
+.fw .sigform textarea { font-family: var(--font-mono); font-size: 13px; min-height: 96px; resize: vertical; }
+.fw .sigform :is(input, textarea):focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
+
+/* ---------- a phone ---------- */
+@container (max-width: 640px) {
+  .ge.fr .banner { padding: 10px 16px; flex-wrap: wrap; }
+  .fr-stale { margin: 0 16px 12px; }
+  .ap-full > .ink, .ap-full > .k-empty { margin: 0 16px; }
+  .fr-table tr { padding: 10px 16px; }
+  .fr-table .fr-now { max-width: none; white-space: normal; }
+  .fr-run { display: block; overflow: auto; }
+  .fo-head { padding: 14px 16px; }
+  .fo-head h1 { font-size: 20px; flex-basis: 100%; order: 1; }
+  .fo-head .pill { order: 2; }
+  .fo-head .k-meta { margin: 0; flex-basis: 100%; order: 3; }
+  .fr-bar { padding: 10px 16px; }
+  .fr-actions { width: 100%; }
+  .fr-actions .k-btn { flex: 0 1 auto; min-height: 44px; }
+  .fo-stage, .fo-stage.has-call { display: flex; flex-direction: column; padding: 16px; gap: 16px; min-height: 0; }
+  .fo-call { order: -1; }
+  .fr-callfirst { padding: 16px 16px 4px; }
+  .ap-src .fr-sep { display: none; }
+  .ap-src .fr-kind { display: flex; width: max-content; margin-top: 6px; }
+  .fr-graph { height: 58vh; }
+  .fr-tl { max-height: 70vh; }
+  .ge.fr .drawer { height: auto; display: block; }
+  .ge.fr .drawer > * { overflow: visible; border-right: 0; border-bottom: 1px solid var(--line-soft); padding: 14px 16px; }
+  .fo-foot { padding: 12px 16px; }
+  .ap-asks { padding: 0 16px; }
+  .fw .ap-note { padding: 0 16px; }
+  .fw > .k-empty, .fw > .fr-stale, .fw > .state { margin: 0 16px 12px; }
+}
+.ap-ask .said.fr-bad { color: var(--bad); font-weight: 600; }
+.ap-full > .state, .fr-pad > .state { padding: 0 28px; max-width: 560px; }
+.ge .errbox .k-btn { margin-top: 10px; min-height: 36px; }
+@container (max-width: 640px) { .ap-full > .state, .fr-pad > .state { padding: 0 16px; } }
+/* a node that takes focus near the canvas's edge made the browser scroll the canvas (overflow: hidden still scrolls),
+   moving its toolbar and map into the graph: clip never scrolls */
+.fr-graph > .gc { overflow: clip; }
