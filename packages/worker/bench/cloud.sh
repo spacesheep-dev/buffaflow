@@ -15,9 +15,10 @@
 set -uo pipefail
 set +x
 cd "$(dirname "$0")/.."
-[ -n "${BUFFAFLOW_CLOUDFLARE:-}" ] || { echo "BUFFAFLOW_CLOUDFLARE isn't set"; exit 1; }
-export CLOUDFLARE_API_TOKEN="$BUFFAFLOW_CLOUDFLARE"
+# The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.
+export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-${BUFFAFLOW_CLOUDFLARE:-}}"
 unset BUFFAFLOW_CLOUDFLARE
+[ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "No token: run it through pointman secrets run with BUFFAFLOW_CLOUDFLARE"; exit 1; }
 
 NAMES=(buffaflow-bench-ts buffaflow-bench-wasm)
 W="$PWD/node_modules/.bin/wrangler"
