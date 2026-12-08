@@ -4,10 +4,6 @@
 //   node scripts/smoke-app.ts --base http://127.0.0.1:7431 --workflow release   (the real engine: scripts/real/seed.sh,
 //   with the graphs of scripts/real copied into its workflows folder)
 //   node scripts/smoke-app.ts                                                   (the mock, on a free port)
-//
-// Known flakes (look at these before trusting a single failure):
-// - "an ask's choice, with the keyboard, answers it with {choice}, and the run goes on": failed 1 in 3 full runs on
-//   2026-12-08 with "timed out waiting for ask to stop waiting"; it passes alone. Cause not yet known.
 import { spawn } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -277,6 +273,49 @@ await libCheck("a workflow opens in the editor with every node of its graph; a c
   await until("the step's panel", async () => (await text(".gc-side h2")).length > 0);
 });
 
+await libCheck("the editor: a pick from a port's list, then a quick move to the next field: focus stays there, and the pick stays as it was", async () => {
+  if (!mock) return; // the mock's post type has a "choice" port (as); a real engine's types may have none
+  const g = (await eng.workflow(wf))!;
+  const post = g.graph.nodes.find((n) => n.type === "post")?.id;
+  if (!post) throw new Error(`no post step in ${wf}`);
+  await go(`#/workflows/${encodeURIComponent(wf)}`);
+  // the step may sit off the canvas's visible part: pick it as a pointer would, on the node itself
+  const node = q(`.gn[data-node="${post}"]`);
+  await node.waitFor({ state: "attached", timeout: 10000 });
+  await node.dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 1, bubbles: true });
+  await node.dispatchEvent("pointerup", { button: 0, isPrimary: true, pointerId: 1, bubbles: true });
+  // a port's box, by the list it controls
+  const box = (port: string) => `input[aria-controls="ref-${post}-${port}-list"]`;
+  const as = box("as");
+  await q(as).waitFor({ timeout: 10000 });
+  await q(as).click();
+  await until("the choices", async () => (await count(`[id="ref-${post}-as-list"] li`)) === 2);
+  // in one go, as a quick person or script would: pick, then into the next field before the next frame
+  const after = await page.evaluate(
+    ([as, next, list]) =>
+      new Promise<{ focus: string; value: string }>((done) => {
+        const root = document.querySelector("buffaflow-app")!.shadowRoot!;
+        root.querySelector(`[id="${list}"] li`)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+        root.querySelector<HTMLInputElement>(next)!.focus();
+        requestAnimationFrame(() => requestAnimationFrame(() => done({ focus: (root.activeElement as HTMLElement | null)?.getAttribute("aria-controls") ?? "", value: root.querySelector<HTMLInputElement>(as)!.value })));
+      }),
+    [as, box("channel"), `ref-${post}-as-list`] as const,
+  );
+  if (after.focus !== `ref-${post}-channel-list`) throw new Error(`the picker took focus back from the next field (focus is on "${after.focus}")`);
+  if (after.value !== "Release bot") throw new Error(`the pick reads "${after.value}"`);
+  // what typing there does: it lands in the next field, and the pick stays as it was
+  await page.keyboard.type("/");
+  if ((await page.evaluate((as) => document.querySelector("buffaflow-app")!.shadowRoot!.querySelector<HTMLInputElement>(as)!.value, as)) !== "Release bot") throw new Error("a key for the next field went into the picker");
+  await page.keyboard.press("Backspace");
+  // a pick with focus still on the box keeps it there, for more typing: the list, the second choice, Enter
+  await q(as).click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await until("James picked, focus still on its box", async () => (await q(as).inputValue()) === "James" && (await focusIs(as)), 3000);
+  // away, unsaved: the next check's save mustn't pick these edits up
+  await go("#/runs");
+});
+
 await libCheck("the editor: a node type dragged onto the graph lands there, ⌘S saves it, and Delete and ⌘S take it off again", async () => {
   const before = (await eng.workflow(wf))!.graph.nodes.length;
   await go(`#/workflows/${encodeURIComponent(wf)}`);
@@ -470,11 +509,13 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   }
   if (!found) throw new Error("no run is waiting on an answer");
   await go("#/waiting");
-  const card = q(".ap-ask").filter({ hasText: found.label }).first();
+  // the card of the run it found, by run and step: with two such asks waiting, a label alone can name the other one
+  const mine = `.ap-ask[data-run="${found.run}"][data-step="${found.step}"]`;
+  const card = q(mine);
   await card.waitFor({ timeout: 10000 });
   const label = (await card.locator(".choices .k-btn.primary").textContent())!.trim();
   // with the keyboard: Tab to the card's first choice, Enter
-  await tabTo(".choices .k-btn.primary", ".ap-ask", found.label);
+  await tabTo(".choices .k-btn.primary", mine);
   await page.keyboard.press("Enter");
   await until(`${found.step} to stop waiting`, async () => {
     const v = (await eng.run(found!.run)) as unknown as V;
@@ -537,13 +578,15 @@ await check("an ask with no choices is answered in its text box, keyboard only, 
     return;
   }
   await go("#/waiting");
-  const card = q(".ap-ask").filter({ hasText: found.label }).first();
+  // the card of the run it found, by run and step: with two such asks waiting, a label alone can name the other one
+  const mine = `.ap-ask[data-run="${found.run}"][data-step="${found.step}"]`;
+  const card = q(mine);
   await card.waitFor({ timeout: 10000 });
   if ((await card.locator(".choices .k-btn").count()) !== 1) throw new Error("the card shows buttons beside Send");
-  await tabTo(".ap-answer textarea", ".ap-ask", found.label);
+  await tabTo(".ap-answer textarea", mine);
   await page.keyboard.type("Yes, post it");
   await page.keyboard.press("Tab");
-  if (!(await focusIs(".ap-answer .k-btn.primary", ".ap-ask", found.label))) throw new Error("Tab from the text box doesn't reach Send");
+  if (!(await focusIs(".ap-answer .k-btn.primary", mine))) throw new Error("Tab from the text box doesn't reach Send");
   await page.keyboard.press("Enter");
   // the card says it went at once (Answered, nothing left on "Sending…"), then leaves the list once the run moves on
   await until("the card to say Answered, or leave", async () => (await card.count()) === 0 || ((await card.locator(".pill-done", { hasText: "Answered" }).count()) === 1 && (await card.locator("button", { hasText: "Sending" }).count()) === 0), 3000);

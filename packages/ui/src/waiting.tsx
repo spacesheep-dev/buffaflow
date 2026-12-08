@@ -311,7 +311,7 @@ function WaitCard({ client, w, types, names, now, say, onDone }: { client: Clien
   const askedAt = asked ? (now - asked.getTime() < 20 * 3600e3 ? fmtClock(asked.getTime()) : asked.toLocaleDateString("en-GB", { day: "numeric", month: "short" })) : undefined;
 
   return (
-    <article ref={article} class="ink ap-ask" aria-label={`${question ?? title}, ${KIND[on]}`}>
+    <article ref={article} class="ink ap-ask" data-run={run} data-step={w.step.step} aria-label={`${question ?? title}, ${KIND[on]}`}>
       <p class="ap-src">
         <a class="ap-link" href={`#/runs/${encodeURIComponent(run)}`}>
           <b>{workflowLabel(w.view.index.workflow, names) || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span>

@@ -25,6 +25,17 @@ interface Props {
 
 const text = (e: Event) => (e.currentTarget as HTMLInputElement).value;
 
+/**
+ * Whether focus has gone from `i` to something else: in i's own root (the app's shadow DOM), or, when nothing there has
+ * it, anywhere on the page other than its body. Focus on nothing at all (the list it picked from went away) isn't moving on.
+ */
+export function focusMovedOn(i: HTMLElement): boolean {
+  const here = (i.getRootNode() as Document | ShadowRoot).activeElement;
+  if (here) return here !== i;
+  const page = i.ownerDocument.activeElement;
+  return !!page && page !== i.ownerDocument.body;
+}
+
 export function Inspector({ graph, view, sel, lookup, problems, seen, apply, close }: Props) {
   const wire = sel.wire === undefined ? undefined : view.wires.find((w) => w.index === sel.wire);
   const node = sel.node === undefined ? undefined : view.byId.get(sel.node);
@@ -91,7 +102,10 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
     setText(t);
     close();
     write(t);
+    // back to the box for more typing, unless focus has moved on by then (a click or Tab to the next field): taking it
+    // back would put that field's first keys in this box
     requestAnimationFrame(() => {
+      if (focusMovedOn(i)) return;
       i.focus();
       i.setSelectionRange(caret, caret);
     });

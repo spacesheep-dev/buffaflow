@@ -54,7 +54,14 @@ export const nodeTypes: NodeTypeInfo[] = [
     timeout: "1d",
     version: "1",
   },
-  action("post", [d("channel", "string", true), d("text", "string", true)], [d("post", "string")], "15s", "5"),
+  // `as`: a "choice" port, pick one (PROJ-90); no fixture sets it
+  action(
+    "post",
+    [d("channel", "string", true), d("text", "string", true), { ...d("as", "choice"), choices: [{ value: "bot", label: "Release bot" }, { value: "james", label: "James" }] }],
+    [d("post", "string")],
+    "15s",
+    "5",
+  ),
   action("http", [d("url", "string", true), d("method", "string")], [d("status", "number"), d("body", "object")], "30s", "1"),
   { name: "code", kind: "value", inputs: [d("items", "array")], outputs: [d("value", "number")], version: "1" },
   action("box", [d("template", "string", true), d("data", "object")], [d("file", "string")], "5m", "2"),
