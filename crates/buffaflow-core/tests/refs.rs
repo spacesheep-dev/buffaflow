@@ -1,7 +1,7 @@
 //! `{{ node.port }}` refs: the cases of packages/core/test/check.test.ts and refs.test.ts (refsIn), with their words.
 use buffaflow_core::testing::test_node_type;
 use buffaflow_core::{check_graph, compile, refs_in};
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 
 fn types(name: &str) -> Option<buffaflow_core::NodeTypeInfo> {
     test_node_type(None, name)

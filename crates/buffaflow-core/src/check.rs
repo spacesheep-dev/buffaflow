@@ -7,7 +7,7 @@ use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
 use crate::refs::{ref_input, ref_problems, refs_in, runs_before, RefSources};
 use crate::util::{js_string, parse_duration, to_json};
-use serde_json::Value;
+use crate::json::Value;
 use std::collections::{HashMap, HashSet};
 
 const FLOW_PORTS: [(&str, &str, &str); 6] = [

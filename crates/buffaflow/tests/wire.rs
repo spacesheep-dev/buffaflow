@@ -1,7 +1,7 @@
 //! The contract's JSON through the protos' JSON and back: cases of packages/core/test/wire.test.ts, with their words.
 use buffaflow::wire::{node_type_from, node_type_to};
 use buffaflow_core::NodeTypeInfo;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 
 /// Numbers by value (a time read back is a float, the literal an integer).
 fn same(a: &Value, b: &Value) -> bool {
@@ -30,9 +30,9 @@ fn a_ports_picker_choices_label_detail_and_when_each_optional_part_left_out_when
     assert_eq!(node_type_from(&proto).unwrap()["inputs"][0], json!({ "name": "session", "type": "session" }));
 
     // The contract's own JSON, through the typed NodeTypeInfo.
-    let info: NodeTypeInfo = serde_json::from_value(t.clone()).unwrap();
+    let info: NodeTypeInfo = buffaflow_core::json::from_value(t.clone()).unwrap();
     let c = info.inputs[1].choices.as_ref().unwrap();
     assert_eq!((c[0].detail.as_deref(), c[0].at, c[1].detail.as_deref(), c[1].at), (Some("on mac-m4"), Some(1767225600123.0), None, None));
     assert_eq!((c[0].for_.as_ref(), c[2].for_.as_ref().map(|f| (f.port.as_str(), f.value.as_str()))), (None, Some(("space", "sp_1"))));
-    assert!(same(&serde_json::to_value(&info).unwrap(), &t));
+    assert!(same(&buffaflow_core::json::to_value(&info), &t));
 }

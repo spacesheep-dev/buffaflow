@@ -1,11 +1,8 @@
 //! Small pure helpers: JSON written the way JavaScript writes it, durations, equality, secrets.
 //! The journal is compared with the TypeScript core's byte for byte, so numbers and key order follow JS here.
-use serde::Serialize;
-use serde_json::ser::CompactFormatter;
-use serde_json::{Map, Value};
-use std::io;
+use crate::json::{Map, ToJson, Value};
 
-pub type Obj = Map<String, Value>;
+pub type Obj = Map;
 
 /// The one error type: the engine's (`not_found`, `invalid`, `conflict`) and the store's.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,44 +63,12 @@ pub fn js_num(x: f64) -> String {
     }
 }
 
-struct JsFmt;
-use serde_json::ser::Formatter;
-impl Formatter for JsFmt {
-    fn write_f64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: f64) -> io::Result<()> {
-        if v.fract() == 0.0 && v.abs() < 9e15 {
-            return CompactFormatter.write_i64(w, v as i64); // every entry's `at`: no float formatting, nothing allocated
-        }
-        w.write_all(js_num(v).as_bytes())
-    }
-    fn write_u64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: u64) -> io::Result<()> {
-        if v > 1 << 53 {
-            w.write_all(js_num(v as f64).as_bytes())
-        } else {
-            CompactFormatter.write_u64(w, v)
-        }
-    }
-    fn write_i64<W: ?Sized + io::Write>(&mut self, w: &mut W, v: i64) -> io::Result<()> {
-        if v.unsigned_abs() > 1 << 53 {
-            w.write_all(js_num(v as f64).as_bytes())
-        } else {
-            CompactFormatter.write_i64(w, v)
-        }
-    }
-}
-
-pub fn write_json<T: Serialize + ?Sized>(v: &T, out: &mut Vec<u8>) {
-    v.serialize(&mut serde_json::Serializer::with_formatter(out, JsFmt)).expect("JSON");
+pub fn write_json<T: ToJson + ?Sized>(v: &T, out: &mut Vec<u8>) {
+    v.write_json(out)
 }
 /// A text as JSON. One with nothing to escape (an id, a key, a port) is copied whole.
 pub(crate) fn write_text(text: &str, out: &mut Vec<u8>) {
-    let plain = !text.bytes().fold(false, |escape, b| escape | (b < 0x20) | (b == b'"') | (b == b'\\'));
-    if plain {
-        out.push(b'"');
-        out.extend_from_slice(text.as_bytes());
-        out.push(b'"');
-    } else {
-        write_json(text, out);
-    }
+    crate::json::write_str(text, out)
 }
 
 /// `a` + `sep` + `b`, without the formatting machinery: ids and keys are built on every step.
@@ -116,7 +81,7 @@ pub fn join(a: &str, sep: &str, b: &str) -> String {
 }
 
 /// JSON.stringify.
-pub fn to_json<T: Serialize + ?Sized>(v: &T) -> String {
+pub fn to_json<T: ToJson + ?Sized>(v: &T) -> String {
     let mut out = Vec::with_capacity(128);
     write_json(v, &mut out);
     String::from_utf8(out).expect("utf8")
@@ -217,7 +182,7 @@ pub fn js_normalise(v: &mut Value) {
 }
 
 pub fn parse_js(text: &str) -> Result<Value> {
-    let mut v: Value = serde_json::from_str(text).map_err(|e| Error::Invalid(format!("not JSON: {e}")))?;
+    let mut v: Value = crate::json::from_str(text).map_err(|e| Error::Invalid(format!("not JSON: {e}")))?;
     js_normalise(&mut v);
     Ok(v)
 }
@@ -348,8 +313,8 @@ fn js_len(s: &str) -> usize {
     }
 }
 
-/// The characters JSON writes for a number (`String(v).length` in JS). A serde number is always finite.
-fn num_len(n: &serde_json::Number) -> usize {
+/// The characters JSON writes for a number (`String(v).length` in JS). A JSON number is always finite.
+fn num_len(n: &crate::json::Number) -> usize {
     let digits = |mut u: u64| {
         let mut d = 1;
         while u >= 10 {

@@ -4,7 +4,7 @@ use crate::contract::*;
 use crate::engine::{Engine, Options};
 use crate::memory::MemoryBackend;
 use crate::util::{duration_ms, to_json, Error, Result};
-use serde_json::{json, Value};
+use crate::json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,9 +17,9 @@ fn exec(names: &[&str]) -> Vec<PortSpec> {
 pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo> {
     let ty = |kind, inputs: &[&str], outputs: &[&str]| NodeTypeInfo { name: name.into(), kind, inputs: exec(inputs), outputs: exec(outputs), ..Default::default() };
     if let Some(t) = extra.and_then(|e| e.get(name)) {
-        let ports = |key: &str, unset: &[&str]| t.get(key).and_then(|p| serde_json::from_value(p.clone()).ok()).unwrap_or(exec(unset));
+        let ports = |key: &str, unset: &[&str]| t.get(key).and_then(|p| crate::json::from_value(p.clone()).ok()).unwrap_or(exec(unset));
         let text = |key: &str| t.get(key).and_then(Value::as_str).map(String::from);
-        let kind = t.get("kind").and_then(|k| serde_json::from_value(k.clone()).ok()).unwrap_or(NodeKind::Action);
+        let kind = t.get("kind").and_then(|k| crate::json::from_value(k.clone()).ok()).unwrap_or(NodeKind::Action);
         return Some(NodeTypeInfo {
             name: name.into(),
             kind,
@@ -186,7 +186,7 @@ pub fn run_fixture_with(name: &str, graph: &Value, file: &Value, store: Option<R
     let run = started.unwrap_or_else(|| run.clone());
     for item in file.get("script").and_then(Value::as_array).into_iter().flatten() {
         if let Some(signal) = item.get("signal") {
-            let signal: Signal = serde_json::from_value(signal.clone()).map_err(|e| Error::Invalid(e.to_string()))?;
+            let signal: Signal = crate::json::from_value(signal.clone()).map_err(|e| Error::Invalid(e.to_string()))?;
             around(&mut engine, &make, lim, &scope, &run, &mut |engine| engine.signal(&run, signal.clone()))?;
         } else if let Some(advance) = item.get("advance") {
             let ms = advance.as_str().and_then(duration_ms).ok_or_else(|| Error::Invalid(format!("{name}: bad advance {advance}")))?;
@@ -215,7 +215,7 @@ pub fn run_fixture_with(name: &str, graph: &Value, file: &Value, store: Option<R
 /// (examples/bench.rs) and the wasm one (crates/wasm.mjs).
 pub mod bench {
     use crate::contract::*;
-    use serde_json::{json, Value};
+    use crate::json::{json, Value};
 
     /// bench/doubles.ts's host: every bench.step is answered at once with its input; bench.wait parks for a year.
     pub struct BenchHost(Vec<NodeTypeInfo>);
@@ -227,7 +227,7 @@ pub mod bench {
             ("bench.wait", "action", json!([exec("run")]), json!([exec("then"), exec("failed"), exec("timeout")])),
         ];
         BenchHost(
-            types.map(|(name, kind, inputs, outputs)| serde_json::from_value(json!({ "name": name, "kind": kind, "inputs": inputs, "outputs": outputs, "version": "1" })).expect("a node type")).into(),
+            types.map(|(name, kind, inputs, outputs)| crate::json::from_value(json!({ "name": name, "kind": kind, "inputs": inputs, "outputs": outputs, "version": "1" })).expect("a node type")).into(),
         )
     }
     impl Host for BenchHost {
@@ -287,7 +287,7 @@ pub mod diff {
     use super::run_fixture_on;
     use crate::memory::MemoryBackend;
     use crate::*;
-    use serde_json::{json, Value};
+    use crate::json::{json, Value};
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::io::{BufRead, Write};
@@ -297,7 +297,7 @@ pub mod diff {
     struct TraceHost(Value);
     impl Host for TraceHost {
         fn node_type(&self, name: &str) -> Option<NodeTypeInfo> {
-            serde_json::from_value(self.0["nodeTypes"].get(name)?.clone()).ok()
+            crate::json::from_value(self.0["nodeTypes"].get(name)?.clone()).ok()
         }
         fn run_step(&self, req: &StepRequest, _run_seq: u64) -> Option<Value> {
             let call = format!("{}#{}#{}", req.key, req.attempt, req.resume.as_ref().map(to_json).unwrap_or_default());
@@ -315,7 +315,7 @@ pub mod diff {
     fn trace(job: &Value, store: Option<Rc<dyn Store>>) -> Result<Value> {
         let backend = MemoryBackend::new(job.get("limits").filter(|l| l.is_object()).cloned());
         let host = Rc::new(TraceHost(job.clone()));
-        let ids: Vec<String> = serde_json::from_value(job["ids"].clone()).unwrap_or_default();
+        let ids: Vec<String> = crate::json::from_value(job["ids"].clone()).unwrap_or_default();
         let queue = Rc::new(TraceIds(RefCell::new(ids.iter().cloned().collect())));
         let make = || Engine::new(Deps { ids: Box::new(queue.clone()), ..backend.deps_on(host.clone(), store.clone()) }, Options::default());
         let mut engine = make();
@@ -323,14 +323,14 @@ pub mod diff {
         for op in job["ops"].as_array().into_iter().flatten() {
             let text = |key: &str| op[key].as_str().unwrap_or("").to_string();
             backend.clock.0.set(op["now"].as_f64().unwrap_or(backend.clock.0.get()));
-            let invalid = |e: serde_json::Error| Error::Invalid(e.to_string());
+            let invalid = |e: crate::json::Error| Error::Invalid(e.to_string());
             let done = match op["op"].as_str().unwrap_or("") {
                 "restart" => {
                     engine = make();
                     continue;
                 }
-                "start" => serde_json::from_value(op["req"].clone()).map_err(invalid).and_then(|req| engine.start(req).map(|_| ())),
-                "signal" => serde_json::from_value(op["signal"].clone()).map_err(invalid).and_then(|s| engine.signal(&text("run"), s)),
+                "start" => crate::json::from_value(op["req"].clone()).map_err(invalid).and_then(|req| engine.start(req).map(|_| ())),
+                "signal" => crate::json::from_value(op["signal"].clone()).map_err(invalid).and_then(|s| engine.signal(&text("run"), s)),
                 "cancel" => engine.cancel(&text("run"), &text("reason")),
                 "wake" => engine.wake(&text("run")),
                 "retryStep" => engine.retry_step(&text("run"), &text("step"), None),

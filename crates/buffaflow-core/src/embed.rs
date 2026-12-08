@@ -5,7 +5,7 @@
 use crate::memory::MemoryBackend;
 use crate::testing::test_node_type;
 use crate::*;
-use serde_json::Value;
+use crate::json::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;

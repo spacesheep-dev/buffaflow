@@ -6,7 +6,7 @@ use buffaflow::sqlite::{open, SqliteStore};
 use buffaflow_core::memory::MemoryBackend;
 use buffaflow_core::testing::bench::{for_each, host, linear};
 use buffaflow_core::*;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -26,7 +26,7 @@ fn run(files: &Files, graph: &Value, input: Value, status: &str) -> (f64, Memory
     let file = files.next();
     let backend = MemoryBackend::new(None);
     let mut engine = Engine::new(backend.deps_on(host(), store(&file)), Options::default());
-    let req = serde_json::from_value(json!({ "scope": "bench", "workflow": "bench", "graph": graph, "input": input })).expect("a start request");
+    let req = buffaflow_core::json::from_value(json!({ "scope": "bench", "workflow": "bench", "graph": graph, "input": input })).expect("a start request");
     let t = Instant::now();
     let run = engine.start(req).expect("start").run;
     let ms = t.elapsed().as_secs_f64() * 1e3;

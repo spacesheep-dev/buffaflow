@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata");
 
-fn load(path: String) -> serde_json::Value {
+fn load(path: String) -> buffaflow_core::json::Value {
     parse_js(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -72,7 +72,7 @@ fn every_golden_with_the_limiter_asked_after_the_call() {
         let mut file = load(format!("{DATA}/graphs/{name}.host.json"));
         // A fixture with no limits gets one that never refuses: every host step still parks its transaction.
         if file.get("limits").is_none() {
-            file["limits"] = serde_json::json!({ "*": { "concurrent": 1000000 } });
+            file["limits"] = buffaflow_core::json::json!({ "*": { "concurrent": 1000000 } });
         }
         let parks = Cell::new((0, 0));
         let r = run_fixture_with(name, &load(format!("{DATA}/graphs/{name}.json")), &file, None, &|l| Box::new(Later(l)), &|engine, _, limiter, scope, run, call| {
@@ -94,13 +94,13 @@ fn every_golden_with_the_limiter_asked_after_the_call() {
     assert!(parked > 100 && refused > 0, "{parked} parked, {refused} refused");
 }
 
-fn fixtures() -> Vec<(String, serde_json::Value, serde_json::Value)> {
+fn fixtures() -> Vec<(String, buffaflow_core::json::Value, buffaflow_core::json::Value)> {
     let mut names: Vec<String> = fs::read_dir(format!("{DATA}/golden")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).filter_map(|f| f.strip_suffix(".jsonl").map(String::from)).collect();
     names.sort();
     names.into_iter().map(|n| (n.clone(), load(format!("{DATA}/graphs/{n}.json")), load(format!("{DATA}/graphs/{n}.host.json")))).collect()
 }
 /// The node types a graph's host steps have, in the order they first appear.
-fn types_of(graph: &serde_json::Value) -> Vec<String> {
+fn types_of(graph: &buffaflow_core::json::Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for node in graph["nodes"].as_array().into_iter().flatten() {
         let ty = node["type"].as_str().unwrap_or("");
@@ -121,7 +121,7 @@ fn outcome(r: Result<buffaflow_core::testing::FixtureRun>) -> String {
 /// steps start in the same order, and the run wakes at the same times, as with the limiter at hand.
 #[test]
 fn a_limit_that_refuses_part_way_gives_the_same_journal() {
-    use serde_json::json;
+    use buffaflow_core::json::json;
     let (mut cases, mut parked, mut refused, mut failed) = (0, 0, 0, Vec::new());
     for (name, graph, file) in fixtures() {
         let types = types_of(&graph);
@@ -178,7 +178,7 @@ impl Limiter for Limited {
 /// again, and the journal is the one a restart before that call gives with the limiter at hand.
 #[test]
 fn an_engine_dropped_while_parked_asks_again() {
-    use serde_json::json;
+    use buffaflow_core::json::json;
     let (mut cases, mut dropped, mut failed) = (0, 0, Vec::new());
     for (name, graph, file) in fixtures() {
         for limit in [json!({ "*": { "concurrent": 1000000 } }), json!({ "*": { "concurrent": 1 } })] {

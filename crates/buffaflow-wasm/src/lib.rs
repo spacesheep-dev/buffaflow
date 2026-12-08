@@ -41,7 +41,7 @@ pub unsafe extern "C" fn free(ptr: *mut u8, len: usize) {
 pub unsafe extern "C" fn job(ptr: *mut u8, len: usize) -> u64 {
     use buffaflow_core::testing::{run_fixture, test_node_type};
     use buffaflow_core::*;
-    use serde_json::json;
+    use buffaflow_core::json::json;
     let input = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
     let answer = parse_js(&String::from_utf8_lossy(&input)).and_then(|job| match job["kind"].as_str() {
         #[cfg(feature = "bench")]
@@ -57,9 +57,9 @@ pub unsafe extern "C" fn job(ptr: *mut u8, len: usize) -> u64 {
 /// What isn't is done in calls of its own: "prepare" (a fresh store, engine and request for `scenario`) before a
 /// start, and "rest" (drop the engine a wake made) after a wake.
 #[cfg(feature = "bench")]
-fn bench(job: &serde_json::Value) -> buffaflow_core::Result<serde_json::Value> {
+fn bench(job: &buffaflow_core::json::Value) -> buffaflow_core::Result<buffaflow_core::json::Value> {
     use buffaflow_core::*;
-    use serde_json::json;
+    use buffaflow_core::json::json;
     use buffaflow_core::memory::MemoryBackend;
     use buffaflow_core::testing::bench::{host, request};
     #[derive(Default)]

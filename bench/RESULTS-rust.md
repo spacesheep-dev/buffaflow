@@ -158,3 +158,34 @@ What it says:
   for_each 141 to 123; the module grows 306.9 to 372 KiB gzipped), and the module's own JSON in place of serde's
   values (size step 2), which also drops the copy every request makes.
 
+## Size step 2: the core's own JSON (no serde, serde_json or indexmap)
+
+`crates/buffaflow-core/src/json.rs` is the value, the ordered object, the reader and the writer; the contract's types
+read and write themselves by hand. The Worker's module (no features), and the same benches as above on this Mac,
+load average 6 to 7. Medians, ms.
+
+| | Before (185c6cc) | After | TS |
+|---|---|---|---|
+| Worker's module, raw bytes | 844,684 | 593,671 | |
+| Worker's module, gzip -9 | 306,857 (299.7 KiB) | 226,760 (221.4 KiB) | |
+| In the module: linear 1,000 | 3.98 | 3.76 | 5.84 |
+| In the module: for_each 10,000 | 52.2 | 46.1 | 72.5 |
+| In the module: for_each 10,000, concurrency 100 | 45.1 | 37.8 | 60.3 |
+| In the module: resume 10,001 entries | 15.4 | 8.16 | 18.3 |
+| Through the API: linear 1,000, no limiter | 16.7 | 11.3 | 5.52 |
+| Through the API: for_each 10,000, no limiter | 141 | 111 | 79.5 |
+| Through the API: for_each 10,000, concurrency 100, no limiter | 88.2 | 68.0 | 61.6 |
+| Through the API: linear 1,000, a limiter that never refuses | 28.5 | 19.1 | 6.13 |
+| Through the API: for_each 10,000, a limiter that never refuses | 250 | 182 | 77.9 |
+| Through the API: for_each 10,000, concurrency 100, a limiter that never refuses | 122 | 89.1 | 65.4 |
+| Through the API: for_each 1,000, 20 asked, 4 allowed | 18.5 | 13.4 | 11.8 |
+| Through the API: resume 10,005 entries | 17.9 | 9.70 | 16.8 |
+
+Smaller and faster on every row; a replay is nearly twice as fast (a journal line as the engine writes it is read
+straight off, field by field, with no visitor between). The native binary on SQLite, same day: linear 37.9, for_each
+401, concurrency 100 95.6, resume 8.50 and 9.53 after a reopen (the table above has 39.9, 449, 109, 16.7, 15.2).
+
+What is left in the module, by part (twiggy on a build with names): the core 331K raw (engine 111K, contract 44K,
+state 42K, check 40K, plan 37K, json 36K, util 17K), the API 65K, core/alloc/std 94K (20K of it float parsing and
+printing, 17K `fmt`), data 50K, hashbrown 34K, dlmalloc and sha2 14K.
+

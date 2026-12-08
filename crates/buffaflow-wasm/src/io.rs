@@ -2,7 +2,7 @@
 //! once; what a Worker awaits (a step, the timer, a job cancel, a slot given back, shared state) is noted in `Out`
 //! and handed back in the call's answer.
 use buffaflow_core::*;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -185,7 +185,7 @@ impl Host for Io {
         if let Some(had) = self.out.borrow().types.get(name) {
             return had.clone();
         }
-        let got = text(unsafe { env::node_type(name.as_ptr(), name.len()) }, "node_type").ok().flatten().and_then(|t| serde_json::from_str(&t).ok());
+        let got = text(unsafe { env::node_type(name.as_ptr(), name.len()) }, "node_type").ok().flatten().and_then(|t| buffaflow_core::json::from_str(&t).ok());
         self.out.borrow_mut().types.insert(name.to_string(), got.clone());
         got
     }
@@ -229,7 +229,7 @@ impl Store for Io {
     }
     fn read(&self, run: &str, after_seq: u64, limit: Option<usize>) -> Result<Vec<Entry>> {
         let page = lines(run, after_seq, limit.unwrap_or(0))?;
-        page.lines().map(|line| serde_json::from_str(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))).collect()
+        page.lines().map(|line| buffaflow_core::json::from_str(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))).collect()
     }
     fn read_lines(&self, run: &str, after_seq: u64, limit: usize, each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
         lines(run, after_seq, limit)?.lines().try_for_each(each).map(|_| true)
@@ -246,7 +246,7 @@ impl Store for Io {
     }
     fn get_index(&self, run: &str) -> Result<Option<RunIndexRow>> {
         let Some(row) = text(unsafe { env::get_index(run.as_ptr(), run.len()) }, "get_index")? else { return Ok(None) };
-        serde_json::from_str(&row).map(Some).map_err(|e| Error::Store(format!("index row of {run}: {e}")))
+        buffaflow_core::json::from_str(&row).map(Some).map_err(|e| Error::Store(format!("index row of {run}: {e}")))
     }
     /// The runs' list is the Worker's index object's, never one run's.
     fn list_runs(&self, _: &ListRunsQuery) -> Result<RunsPage> {

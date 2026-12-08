@@ -4,7 +4,7 @@
 use crate::util::rfc3339;
 use buffaflow_core::util::{date_parse, duration_ms, is_blob_ref, js_num};
 use buffaflow_core::{Error, Obj, Result};
-use serde_json::{json, Map, Value};
+use buffaflow_core::json::{json, Map, Value};
 
 fn invalid(message: String) -> Error {
     Error::Invalid(message)

@@ -2,7 +2,7 @@
 //! by either CLI opens in the other. SQLite is compiled in (rusqlite, bundled): the binary needs no library where it runs.
 use buffaflow_core::state::{permissive, replay};
 use buffaflow_core::*;
-use serde_json::Value;
+use buffaflow_core::json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -334,7 +334,7 @@ impl Store for SqliteStore {
     fn read(&self, run: &str, after_seq: u64, limit: Option<usize>) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         self.read_lines(run, after_seq, limit.unwrap_or(usize::MAX), &mut |line| {
-            out.push(serde_json::from_str(line).map_err(|e| bad(&format!("journal of {run}"), e))?);
+            out.push(buffaflow_core::json::from_str(line).map_err(|e| bad(&format!("journal of {run}"), e))?);
             Ok(())
         })?;
         Ok(out)
@@ -404,7 +404,7 @@ impl Store for SqliteStore {
             params.push(num(before));
         }
         let cursor = q.cursor.as_ref().filter(|c| !c.is_empty()).map(|c| {
-            let c: Value = crate::util::base64url_decode(c).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+            let c: Value = crate::util::base64url_decode(c).and_then(|b| buffaflow_core::json::from_slice(&b).ok()).unwrap_or(Value::Null);
             match (c["t"].as_f64(), c["r"].as_str()) {
                 (Some(t), Some(r)) => Ok((c["f"].as_i64().unwrap_or(0), t, r.to_string())),
                 _ => Err(Error::Invalid("cursor: isn't one this engine gave".into())),
@@ -434,7 +434,7 @@ impl Store for SqliteStore {
         if page.runs.len() as i64 > limit {
             page.runs.truncate(limit as usize);
             let last = page.runs.last().expect("limit is at least 1");
-            let mut c = serde_json::json!({ "t": last.started_at, "r": last.run });
+            let mut c = buffaflow_core::json::json!({ "t": last.started_at, "r": last.run });
             if q.failed_first {
                 c["f"] = ((last.status == "failed") as i64).into();
             }
@@ -457,7 +457,7 @@ impl Store for SqliteStore {
     fn get_shared_state(&self, scope: &str, workflow: &str) -> Result<Obj> {
         let mut out = Obj::new();
         self.0.run("SELECT field, value FROM shared_state WHERE scope = ? AND workflow = ?", &[P::T(scope), P::T(workflow)], &mut |r| {
-            out.insert(r.text(0).into(), serde_json::from_str(r.text(1)).map_err(|e| bad("shared state", e))?);
+            out.insert(r.text(0).into(), buffaflow_core::json::from_str(r.text(1)).map_err(|e| bad("shared state", e))?);
             Ok(())
         })?;
         Ok(out)

@@ -1,9 +1,7 @@
 //! The engine's contract, as packages/core/src/contract.ts has it: the same JSON shapes, key for key.
-//! Values a host owns (a graph, an input, a step's answer) stay `serde_json::Value`, so nothing is lost or reordered.
+//! Values a host owns (a graph, an input, a step's answer) stay a `json::Value`, so nothing is lost or reordered.
+use crate::json::{self, Error as Wrong, Fields, FromJson, Reader, Taken, ToJson, Value};
 use crate::util::{Obj, Result};
-use serde::de::{DeserializeSeed, EnumAccess, MapAccess, VariantAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -14,24 +12,14 @@ pub const EVENTS_PAGE_MAX: usize = 5_000;
 pub const MAX_JOURNAL_ENTRIES: u64 = 200_000;
 
 /// `null` is a value, not a missing field.
-fn some<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Value>, D::Error> {
-    Value::deserialize(d).map(Some)
-}
-fn no<T>(v: &Option<T>) -> bool {
-    v.is_none()
-}
-fn not(v: &bool) -> bool {
-    !*v
-}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BlobRef {
     pub blob: String,
     pub bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NodeKind {
     Event,
     #[default]
@@ -40,92 +28,72 @@ pub enum NodeKind {
     Flow,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PortSpec {
     pub name: String,
-    #[serde(default, skip_serializing_if = "not")]
     pub execution: bool,
-    #[serde(default, rename = "type", skip_serializing_if = "no")]
     pub ty: Option<String>,
-    #[serde(default, skip_serializing_if = "not")]
     pub required: bool,
-    #[serde(default, skip_serializing_if = "no")]
     pub description: Option<String>,
     /// Values the editor offers in a picker for this input (a host's sessions, say); the field still takes typed text, a {{ ref }} or a wire.
-    #[serde(default, skip_serializing_if = "no")]
     pub choices: Option<Vec<PortChoice>>,
 }
 
 /// One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago".
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PortChoice {
     pub value: String,
     pub label: String,
-    #[serde(default, skip_serializing_if = "no")]
     pub detail: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub at: Option<f64>,
     /// Offered only while the node's input `port` holds `value` (a space's collections, under that space). Unset: always.
-    #[serde(default, rename = "for", skip_serializing_if = "no")]
     pub for_: Option<PortChoiceFor>,
 }
 
 /// The input a choice depends on, and the value it must hold.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PortChoiceFor {
     pub port: String,
     pub value: String,
 }
 
 /// What the engine must know about a node type to walk a graph. Flow types are built into the core.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeTypeInfo {
     pub name: String,
     pub kind: NodeKind,
-    #[serde(default)]
     pub inputs: Vec<PortSpec>,
-    #[serde(default)]
     pub outputs: Vec<PortSpec>,
-    #[serde(default, skip_serializing_if = "no")]
     pub timeout: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub version: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub title: Option<String>,
-    #[serde(default, rename = "mayWait", skip_serializing_if = "no")]
     pub may_wait: Option<Value>,
     /// "changes": running it changes something outside the run; "reads": it only reads.
-    #[serde(default, skip_serializing_if = "no")]
     pub effect: Option<String>,
     /// Display group, the integration it belongs to ("GitHub", "Linear").
-    #[serde(default, skip_serializing_if = "no")]
     pub group: Option<String>,
     /// An event type: a run it starts runs contained.
-    #[serde(default, skip_serializing_if = "not")]
     pub contained: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Signal {
     pub id: String,
     pub name: String,
-    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
     pub payload: Option<Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Resume {
     Signal {
         signal: Signal,
     },
     TimedOut {
-        #[serde(rename = "timedOut")]
         timed_out: bool,
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct StepRequest {
     pub run: String,
     pub step: String,
@@ -137,34 +105,25 @@ pub struct StepRequest {
     pub attempt: u32,
     pub deadline: f64,
     pub scope: String,
-    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
     pub actor: Option<Value>,
-    #[serde(default, skip_serializing_if = "no")]
     pub resume: Option<Resume>,
     /// The run's trace context, when it has one: a host makes its step's span a child of it.
-    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
     pub trace: Option<Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WaitSpec {
     pub on: String,
-    #[serde(default, rename = "match", deserialize_with = "some", skip_serializing_if = "no")]
     pub matching: Option<Value>,
-    #[serde(default, skip_serializing_if = "no")]
     pub timeout: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub until: Option<f64>,
-    #[serde(default, skip_serializing_if = "no")]
     pub job: Option<String>,
 }
 
 /// What happens after a step_failed: a retry at a time, the node's "failed" port, a person's answer, or the run fails.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Then {
     Retry {
-        #[serde(rename = "retryAt")]
         retry_at: f64,
     },
     Port {
@@ -175,21 +134,19 @@ pub enum Then {
         ask: bool,
     },
     RunFails {
-        #[serde(rename = "runFails")]
         run_fails: bool,
     },
 }
 
 /// One journal entry. Its JSON is journal format 1, keys in the contract's order (the TypeScript core's `entryLine`).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub seq: u64,
     pub at: f64,
-    #[serde(flatten)]
     pub body: Body,
 }
 impl Entry {
-    /// Its JSON, as `to_json` writes it, without going through serde's `flatten`: seq and at, then the body's fields.
+    /// Its JSON: seq and at, then the type and its fields. The two types a journal is mostly made of are written here.
     /// The two entries a journal is mostly made of are written field by field.
     pub fn line(&self) -> String {
         use crate::util::{write_json, write_text};
@@ -228,31 +185,21 @@ impl Entry {
                 out.extend_from_slice(b"]}");
             }
             body => {
-                let at = out.len(); // the body's "{" lands here, and becomes the comma before "type"
-                write_json(body, &mut out);
-                out[at] = b',';
+                out.extend_from_slice(b",\"type\":\"");
+                out.extend_from_slice(body.type_name().as_bytes());
+                out.push(b'"');
+                body.write_fields(&mut Fields::more(&mut out));
+                out.push(b'}');
             }
         }
         let line = String::from_utf8(out).expect("utf8");
-        debug_assert_eq!(line, crate::util::to_json(self));
         line
     }
 }
 
-/// Read by hand: serde reads an enum tagged inside ("type") by buffering the whole entry, twice under `flatten`, and
-/// a replay is all reads. An entry as the engine writes it (seq, at, type, then the type's fields) is read straight
-/// into its variant with nothing between; one with its keys in another order is gathered first, then read.
-impl<'de> Deserialize<'de> for Entry {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let Line { seq, at, body } = d.deserialize_map(EntryVisitor { lines: false })?;
-        let LineBody::Other(body) = body else { return Err(serde::de::Error::custom("an entry is read whole")) };
-        Ok(Entry { seq, at, body })
-    }
-}
-
 /// A text read from a journal line: the line's own bytes, unless it was written with escapes.
-#[derive(Debug, Deserialize)]
-pub struct Text<'a>(#[serde(borrow)] pub Cow<'a, str>);
+#[derive(Debug)]
+pub struct Text<'a>(pub Cow<'a, str>);
 impl AsRef<str> for Text<'_> {
     fn as_ref(&self) -> &str {
         &self.0
@@ -272,192 +219,99 @@ pub enum LineBody<'a> {
     StepDone(DoneLine<'a>),
     Other(Body),
 }
-#[derive(Deserialize)]
 pub struct StartedLine<'a> {
-    #[serde(borrow)]
     pub step: Text<'a>,
     pub input: Rc<Value>,
     pub attempt: u32,
 }
-#[derive(Deserialize)]
 pub struct DoneLine<'a> {
-    #[serde(borrow)]
     pub step: Text<'a>,
     pub outputs: Rc<Value>,
-    #[serde(borrow)]
     pub port: Text<'a>,
-    #[serde(borrow)]
     pub next: Vec<Text<'a>>,
 }
 impl<'a> Line<'a> {
-    pub fn parse(line: &'a str) -> serde_json::Result<Line<'a>> {
-        let mut de = serde_json::Deserializer::from_str(line);
-        let entry = (&mut de).deserialize_map(EntryVisitor { lines: true })?;
-        de.end()?;
-        Ok(entry)
-    }
-}
-
-enum EntryKey {
-    Seq,
-    At,
-    Type,
-    Other(String),
-}
-impl<'de> Deserialize<'de> for EntryKey {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct Key;
-        impl Visitor<'_> for Key {
-            type Value = EntryKey;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a key")
-            }
-            fn visit_str<E>(self, k: &str) -> std::result::Result<EntryKey, E> {
-                Ok(match k {
-                    "seq" => EntryKey::Seq,
-                    "at" => EntryKey::At,
-                    "type" => EntryKey::Type,
-                    _ => EntryKey::Other(k.into()),
-                })
-            }
+    /// A replay is all reads, so a line as the engine writes it (seq, at, type, then the type's fields, with nothing
+    /// between) is read straight off, field by field. Any other line (keys in another order, white space, another
+    /// entry type) is read whole as a value and then taken apart.
+    pub fn parse(line: &'a str) -> json::Result<Line<'a>> {
+        if let Some(read) = Line::as_written(line) {
+            return Ok(read);
         }
-        d.deserialize_str(Key)
-    }
-}
-
-struct EntryVisitor {
-    /// Read step_started and step_done as a replay wants them (`Line`).
-    lines: bool,
-}
-impl<'de> Visitor<'de> for EntryVisitor {
-    type Value = Line<'de>;
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("a journal entry")
-    }
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Line<'de>, A::Error> {
-        use serde::de::Error;
-        let (mut seq, mut at, mut tag) = (None::<u64>, None::<f64>, None::<String>);
-        let mut rest = serde_json::Map::new();
-        while let Some(key) = map.next_key::<EntryKey>()? {
-            match key {
-                EntryKey::Seq => seq = Some(map.next_value()?),
-                EntryKey::At => at = Some(map.next_value()?),
-                EntryKey::Type => {
-                    let name: Text = map.next_value()?;
-                    if let (Some(seq), Some(at), true) = (seq, at, rest.is_empty()) {
-                        use serde::de::value::MapAccessDeserializer as Fields;
-                        let body = match name.as_ref() {
-                            "step_started" if self.lines => LineBody::StepStarted(StartedLine::deserialize(Fields::new(&mut map))?),
-                            "step_done" if self.lines => LineBody::StepDone(DoneLine::deserialize(Fields::new(&mut map))?),
-                            tag => LineBody::Other(BodyRead::deserialize(Tagged { tag, map })?),
-                        };
-                        return Ok(Line { seq, at, body });
-                    }
-                    tag = Some(name.0.into_owned());
-                }
-                EntryKey::Other(k) => {
-                    rest.insert(k, map.next_value()?);
-                }
-            }
-        }
-        let seq = seq.ok_or_else(|| A::Error::missing_field("seq"))?;
-        let at = at.ok_or_else(|| A::Error::missing_field("at"))?;
-        let tag = tag.ok_or_else(|| A::Error::missing_field("type"))?;
-        // Its keys came in another order: written out again in the engine's order and read the usual way, so the
-        // entry types have one reader (a second one, over a `Value`, was 27 KiB of the wasm module).
-        use crate::util::{write_json, write_text};
-        let mut line = Vec::with_capacity(128);
-        line.extend_from_slice(b"{\"seq\":");
-        write_json(&seq, &mut line);
-        line.extend_from_slice(b",\"at\":");
-        write_json(&at, &mut line);
-        line.extend_from_slice(b",\"type\":");
-        write_text(&tag, &mut line);
-        for (key, value) in &rest {
-            line.push(b',');
-            write_text(key, &mut line);
-            line.push(b':');
-            write_json(value, &mut line);
-        }
-        line.push(b'}');
-        let line = String::from_utf8(line).map_err(A::Error::custom)?;
-        let mut de = serde_json::Deserializer::from_str(&line);
-        let entry = (&mut de).deserialize_map(EntryVisitor { lines: false }).map_err(A::Error::custom)?;
-        let LineBody::Other(body) = entry.body else { return Err(A::Error::custom("an entry is read whole")) };
+        let Entry { seq, at, body } = json::from_str(line)?;
         Ok(Line { seq, at, body: LineBody::Other(body) })
     }
+    fn as_written(line: &'a str) -> Option<Line<'a>> {
+        let mut r = Reader::new(line);
+        let after = |r: &mut Reader<'a>, bytes: &[u8]| r.eat_all(bytes).then_some(());
+        after(&mut r, b"{\"seq\":")?;
+        let seq = r.whole().ok()?;
+        after(&mut r, b",\"at\":")?;
+        let at = r.number().ok()?;
+        let body = if r.eat_all(b",\"type\":\"step_started\",\"step\":") {
+            let step = Text(r.string().ok()?);
+            after(&mut r, b",\"node\":")?;
+            r.string().ok()?;
+            after(&mut r, b",\"input\":")?;
+            let input = Rc::new(r.value().ok()?);
+            after(&mut r, b",\"key\":")?;
+            r.string().ok()?;
+            after(&mut r, b",\"attempt\":")?;
+            let attempt = u32::try_from(r.whole().ok()?).ok()?;
+            LineBody::StepStarted(StartedLine { step, input, attempt })
+        } else if r.eat_all(b",\"type\":\"step_done\",\"step\":") {
+            let step = Text(r.string().ok()?);
+            after(&mut r, b",\"outputs\":")?;
+            let outputs = Rc::new(r.value().ok()?);
+            after(&mut r, b",\"port\":")?;
+            let port = Text(r.string().ok()?);
+            after(&mut r, b",\"next\":[")?;
+            let mut next = Vec::new();
+            if !r.eat_all(b"]") {
+                loop {
+                    next.push(Text(r.string().ok()?));
+                    if r.eat_all(b"]") {
+                        break;
+                    }
+                    after(&mut r, b",")?;
+                }
+            }
+            LineBody::StepDone(DoneLine { step, outputs, port, next })
+        } else {
+            return None;
+        };
+        after(&mut r, b"}")?;
+        r.end().ok()?;
+        Some(Line { seq, at, body })
+    }
 }
 
-/// An entry's map from after its "type": read as that variant of `BodyRead`, the keys left being its fields.
-struct Tagged<'a, A> {
-    tag: &'a str,
-    map: A,
-}
-impl<'de, A: MapAccess<'de>> Deserializer<'de> for Tagged<'_, A> {
-    type Error = A::Error;
-    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> std::result::Result<V::Value, A::Error> {
-        Err(serde::de::Error::custom("an entry is read as its type"))
-    }
-    fn deserialize_enum<V: Visitor<'de>>(self, _: &'static str, _: &'static [&'static str], visitor: V) -> std::result::Result<V::Value, A::Error> {
-        visitor.visit_enum(self)
-    }
-    serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct
-        newtype_struct seq tuple tuple_struct map struct identifier ignored_any
+impl ToJson for Entry {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.line().as_bytes());
     }
 }
-impl<'de, A: MapAccess<'de>> EnumAccess<'de> for Tagged<'_, A> {
-    type Error = A::Error;
-    type Variant = Rest<A>;
-    fn variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> std::result::Result<(S::Value, Rest<A>), A::Error> {
-        let variant = seed.deserialize(serde::de::value::StrDeserializer::<A::Error>::new(self.tag))?;
-        Ok((variant, Rest(self.map)))
-    }
-}
-struct Rest<A>(A);
-impl<'de, A: MapAccess<'de>> VariantAccess<'de> for Rest<A> {
-    type Error = A::Error;
-    fn unit_variant(self) -> std::result::Result<(), A::Error> {
-        Err(serde::de::Error::custom("an entry has fields"))
-    }
-    fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, _: T) -> std::result::Result<T::Value, A::Error> {
-        Err(serde::de::Error::custom("an entry has fields"))
-    }
-    fn tuple_variant<V: Visitor<'de>>(self, _: usize, _: V) -> std::result::Result<V::Value, A::Error> {
-        Err(serde::de::Error::custom("an entry has fields"))
-    }
-    fn struct_variant<V: Visitor<'de>>(self, _: &'static [&'static str], visitor: V) -> std::result::Result<V::Value, A::Error> {
-        visitor.visit_map(self.0)
+impl FromJson for Entry {
+    fn from_value(v: Value) -> json::Result<Entry> {
+        let mut t = Taken::of(v, "a journal entry")?;
+        let (seq, at, tag): (u64, f64, String) = (t.need("seq")?, t.need("at")?, t.need("type")?);
+        Ok(Entry { seq, at, body: Body::read(&tag, &mut t)? })
     }
 }
 
-/// The entry types, once: written with the tag inside (`Body`), read with it outside (`BodyRead`, for `Entry` above).
-macro_rules! bodies {
-    ($($variants:tt)*) => {
-        #[derive(Clone, Debug, Serialize)]
-        #[serde(tag = "type", rename_all = "snake_case")]
-        pub enum Body { $($variants)* }
-        #[derive(Deserialize)]
-        #[serde(remote = "Body", rename_all = "snake_case")]
-        enum BodyRead { $($variants)* }
-    };
-}
-bodies! {
+/// The entry types. An entry's JSON has the type's name as "type", after seq and at, then the type's fields.
+#[derive(Clone, Debug)]
+pub enum Body {
     RunStarted {
         format: u32,
         run: String,
         scope: String,
-        #[serde(default, skip_serializing_if = "no")]
         workflow: Option<String>,
-        #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
         trace: Option<Value>,
         graph: Rc<Value>,
         input: Value,
-        #[serde(default, rename = "startKey", skip_serializing_if = "no")]
         start_key: Option<String>,
-        #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
         actor: Option<Value>,
-        #[serde(rename = "nodeTypes")]
         node_types: Obj,
     },
     StepStarted {
@@ -488,7 +342,6 @@ bodies! {
         signal: Signal,
     },
     SignalTaken {
-        #[serde(rename = "signalId")]
         signal_id: String,
         step: String,
     },
@@ -504,7 +357,6 @@ bodies! {
     StepReset {
         step: String,
         by: String,
-        #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
         actor: Option<Value>,
     },
     StateSet {
@@ -513,18 +365,14 @@ bodies! {
     },
     RunEnded {
         status: String,
-        #[serde(default, skip_serializing_if = "no")]
         reason: Option<String>,
-        #[serde(default, skip_serializing_if = "no")]
         outputs: Option<Obj>,
-        #[serde(default, skip_serializing_if = "no")]
         code: Option<String>,
     },
 }
 
 /// One row per run, kept up to date by the engine after each append.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RunIndexRow {
     pub run: String,
     pub scope: String,
@@ -533,15 +381,12 @@ pub struct RunIndexRow {
     pub status: String,
     pub started_at: f64,
     pub updated_at: f64,
-    #[serde(default, skip_serializing_if = "no")]
     pub ended_at: Option<f64>,
-    #[serde(default, skip_serializing_if = "no")]
     pub summary: Option<String>,
     pub steps: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Debug, Default)]
 pub struct ListRunsQuery {
     pub scope: Option<String>,
     pub workflow: Option<String>,
@@ -552,83 +397,62 @@ pub struct ListRunsQuery {
     pub failed_first: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct RunsPage {
     pub runs: Vec<RunIndexRow>,
-    #[serde(default, skip_serializing_if = "no")]
     pub cursor: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default)]
 pub struct StartRequest {
     pub scope: String,
-    #[serde(default, skip_serializing_if = "no")]
     pub workflow: Option<String>,
     pub graph: Value,
-    #[serde(default, skip_serializing_if = "no")]
     pub input: Option<Value>,
-    #[serde(default, skip_serializing_if = "no")]
     pub start_key: Option<String>,
-    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
     pub actor: Option<Value>,
     /// The run's W3C trace context ({traceparent, tracestate?}), written in run_started as given.
-    #[serde(default, deserialize_with = "some", skip_serializing_if = "no")]
     pub trace: Option<Value>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Started {
     pub run: String,
     pub existing: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StepView {
     pub step: String,
     pub node: String,
     pub status: String,
     pub attempts: u32,
-    #[serde(default, skip_serializing_if = "no")]
     pub started_at: Option<f64>,
-    #[serde(default, skip_serializing_if = "no")]
     pub ended_at: Option<f64>,
-    #[serde(default, skip_serializing_if = "no")]
     pub first_seq: Option<u64>,
-    #[serde(default, skip_serializing_if = "no")]
     pub last_seq: Option<u64>,
-    #[serde(default, skip_serializing_if = "no")]
     pub waiting_on: Option<WaitSpec>,
     /// Some(None) is `"deadline": null`: waiting, with no deadline.
-    #[serde(default, skip_serializing_if = "no")]
     pub deadline: Option<Option<f64>>,
-    #[serde(default, skip_serializing_if = "no")]
     pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub items: Option<usize>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct RunView {
     pub index: RunIndexRow,
     pub graph: Value,
     pub input: Value,
     pub steps: Vec<StepView>,
-    #[serde(default, skip_serializing_if = "no")]
     pub outputs: Option<Obj>,
     pub last_seq: u64,
 }
 
 /// One thing wrong with a graph, from a check that reports every problem, not only the first.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphProblem {
-    #[serde(default, skip_serializing_if = "no")]
     pub node: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub port: Option<String>,
-    #[serde(default, skip_serializing_if = "no")]
     pub wire: Option<String>,
     pub message: String,
     pub severity: String,
@@ -699,4 +523,447 @@ pub trait Host {
     fn run_step(&self, req: &StepRequest, run_seq: u64) -> Option<Value>;
     /// Called on cancel for every step parked on a job. Best effort.
     fn cancel_job(&self, _run: &str, _step: &str, _job: &str, _key: &str) {}
+}
+
+// ---------- the contract's JSON, by hand: the shapes above, key for key ----------
+
+impl ToJson for BlobRef {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("blob", &self.blob).field("bytes", &self.bytes).end();
+    }
+}
+impl FromJson for BlobRef {
+    fn from_value(v: Value) -> json::Result<BlobRef> {
+        let mut t = Taken::of(v, "a blob ref")?;
+        Ok(BlobRef { blob: t.need("blob")?, bytes: t.need("bytes")? })
+    }
+}
+
+impl NodeKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            NodeKind::Event => "event",
+            NodeKind::Action => "action",
+            NodeKind::Value => "value",
+            NodeKind::Flow => "flow",
+        }
+    }
+}
+impl ToJson for NodeKind {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        self.name().write_json(out)
+    }
+}
+impl FromJson for NodeKind {
+    fn from_value(v: Value) -> json::Result<NodeKind> {
+        match v.as_str() {
+            Some("event") => Ok(NodeKind::Event),
+            Some("action") => Ok(NodeKind::Action),
+            Some("value") => Ok(NodeKind::Value),
+            Some("flow") => Ok(NodeKind::Flow),
+            Some(other) => Err(Wrong(format!("unknown variant `{other}`, expected one of `event`, `action`, `value`, `flow`"))),
+            None => Err(Wrong::wrong(&v, "a node kind")),
+        }
+    }
+}
+
+impl ToJson for PortSpec {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("name", &self.name).flag("execution", self.execution).some("type", &self.ty).flag("required", self.required).some("description", &self.description).some("choices", &self.choices).end();
+    }
+}
+impl FromJson for PortSpec {
+    fn from_value(v: Value) -> json::Result<PortSpec> {
+        let mut t = Taken::of(v, "a port")?;
+        Ok(PortSpec { name: t.need("name")?, execution: t.or_default("execution")?, ty: t.maybe("type")?, required: t.or_default("required")?, description: t.maybe("description")?, choices: t.maybe("choices")? })
+    }
+}
+impl ToJson for PortChoice {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("value", &self.value).field("label", &self.label).some("detail", &self.detail).some("at", &self.at).some("for", &self.for_).end();
+    }
+}
+impl FromJson for PortChoice {
+    fn from_value(v: Value) -> json::Result<PortChoice> {
+        let mut t = Taken::of(v, "a choice")?;
+        Ok(PortChoice { value: t.need("value")?, label: t.need("label")?, detail: t.maybe("detail")?, at: t.maybe("at")?, for_: t.maybe("for")? })
+    }
+}
+impl ToJson for PortChoiceFor {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("port", &self.port).field("value", &self.value).end();
+    }
+}
+impl FromJson for PortChoiceFor {
+    fn from_value(v: Value) -> json::Result<PortChoiceFor> {
+        let mut t = Taken::of(v, "what a choice is for")?;
+        Ok(PortChoiceFor { port: t.need("port")?, value: t.need("value")? })
+    }
+}
+impl ToJson for NodeTypeInfo {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("inputs", &self.inputs)
+            .field("outputs", &self.outputs)
+            .some("timeout", &self.timeout)
+            .some("version", &self.version)
+            .some("title", &self.title)
+            .some("mayWait", &self.may_wait)
+            .some("effect", &self.effect)
+            .some("group", &self.group)
+            .flag("contained", self.contained)
+            .end();
+    }
+}
+impl FromJson for NodeTypeInfo {
+    fn from_value(v: Value) -> json::Result<NodeTypeInfo> {
+        let mut t = Taken::of(v, "a node type")?;
+        Ok(NodeTypeInfo {
+            name: t.need("name")?,
+            kind: t.need("kind")?,
+            inputs: t.or_default("inputs")?,
+            outputs: t.or_default("outputs")?,
+            timeout: t.maybe("timeout")?,
+            version: t.maybe("version")?,
+            title: t.maybe("title")?,
+            may_wait: t.maybe("mayWait")?,
+            effect: t.maybe("effect")?,
+            group: t.maybe("group")?,
+            contained: t.or_default("contained")?,
+        })
+    }
+}
+
+impl ToJson for Signal {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("id", &self.id).field("name", &self.name).some("payload", &self.payload).end();
+    }
+}
+impl FromJson for Signal {
+    fn from_value(v: Value) -> json::Result<Signal> {
+        let mut t = Taken::of(v, "a signal")?;
+        Ok(Signal { id: t.need("id")?, name: t.need("name")?, payload: t.any("payload") })
+    }
+}
+impl ToJson for Resume {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        match self {
+            Resume::Signal { signal } => Fields::new(out).field("signal", signal).end(),
+            Resume::TimedOut { timed_out } => Fields::new(out).field("timedOut", timed_out).end(),
+        }
+    }
+}
+impl FromJson for Resume {
+    fn from_value(v: Value) -> json::Result<Resume> {
+        let mut t = Taken::of(v, "a resume")?;
+        if let Ok(signal) = t.need("signal") {
+            return Ok(Resume::Signal { signal });
+        }
+        t.need("timedOut").map(|timed_out| Resume::TimedOut { timed_out }).map_err(|_| Wrong("data did not match any variant of untagged enum Resume".into()))
+    }
+}
+impl ToJson for StepRequest {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out)
+            .field("run", &self.run)
+            .field("step", &self.step)
+            .field("node", &self.node)
+            .field("input", &self.input)
+            .field("key", &self.key)
+            .field("attempt", &self.attempt)
+            .field("deadline", &self.deadline)
+            .field("scope", &self.scope)
+            .some("actor", &self.actor)
+            .some("resume", &self.resume)
+            .some("trace", &self.trace)
+            .end();
+    }
+}
+impl FromJson for StepRequest {
+    fn from_value(v: Value) -> json::Result<StepRequest> {
+        let mut t = Taken::of(v, "a step request")?;
+        Ok(StepRequest {
+            run: t.need("run")?,
+            step: t.need("step")?,
+            node: t.need("node")?,
+            input: t.need("input")?,
+            key: t.need("key")?,
+            attempt: t.need("attempt")?,
+            deadline: t.need("deadline")?,
+            scope: t.need("scope")?,
+            actor: t.any("actor"),
+            resume: t.maybe("resume")?,
+            trace: t.any("trace"),
+        })
+    }
+}
+impl ToJson for WaitSpec {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("on", &self.on).some("match", &self.matching).some("timeout", &self.timeout).some("until", &self.until).some("job", &self.job).end();
+    }
+}
+impl FromJson for WaitSpec {
+    fn from_value(v: Value) -> json::Result<WaitSpec> {
+        let mut t = Taken::of(v, "a wait")?;
+        Ok(WaitSpec { on: t.need("on")?, matching: t.any("match"), timeout: t.maybe("timeout")?, until: t.maybe("until")?, job: t.maybe("job")? })
+    }
+}
+impl ToJson for Then {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        match self {
+            Then::Retry { retry_at } => Fields::new(out).field("retryAt", retry_at).end(),
+            Then::Port { port, next } => Fields::new(out).field("port", port).field("next", next).end(),
+            Then::Ask { ask } => Fields::new(out).field("ask", ask).end(),
+            Then::RunFails { run_fails } => Fields::new(out).field("runFails", run_fails).end(),
+        }
+    }
+}
+impl FromJson for Then {
+    /// The first shape that fits, in the order the enum lists them.
+    fn from_value(v: Value) -> json::Result<Then> {
+        let mut t = Taken::of(v, "what a failed step does next")?;
+        if let Some(retry_at) = t.0.get("retryAt").and_then(Value::as_f64) {
+            return Ok(Then::Retry { retry_at });
+        }
+        if t.0.get("port").is_some_and(Value::is_string) && t.0.get("next").is_some_and(|n| n.as_array().is_some_and(|n| n.iter().all(Value::is_string))) {
+            return Ok(Then::Port { port: t.need("port")?, next: t.need("next")? });
+        }
+        if let Some(ask) = t.0.get("ask").and_then(Value::as_bool) {
+            return Ok(Then::Ask { ask });
+        }
+        match t.0.get("runFails").and_then(Value::as_bool) {
+            Some(run_fails) => Ok(Then::RunFails { run_fails }),
+            None => Err(Wrong("data did not match any variant of untagged enum Then".into())),
+        }
+    }
+}
+
+impl Body {
+    /// The entry's "type".
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Body::RunStarted { .. } => "run_started",
+            Body::StepStarted { .. } => "step_started",
+            Body::StepDone { .. } => "step_done",
+            Body::StepWaiting { .. } => "step_waiting",
+            Body::StepFailed { .. } => "step_failed",
+            Body::SignalReceived { .. } => "signal_received",
+            Body::SignalTaken { .. } => "signal_taken",
+            Body::StepTimedOut { .. } => "step_timed_out",
+            Body::JobCancelRequested { .. } => "job_cancel_requested",
+            Body::StepReset { .. } => "step_reset",
+            Body::StateSet { .. } => "state_set",
+            Body::RunEnded { .. } => "run_ended",
+        }
+    }
+    /// The type's fields, after "type", in the contract's order.
+    fn write_fields(&self, f: &mut Fields) {
+        match self {
+            Body::RunStarted { format, run, scope, workflow, trace, graph, input, start_key, actor, node_types } => {
+                f.field("format", format).field("run", run).field("scope", scope).some("workflow", workflow).some("trace", trace).field("graph", graph).field("input", input).some("startKey", start_key).some("actor", actor).field("nodeTypes", node_types);
+            }
+            Body::StepStarted { step, node, input, key, attempt } => {
+                f.field("step", step).field("node", node).field("input", input).field("key", key).field("attempt", attempt);
+            }
+            Body::StepDone { step, outputs, port, next } => {
+                f.field("step", step).field("outputs", outputs).field("port", port).field("next", next);
+            }
+            Body::StepWaiting { step, wait, deadline } => {
+                f.field("step", step).field("wait", wait).field("deadline", deadline);
+            }
+            Body::StepFailed { step, attempt, message, then } => {
+                f.field("step", step).field("attempt", attempt).field("message", message).field("then", then);
+            }
+            Body::SignalReceived { signal } => {
+                f.field("signal", signal);
+            }
+            Body::SignalTaken { signal_id, step } => {
+                f.field("signalId", signal_id).field("step", step);
+            }
+            Body::StepTimedOut { step, port, next } => {
+                f.field("step", step).field("port", port).field("next", next);
+            }
+            Body::JobCancelRequested { step, job } => {
+                f.field("step", step).field("job", job);
+            }
+            Body::StepReset { step, by, actor } => {
+                f.field("step", step).field("by", by).some("actor", actor);
+            }
+            Body::StateSet { field, value } => {
+                f.field("field", field).field("value", value);
+            }
+            Body::RunEnded { status, reason, outputs, code } => {
+                f.field("status", status).some("reason", reason).some("outputs", outputs).some("code", code);
+            }
+        }
+    }
+    /// An entry's fields as its type.
+    fn read(tag: &str, t: &mut Taken) -> json::Result<Body> {
+        Ok(match tag {
+            "run_started" => Body::RunStarted {
+                format: t.need("format")?,
+                run: t.need("run")?,
+                scope: t.need("scope")?,
+                workflow: t.maybe("workflow")?,
+                trace: t.any("trace"),
+                graph: t.need("graph")?,
+                input: t.need("input")?,
+                start_key: t.maybe("startKey")?,
+                actor: t.any("actor"),
+                node_types: t.need("nodeTypes")?,
+            },
+            "step_started" => Body::StepStarted { step: t.need("step")?, node: t.need("node")?, input: t.need("input")?, key: t.need("key")?, attempt: t.need("attempt")? },
+            "step_done" => Body::StepDone { step: t.need("step")?, outputs: t.need("outputs")?, port: t.need("port")?, next: t.need("next")? },
+            "step_waiting" => Body::StepWaiting { step: t.need("step")?, wait: t.need("wait")?, deadline: t.maybe("deadline")? },
+            "step_failed" => Body::StepFailed { step: t.need("step")?, attempt: t.need("attempt")?, message: t.need("message")?, then: t.need("then")? },
+            "signal_received" => Body::SignalReceived { signal: t.need("signal")? },
+            "signal_taken" => Body::SignalTaken { signal_id: t.need("signalId")?, step: t.need("step")? },
+            "step_timed_out" => Body::StepTimedOut { step: t.need("step")?, port: t.maybe("port")?, next: t.need("next")? },
+            "job_cancel_requested" => Body::JobCancelRequested { step: t.need("step")?, job: t.need("job")? },
+            "step_reset" => Body::StepReset { step: t.need("step")?, by: t.need("by")?, actor: t.any("actor") },
+            "state_set" => Body::StateSet { field: t.need("field")?, value: t.need("value")? },
+            "run_ended" => Body::RunEnded { status: t.need("status")?, reason: t.maybe("reason")?, outputs: t.maybe("outputs")?, code: t.maybe("code")? },
+            other => return Err(Wrong(format!("unknown variant `{other}`: not an entry type"))),
+        })
+    }
+}
+
+impl ToJson for RunIndexRow {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out)
+            .field("run", &self.run)
+            .field("scope", &self.scope)
+            .field("workflow", &self.workflow)
+            .field("graphVersion", &self.graph_version)
+            .field("status", &self.status)
+            .field("startedAt", &self.started_at)
+            .field("updatedAt", &self.updated_at)
+            .some("endedAt", &self.ended_at)
+            .some("summary", &self.summary)
+            .field("steps", &self.steps)
+            .end();
+    }
+}
+impl FromJson for RunIndexRow {
+    fn from_value(v: Value) -> json::Result<RunIndexRow> {
+        let mut t = Taken::of(v, "a run's index row")?;
+        Ok(RunIndexRow {
+            run: t.need("run")?,
+            scope: t.need("scope")?,
+            workflow: t.need("workflow")?,
+            graph_version: t.need("graphVersion")?,
+            status: t.need("status")?,
+            started_at: t.need("startedAt")?,
+            updated_at: t.need("updatedAt")?,
+            ended_at: t.maybe("endedAt")?,
+            summary: t.maybe("summary")?,
+            steps: t.need("steps")?,
+        })
+    }
+}
+impl ToJson for ListRunsQuery {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("scope", &self.scope).field("workflow", &self.workflow).field("status", &self.status).field("before", &self.before).field("limit", &self.limit).field("cursor", &self.cursor).field("failedFirst", &self.failed_first).end();
+    }
+}
+impl FromJson for ListRunsQuery {
+    fn from_value(v: Value) -> json::Result<ListRunsQuery> {
+        let mut t = Taken::of(v, "a runs query")?;
+        Ok(ListRunsQuery { scope: t.maybe("scope")?, workflow: t.maybe("workflow")?, status: t.maybe("status")?, before: t.maybe("before")?, limit: t.maybe("limit")?, cursor: t.maybe("cursor")?, failed_first: t.or_default("failedFirst")? })
+    }
+}
+impl ToJson for RunsPage {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("runs", &self.runs).some("cursor", &self.cursor).end();
+    }
+}
+impl FromJson for RunsPage {
+    fn from_value(v: Value) -> json::Result<RunsPage> {
+        let mut t = Taken::of(v, "a page of runs")?;
+        Ok(RunsPage { runs: t.need("runs")?, cursor: t.maybe("cursor")? })
+    }
+}
+impl ToJson for StartRequest {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("scope", &self.scope).some("workflow", &self.workflow).field("graph", &self.graph).some("input", &self.input).some("startKey", &self.start_key).some("actor", &self.actor).some("trace", &self.trace).end();
+    }
+}
+impl FromJson for StartRequest {
+    fn from_value(v: Value) -> json::Result<StartRequest> {
+        let mut t = Taken::of(v, "a start request")?;
+        Ok(StartRequest { scope: t.need("scope")?, workflow: t.maybe("workflow")?, graph: t.need("graph")?, input: t.maybe("input")?, start_key: t.maybe("startKey")?, actor: t.any("actor"), trace: t.any("trace") })
+    }
+}
+impl ToJson for Started {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("run", &self.run).field("existing", &self.existing).end();
+    }
+}
+impl FromJson for Started {
+    fn from_value(v: Value) -> json::Result<Started> {
+        let mut t = Taken::of(v, "a started run")?;
+        Ok(Started { run: t.need("run")?, existing: t.need("existing")? })
+    }
+}
+impl ToJson for StepView {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out)
+            .field("step", &self.step)
+            .field("node", &self.node)
+            .field("status", &self.status)
+            .field("attempts", &self.attempts)
+            .some("startedAt", &self.started_at)
+            .some("endedAt", &self.ended_at)
+            .some("firstSeq", &self.first_seq)
+            .some("lastSeq", &self.last_seq)
+            .some("waitingOn", &self.waiting_on)
+            .some("deadline", &self.deadline)
+            .some("error", &self.error)
+            .some("items", &self.items)
+            .end();
+    }
+}
+impl FromJson for StepView {
+    fn from_value(v: Value) -> json::Result<StepView> {
+        let mut t = Taken::of(v, "a step")?;
+        Ok(StepView {
+            step: t.need("step")?,
+            node: t.need("node")?,
+            status: t.need("status")?,
+            attempts: t.need("attempts")?,
+            started_at: t.maybe("startedAt")?,
+            ended_at: t.maybe("endedAt")?,
+            first_seq: t.maybe("firstSeq")?,
+            last_seq: t.maybe("lastSeq")?,
+            waiting_on: t.maybe("waitingOn")?,
+            // There with null: a wait with no deadline. Not there: no wait.
+            deadline: t.any("deadline").map(|d| d.as_f64()),
+            error: t.maybe("error")?,
+            items: t.maybe("items")?,
+        })
+    }
+}
+impl ToJson for RunView {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).field("index", &self.index).field("graph", &self.graph).field("input", &self.input).field("steps", &self.steps).some("outputs", &self.outputs).field("lastSeq", &self.last_seq).end();
+    }
+}
+impl FromJson for RunView {
+    fn from_value(v: Value) -> json::Result<RunView> {
+        let mut t = Taken::of(v, "a run")?;
+        Ok(RunView { index: t.need("index")?, graph: t.need("graph")?, input: t.need("input")?, steps: t.need("steps")?, outputs: t.maybe("outputs")?, last_seq: t.need("lastSeq")? })
+    }
+}
+impl ToJson for GraphProblem {
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Fields::new(out).some("node", &self.node).some("port", &self.port).some("wire", &self.wire).field("message", &self.message).field("severity", &self.severity).end();
+    }
+}
+impl FromJson for GraphProblem {
+    fn from_value(v: Value) -> json::Result<GraphProblem> {
+        let mut t = Taken::of(v, "a problem")?;
+        Ok(GraphProblem { node: t.maybe("node")?, port: t.maybe("port")?, wire: t.maybe("wire")?, message: t.need("message")?, severity: t.need("severity")? })
+    }
 }

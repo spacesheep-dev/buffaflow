@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata");
 
-fn load(path: String) -> serde_json::Value {
+fn load(path: String) -> buffaflow_core::json::Value {
     parse_js(&fs::read_to_string(path).unwrap()).unwrap()
 }
 

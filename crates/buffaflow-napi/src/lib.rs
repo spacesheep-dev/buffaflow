@@ -6,7 +6,7 @@ use buffaflow_core::{parse_js, to_json};
 use napi::bindgen_prelude::Function;
 use napi::{Error, Result};
 use napi_derive::napi;
-use serde_json::json;
+use buffaflow_core::json::json;
 
 fn js<T, E: std::fmt::Display>(r: std::result::Result<T, E>) -> Result<T> {
     r.map_err(|e| Error::from_reason(e.to_string()))

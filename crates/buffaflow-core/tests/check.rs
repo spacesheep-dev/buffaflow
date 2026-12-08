@@ -2,7 +2,7 @@
 //! (check_graph's error); compile still takes them, so a run already going isn't failed.
 use buffaflow_core::testing::test_node_type;
 use buffaflow_core::{check_graph, compile, is_type_mismatch, GraphProblem, NodeTypeInfo};
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 
 fn n(id: &str, ty: &str, values: Value) -> Value {
     json!({ "id": id, "type": ty, "values": values })
@@ -58,7 +58,7 @@ fn ports_a_type_doesnt_have_and_types_that_dont_fit() {
 fn a_string_wired_into_a_session_port_is_refused_at_save_untyped_any_and_json_still_fit_it() {
     let via = |port: &str| g(vec![n("f", "s.find", json!({})), n("m", "s.message", json!({}))], vec![w("ev.then", "f.run"), w("f.then", "m.run"), w(&format!("f.{port}"), "m.session")]);
     let (problems, error) = check(&via("id"));
-    assert_eq!(serde_json::to_value(&problems).unwrap(), json!([{ "node": "m", "port": "session", "wire": "f.id->m.session", "severity": "error", "message": "f.id gives string, but m.session takes session" }]));
+    assert_eq!(buffaflow_core::json::to_value(&problems), json!([{ "node": "m", "port": "session", "wire": "f.id->m.session", "severity": "error", "message": "f.id gives string, but m.session takes session" }]));
     assert_eq!(error, None);
     for port in ["session", "raw", "loose"] {
         assert_eq!(check(&via(port)), (vec![], None), "{port}");

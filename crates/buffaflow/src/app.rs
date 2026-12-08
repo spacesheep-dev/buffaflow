@@ -7,7 +7,7 @@ use crate::sqlite::{self, SqliteStore, SqliteTimer};
 use crate::util::{base64url_decode, now_ms, percent_decode, SystemClock, UlidIds};
 use crate::wire::{self, field, number, text};
 use buffaflow_core::*;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -805,10 +805,10 @@ impl App {
                 ok(json!({}))
             }
             ("EngineService", "ListRuns") => {
-                let q: ListRunsQuery = serde_json::from_value(wire::list_runs_from(&m)?).map_err(|e| invalid(e.to_string()))?;
+                let q: ListRunsQuery = buffaflow_core::json::from_value(wire::list_runs_from(&m)?).map_err(|e| invalid(e.to_string()))?;
                 let page = self.engine.list_runs(&q)?;
                 let mut out = Obj::new();
-                let rows = page.runs.iter().map(|r| wire::index_row_to(&serde_json::to_value(r).unwrap_or_default())).collect::<Result<Vec<_>>>()?;
+                let rows = page.runs.iter().map(|r| wire::index_row_to(&buffaflow_core::json::to_value(r))).collect::<Result<Vec<_>>>()?;
                 if !rows.is_empty() {
                     out.insert("runs".into(), rows.into());
                 }
@@ -819,7 +819,7 @@ impl App {
             }
             ("EngineService", "GetRun") => {
                 let view = self.engine.get_run(run)?.ok_or_else(|| fail(404, "not_found", format!("no run {run}")))?;
-                ok(json!({ "run": wire::run_view_to(&serde_json::to_value(&view).map_err(|e| Error::Store(e.to_string()))?)? }))
+                ok(json!({ "run": wire::run_view_to(&buffaflow_core::json::to_value(&view))? }))
             }
             ("EngineService", "ListRunEvents") => {
                 let mut events: Vec<String> = Vec::new();
@@ -925,13 +925,13 @@ impl App {
         all.extend(host.iter().filter(|t| !t.name.starts_with("flow.")).cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         all.dedup_by(|a, b| a.name == b.name);
-        all.iter().filter_map(|t| serde_json::to_value(t).ok()).collect()
+        all.iter().map(|t| buffaflow_core::json::to_value(t)).collect()
     }
     /// A graph's problems, against the host's node types (asked for in one call first).
     pub fn check(&mut self, graph: &Value) -> Vec<Value> {
         self.host.learn(graph, None, None);
         let host = self.host.clone();
-        check_graph(graph, &|name| host.node_type(name)).iter().filter_map(|p| serde_json::to_value(p).ok()).collect()
+        check_graph(graph, &|name| host.node_type(name)).iter().map(|p| buffaflow_core::json::to_value(p)).collect()
     }
     fn workflow_file(&self, id: &str) -> Answered<PathBuf> {
         if !valid_workflow_id(id) {
@@ -972,7 +972,7 @@ impl App {
         std::fs::create_dir_all(&self.workflows).map_err(io)?;
         // Written beside it, then renamed over it: a reader never sees half a file.
         let temp = self.workflows.join(format!(".{id}.{}.{}.tmp", std::process::id(), crate::util::ulid(now_ms())));
-        let pretty = serde_json::to_string_pretty(&Value::Object(out)).map_err(|e| fail(500, "internal", e.to_string()))?;
+        let pretty = buffaflow_core::json::to_string_pretty(&Value::Object(out));
         std::fs::write(&temp, pretty + "\n").and_then(|_| std::fs::rename(&temp, &file)).map_err(|e| {
             let _ = std::fs::remove_file(&temp);
             io(e)

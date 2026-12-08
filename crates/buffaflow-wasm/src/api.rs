@@ -3,7 +3,7 @@
 //! `open` with its needs; the `answer` that brings them finishes it, or makes it again.
 use crate::io::{self, Io, Out};
 use buffaflow_core::*;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -64,7 +64,7 @@ pub fn child_trace(parent: Option<&Value>, root: bool) -> Option<Value> {
 
 /// One request in, one answer out. Never panics on bad input: the answer is an error.
 pub fn call(input: Vec<u8>) -> String {
-    let mut req: Value = match serde_json::from_slice(&input) {
+    let mut req: Value = match buffaflow_core::json::from_slice(&input) {
         Ok(req) => req,
         Err(e) => return to_json(&json!({ "error": error_of(&Error::Invalid(format!("not JSON: {e}"))), "open": false })),
     };
@@ -85,7 +85,7 @@ pub fn call(input: Vec<u8>) -> String {
                     Value::Array(list) => list.iter().find(|t| t["name"] == name),
                     other => other.get(name),
                 };
-                flow_node_types().into_iter().find(|t| t.name == name).or_else(|| found.and_then(|t| serde_json::from_value(t.clone()).ok()))
+                flow_node_types().into_iter().find(|t| t.name == name).or_else(|| found.and_then(|t| buffaflow_core::json::from_value(t.clone()).ok()))
             };
             if op == "check" {
                 return plain(Ok(format!("{{\"problems\":{}}}", to_json(&check_graph(&req["graph"], &by_name)))));
@@ -168,7 +168,7 @@ impl Handle {
         match op {
             "start" => {
                 let given = req.get_mut("trace").map(Value::take).filter(|t| !t.is_null());
-                let mut start: StartRequest = serde_json::from_value(req["req"].take()).map_err(|e| Error::Invalid(format!("start: {e}")))?;
+                let mut start: StartRequest = buffaflow_core::json::from_value(req["req"].take()).map_err(|e| Error::Invalid(format!("start: {e}")))?;
                 if io::last_seq(&run)? == 0 {
                     // A start made again (it was open) keeps the trace it was first given: the request is the same,
                     // and the span id is new each time, which no journal has yet.
@@ -177,7 +177,7 @@ impl Handle {
                 self.engine.start(start).map(|started| to_json(&started))
             }
             "signal" => {
-                let signal: Signal = serde_json::from_value(req["signal"].take()).map_err(|e| Error::Invalid(format!("signal: {e}")))?;
+                let signal: Signal = buffaflow_core::json::from_value(req["signal"].take()).map_err(|e| Error::Invalid(format!("signal: {e}")))?;
                 nothing(self.engine.signal(&run, signal))
             }
             "cancel" => nothing(self.engine.cancel(&run, req["reason"].as_str().unwrap_or(""))),
@@ -264,7 +264,7 @@ impl Handle {
         match self.engine.grant(&self.run, &grants) {
             // Written as it was worked out. A start's result is its run; no other change op has one.
             Ok(true) => {
-                let result = if serde_json::from_slice::<Value>(&open.request).is_ok_and(|r| r["op"] == "start") { format!("{{\"run\":{},\"existing\":false}}", to_json(&self.run)) } else { "null".into() };
+                let result = if buffaflow_core::json::from_slice::<Value>(&open.request).is_ok_and(|r| r["op"] == "start") { format!("{{\"run\":{},\"existing\":false}}", to_json(&self.run)) } else { "null".into() };
                 self.settle(Ok(result), vec![])
             }
             Ok(false) => self.again(open.request),

@@ -10,7 +10,7 @@ fn names() -> Vec<String> {
     names.sort();
     names
 }
-fn load(path: String) -> serde_json::Value {
+fn load(path: String) -> buffaflow_core::json::Value {
     parse_js(&fs::read_to_string(path).unwrap()).unwrap()
 }
 

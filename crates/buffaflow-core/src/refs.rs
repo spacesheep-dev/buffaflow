@@ -5,7 +5,7 @@
 use crate::engine::placeholder;
 use crate::plan::{valid_id, STATE_NODE};
 use crate::util::to_json;
-use serde_json::Value;
+use crate::json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ref<'a> {

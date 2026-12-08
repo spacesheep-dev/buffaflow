@@ -7,7 +7,7 @@ use buffaflow_core::memory::{FakeClock, MemoryBackend};
 use buffaflow_core::testing::test_node_type;
 use buffaflow_core::util::{deep_equal, is_blob_ref};
 use buffaflow_core::*;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -322,7 +322,7 @@ fn attempt(journal: &Journal, resolved: &[Value], host_file: Option<&Value>, lat
         };
         let done = match ty {
             _ if held.is_some() => give(&mut engine, held.unwrap_or(0)),
-            "signal_received" => serde_json::from_value(next["signal"].clone()).map_err(|e| Error::Invalid(e.to_string())).and_then(|s| engine.signal(run, s)),
+            "signal_received" => buffaflow_core::json::from_value(next["signal"].clone()).map_err(|e| Error::Invalid(e.to_string())).and_then(|s| engine.signal(run, s)),
             "step_reset" if next["by"] == json!("retry") => engine.retry_step(run, step, next.get("actor").cloned()),
             "step_reset" => engine.reset_to_node(run, node_of.get(step).copied().unwrap_or(step), next.get("actor").cloned()),
             "run_ended" | "job_cancel_requested" if cancels() => {

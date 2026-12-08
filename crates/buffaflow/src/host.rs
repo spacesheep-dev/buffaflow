@@ -4,7 +4,7 @@ use crate::http::{post_json, CallError};
 use crate::util::now_ms;
 use crate::wire;
 use buffaflow_core::{to_json, Host, NodeTypeInfo, StepRequest};
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
@@ -64,7 +64,7 @@ impl HttpHost {
     }
     fn call(base: &str, method: &str, body: &Value, timeout: Duration) -> Result<(u16, Value), CallError> {
         let (status, bytes) = post_json(&format!("{base}/buffaflow.v1.HostService/{method}"), to_json(body).as_bytes(), timeout)?;
-        Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+        Ok((status, buffaflow_core::json::from_slice(&bytes).unwrap_or(Value::Null)))
     }
     /// ListNodeTypes for these names (none: every type), kept for `node_type`. Err: why the host couldn't be asked.
     pub fn load(&self, names: &[String], scope: Option<&str>, actor: Option<&Value>) -> Result<Vec<NodeTypeInfo>, String> {
@@ -87,7 +87,7 @@ impl HttpHost {
         let mut types = self.types.borrow_mut();
         let mut out = Vec::new();
         for t in body["types"].as_array().into_iter().flatten() {
-            let Some(info) = wire::node_type_from(t).ok().and_then(|t| serde_json::from_value::<NodeTypeInfo>(t).ok()) else { continue };
+            let Some(info) = wire::node_type_from(t).ok().and_then(|t| buffaflow_core::json::from_value::<NodeTypeInfo>(t).ok()) else { continue };
             types.insert(info.name.clone(), (Some(info.clone()), now));
             out.push(info);
         }
@@ -135,7 +135,7 @@ impl Host for HttpHost {
         let Some(base) = self.base.clone() else {
             return Some(failed(format!("no host for {}: give one with --host <url>", req.node["type"].as_str().unwrap_or("this node")), false));
         };
-        let body = match serde_json::to_value(req).map_err(|e| e.to_string()).and_then(|r| wire::step_request_to(&r).map_err(|e| e.to_string())) {
+        let body = match wire::step_request_to(&buffaflow_core::json::to_value(req)).map_err(|e| e.to_string()) {
             Ok(body) => body,
             Err(e) => return Some(failed(format!("the step can't be sent to a host: {e}"), false)),
         };

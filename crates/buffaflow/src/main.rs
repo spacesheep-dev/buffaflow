@@ -6,7 +6,7 @@ use buffaflow::print::{brief, run_summary, run_table, JournalPrinter};
 use buffaflow::replay::{parse_journal, replay};
 use buffaflow::sqlite::{self, SqliteStore};
 use buffaflow_core::{check_graph, parse_js, to_json, BlobRef, Error, Host, ListRunsQuery, RunView, Signal, StartRequest, Store};
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
 use std::path::Path;
@@ -301,7 +301,7 @@ fn cmd_check(args: &Args) -> Result<i32, Failed> {
             let (tx, _rx) = channel::<Msg>();
             let host = buffaflow::host::HttpHost::new(host, move |a| _ = tx.send(Msg::Answer(a)));
             host.learn(&graph, None, None);
-            check_graph(&graph, &|name| host.node_type(name)).iter().filter_map(|p| serde_json::to_value(p).ok()).collect()
+            check_graph(&graph, &|name| host.node_type(name)).iter().map(|p| buffaflow_core::json::to_value(p)).collect()
         }
     };
     problems.sort_by_key(|p| p["severity"] != json!("error"));
@@ -337,7 +337,7 @@ fn cmd_replay(args: &Args) -> Result<i32, Failed> {
     };
     let blob = |r: &Value| -> Option<Value> {
         let bytes = store.as_ref()?.get_blob(&BlobRef { blob: r["blob"].as_str()?.into(), bytes: r["bytes"].as_u64()? }).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        buffaflow_core::json::from_slice(&bytes).ok()
     };
     let journal = parse_journal(&text).map_err(Usage)?;
     let r = replay(&journal, store.is_some().then_some(&blob), host_file.as_ref()).map_err(Failed::Other)?;

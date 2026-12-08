@@ -5,7 +5,7 @@ use crate::contract::*;
 use crate::plan::{DataWire, Flow, WireKind, MAX_ITEMS, MAX_ITEMS_BYTES};
 use crate::state::*;
 use crate::util::*;
-use serde_json::{json, Value};
+use crate::json::{json, Value};
 use std::collections::VecDeque;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -225,7 +225,7 @@ impl Engine {
         if let Some(v) = self.blobs.map.get(&r.blob) {
             return Ok(v.clone());
         }
-        let v: Rc<Value> = Rc::new(serde_json::from_slice(&self.d.store.get_blob(r)?).map_err(|e| Error::Store(format!("blob {}: {e}", r.blob)))?);
+        let v: Rc<Value> = Rc::new(crate::json::from_slice(&self.d.store.get_blob(r)?).map_err(|e| Error::Store(format!("blob {}: {e}", r.blob)))?);
         self.blobs.put(r.blob.clone(), v.clone());
         Ok(v)
     }

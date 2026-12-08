@@ -1,6 +1,6 @@
 //! One line per journal entry, with its time: what `run` and `dev` print, as the TS CLI's print.ts has them.
 use crate::util::{clock_time, format_duration};
-use serde_json::Value;
+use buffaflow_core::json::Value;
 use std::collections::HashMap;
 
 /// Short JSON for a line: cut to `max` characters.
@@ -157,7 +157,7 @@ pub fn run_summary(view: &buffaflow_core::RunView) -> String {
             _ => String::new(),
         };
         let detail = s.error.clone().unwrap_or_else(|| {
-            let wait = s.waiting_on.as_ref().and_then(|w| serde_json::to_value(w).ok());
+            let wait = s.waiting_on.as_ref().map(|w| buffaflow_core::json::to_value(w));
             wait.map_or(String::new(), |w| format!("waits on {}", describe_wait(&w, s.deadline.flatten())))
         });
         rows.push(vec![s.step.clone(), s.node.clone(), s.status.clone(), if s.attempts > 0 { s.attempts.to_string() } else { String::new() }, took, detail]);

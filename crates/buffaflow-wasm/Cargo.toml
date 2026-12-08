@@ -9,7 +9,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 buffaflow-core = { path = "../buffaflow-core" }
-serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = { version = "0.10", default-features = false }
 
 [features]

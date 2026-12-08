@@ -13,10 +13,10 @@ fn an_entry_with_its_keys_in_another_order_reads_the_same() {
         }
         for (n, usual) in std::fs::read_to_string(&path).unwrap().lines().enumerate().skip(1) {
             // The same keys, last first: the type comes before seq and at, and after its own fields.
-            let keys: serde_json::Map<String, serde_json::Value> = serde_json::from_str(usual).unwrap();
-            let turned = serde_json::to_string(&keys.into_iter().rev().collect::<serde_json::Map<_, _>>()).unwrap();
+            let keys: buffaflow_core::json::Map = buffaflow_core::json::from_str(usual).unwrap();
+            let turned = buffaflow_core::json::to_string(&keys.into_iter().rev().collect::<buffaflow_core::json::Map>());
             assert_ne!(turned, usual);
-            let (a, b): (Entry, Entry) = match (serde_json::from_str(usual), serde_json::from_str(&turned)) {
+            let (a, b): (Entry, Entry) = match (buffaflow_core::json::from_str(usual), buffaflow_core::json::from_str(&turned)) {
                 (Ok(a), Ok(b)) => (a, b),
                 (a, b) => panic!("{}:{}: {:?} / {:?}\n  {turned}", path.display(), n + 1, a.err(), b.err()),
             };

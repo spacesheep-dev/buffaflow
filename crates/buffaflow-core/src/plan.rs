@@ -3,7 +3,7 @@
 use crate::contract::{NodeKind, NodeTypeInfo, PortSpec};
 use crate::refs::{ref_problems, runs_before, RefSources};
 use crate::util::{field, js_string, parse_duration, to_json, FastMap, Obj};
-use serde_json::Value;
+use crate::json::Value;
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::rc::Rc;

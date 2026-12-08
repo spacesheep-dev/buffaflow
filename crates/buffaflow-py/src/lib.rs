@@ -5,7 +5,7 @@ use buffaflow_core::testing::run_fixture;
 use buffaflow_core::{parse_js, to_json};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use serde_json::json;
+use buffaflow_core::json::json;
 
 fn py<T, E: std::fmt::Display>(r: Result<T, E>) -> PyResult<T> {
     r.map_err(|e| PyValueError::new_err(e.to_string()))

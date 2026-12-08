@@ -2,7 +2,7 @@
 //! count up. For tests, the golden journals, and as the reference other stores are checked against.
 use crate::contract::*;
 use crate::util::{Error, Obj, Result};
-use serde_json::Value;
+use crate::json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -59,7 +59,7 @@ impl Store for MemoryStore {
         let journals = self.journals.borrow();
         let lines = journals.get(run).map_or(&[][..], Vec::as_slice);
         let page = lines.iter().skip(after_seq as usize).take(limit.unwrap_or(usize::MAX));
-        page.map(|line| serde_json::from_str(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))).collect()
+        page.map(|line| crate::json::from_str(line).map_err(|e| Error::Store(format!("journal of {run}: {e}")))).collect()
     }
     fn read_lines(&self, run: &str, after_seq: u64, limit: usize, each: &mut dyn FnMut(&str) -> Result<()>) -> Result<bool> {
         let journals = self.journals.borrow();

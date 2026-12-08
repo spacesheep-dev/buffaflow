@@ -3,7 +3,7 @@
 use crate::contract::*;
 use crate::plan::{compile, downstream, Flow, NodeTypes, Plan};
 use crate::util::{is_blob_ref, join, rough_chars, Error, FastMap, FastSet, Obj, Result};
-use serde_json::Value;
+use crate::json::Value;
 use std::borrow::Borrow;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -710,7 +710,7 @@ impl RunState {
                     }
                     Then::Ask { .. } => st.set_phase(i, Phase::Asking),
                     Then::Port { next, .. } => {
-                        st.step_mut(i).outputs = Some(Stored::Inline(Rc::new(serde_json::json!({ "error": message }))));
+                        st.step_mut(i).outputs = Some(Stored::Inline(Rc::new(crate::json::json!({ "error": message }))));
                         st.close(i, Phase::Failed, "failed", next, e.at)?;
                     }
                     Then::RunFails { .. } => st.close(i, Phase::Failed, "", &[] as &[&str], e.at)?,

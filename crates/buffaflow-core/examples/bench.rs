@@ -4,14 +4,14 @@
 use buffaflow_core::memory::MemoryBackend;
 use buffaflow_core::testing::bench::{for_each, host, linear};
 use buffaflow_core::*;
-use serde_json::{json, Value};
+use buffaflow_core::json::{json, Value};
 use std::time::Instant;
 
 /// One whole run on a fresh store: the time start() took (the host answers at once, so the run ends inside it).
 fn run(graph: &Value, input: Value, status: &str) -> (f64, MemoryBackend, String) {
     let backend = MemoryBackend::new(None);
     let mut engine = Engine::new(backend.deps(host()), Options::default());
-    let req = serde_json::from_value(json!({ "scope": "bench", "workflow": "bench", "graph": graph, "input": input })).expect("a start request");
+    let req = buffaflow_core::json::from_value(json!({ "scope": "bench", "workflow": "bench", "graph": graph, "input": input })).expect("a start request");
     let t = Instant::now();
     let run = engine.start(req).expect("start").run;
     let ms = t.elapsed().as_secs_f64() * 1e3;

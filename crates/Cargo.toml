@@ -21,9 +21,5 @@ strip = true
 
 [profile.wasm.package.buffaflow-core]
 opt-level = 2
-[profile.wasm.package.serde_json]
-opt-level = 2
-[profile.wasm.package.indexmap]
-opt-level = 2
 [profile.wasm.package.hashbrown]
 opt-level = 2

@@ -10,7 +10,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 buffaflow-core = { path = "../buffaflow-core" }
-serde_json = { version = "1", features = ["preserve_order"] }
 napi = { version = "3", default-features = false, features = ["napi4"] }
 napi-derive = "3"
 
