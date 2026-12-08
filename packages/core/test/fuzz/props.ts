@@ -12,6 +12,14 @@ export const FAILURES_DIR = join(dirname(fileURLToPath(import.meta.url)), "../..
 export const RUNS = Number(process.env.FUZZ_RUNS ?? 60);
 const SEED = process.env.FUZZ_SEED === undefined ? undefined : Number(process.env.FUZZ_SEED);
 
+/**
+ * The seed for "is the race property racing". Every other search takes a new seed each run, and how often two engines
+ * collide depends on it: over 25 seeds, 30 runs gave from 1 to 22 ConflictErrors, so with a random seed none at all
+ * is possible, by chance. With this one the count is the same every time (10 on core, 11 on the model, when written).
+ */
+export const RACE_SEED = 1;
+export const RACE_RUNS = 30;
+
 export interface SavedFailure {
   property: string;
   seed: number;
