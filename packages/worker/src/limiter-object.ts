@@ -92,7 +92,8 @@ export class LimiterObject extends DurableObject<Env> {
     }
     const id = crypto.randomUUID();
     this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs));
-    this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
+    // Only a per-minute limit reads the starts: without one, a row per slot would only grow the table every ask scans.
+    if (limit.perMinute !== undefined) this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
     return { ok: true, lease: id };
   }
 

@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { RunIndexRow, RunStatus } from "@buffaflow/core";
@@ -112,5 +113,19 @@ describe("LimiterObject", () => {
     for (let i = 0; i < 4; i++) await one.acquire("t.minute", now);
     expect(m.retryAt).toBe(now + 60_000);
     for (const l of [one, many]) await l.testSetLimits(null);
+  });
+
+  it("writes a start only for a type with a per-minute limit", async () => {
+    const stub = env.LIMITER.getByName("starts");
+    const l = stub as unknown as Remote<LimiterObject>;
+    await l.testSetLimits('{"*": {"concurrent": 100}, "t.minute": {"concurrent": 100, "perMinute": 50}}');
+    const now = 1_765_190_000_000;
+    expect((await l.acquireMany("t.slots", now, undefined, 5000, 5)).granted).toBe(5);
+    expect((await l.acquireMany("t.minute", now, undefined, 5000, 3)).granted).toBe(3);
+    const starts = await runInDurableObject(stub, (_o, state) =>
+      state.storage.sql.exec<{ type: string; n: number }>("SELECT type, count(*) AS n FROM starts GROUP BY type").toArray(),
+    );
+    expect(starts).toEqual([{ type: "t.minute", n: 3 }]);
+    await l.testSetLimits(null);
   });
 });
