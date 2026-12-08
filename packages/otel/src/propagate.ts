@@ -26,12 +26,36 @@ function hex(bytes: number): string {
   }
 }
 
+// Trace id and flags of the contexts made here (a step's parent is its activation's), and of the last other parent
+// (a run's own trace): either way a parent's traceparent is parsed at most once. undefined: not a valid parent.
+type Ids = [trace: string, flags: string];
+const made = new WeakMap<TraceContext, { traceparent: string; ids: Ids }>(); // as made: a changed one is parsed
+let lastParent: string | undefined;
+let lastIds: Ids | undefined;
+
+function idsOf(parent: TraceContext): Ids | undefined {
+  const own = made.get(parent);
+  if (own?.traceparent === parent.traceparent) return own.ids;
+  if (parent.traceparent !== lastParent) {
+    const m = TRACEPARENT.exec(parent.traceparent.trim().toLowerCase());
+    lastIds = m && !/^0+$/.test(m[1]!) ? [m[1]!, m[3]!] : undefined;
+    lastParent = parent.traceparent;
+  }
+  return lastIds;
+}
+
 /** A child of `parent` (or a new sampled root): its trace id and flags, a new span id, its tracestate. */
 export function childContext(parent: TraceContext | undefined): TraceContext {
-  const m = parent ? TRACEPARENT.exec(parent.traceparent.trim().toLowerCase()) : null;
-  if (!m || /^0+$/.test(m[1]!)) return { traceparent: `00-${hex(16)}-${hex(8)}-01` };
-  const tc: TraceContext = { traceparent: `00-${m[1]}-${hex(8)}-${m[3]}` };
+  const ids = parent ? idsOf(parent) : undefined;
+  if (!ids) {
+    const ids: Ids = [hex(16), "01"];
+    const tc: TraceContext = { traceparent: `00-${ids[0]}-${hex(8)}-01` };
+    made.set(tc, { traceparent: tc.traceparent, ids });
+    return tc;
+  }
+  const tc: TraceContext = { traceparent: `00-${ids[0]}-${hex(8)}-${ids[1]}` };
   if (parent!.tracestate) tc.tracestate = parent!.tracestate;
+  made.set(tc, { traceparent: tc.traceparent, ids });
   return tc;
 }
 
@@ -47,5 +71,6 @@ export function traceContextTelemetry(): Telemetry {
     span: (_name, _attrs, parent, fn) => fn(childContext(parent && "link" in parent ? parent.link : parent), NOTHING),
     count() {},
     record() {},
+    metrics: false,
   };
 }

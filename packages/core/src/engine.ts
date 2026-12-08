@@ -281,7 +281,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       if (tel) await appendTraced(tel, ctx);
       else await store.append(rt.run, ctx.out, ctx.out[0]!.seq - 1);
     }
-    if (tel && ctx.notes) for (const [name, value, attrs, histogram] of ctx.notes) histogram ? tel.record(name, value, attrs) : tel.count(name, value, attrs);
+    if (tel && tel.metrics !== false && ctx.notes) for (const [name, value, attrs, histogram] of ctx.notes) histogram ? tel.record(name, value, attrs) : tel.count(name, value, attrs);
     let failure: unknown;
     try {
       if (ctx.out.length || rt.indexStale) {
@@ -331,13 +331,14 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
   /** The append, in its span; once it is durable, the metrics the transaction decided. */
   async function appendTraced(tel: Telemetry, ctx: Ctx): Promise<void> {
     const { rt, st, out } = ctx;
-    const t0 = hrNow();
+    const metrics = tel.metrics !== false;
+    const t0 = metrics ? hrNow() : 0;
     try {
       await tel.span(SPAN_APPEND, { [ATTR.run]: rt.run, [ATTR.entries]: out.length }, ctx.trace, () => store.append(rt.run, out, out[0]!.seq - 1));
     } finally {
-      tel.record("graph.journal.append.duration", hrNow() - t0);
+      if (metrics) tel.record("graph.journal.append.duration", hrNow() - t0);
     }
-    countEntries(tel, st, out);
+    if (metrics) countEntries(tel, st, out);
   }
 
   /** A metric to report if this transaction's append lands (a conflict retries the transaction from scratch). */
@@ -467,7 +468,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     const type = req.node.type;
     const attrs: TelemetryAttrs = runAttrs(ctx.st, { [ATTR.step]: req.step, [ATTR.nodeType]: type, [ATTR.attempt]: req.attempt });
     if (req.resume) attrs[ATTR.resume] = "signal" in req.resume ? "signal" : "timeout";
-    const t0 = hrNow();
+    const metrics = tel.metrics !== false;
+    const t0 = metrics ? hrNow() : 0;
     let answer!: Promise<StepResult>;
     const p = tel.span(SPAN_STEP, attrs, ctx.trace, async (t, span): Promise<StepResult | typeof TIMED_OUT> => {
       if (t) req.trace = t;
@@ -477,7 +479,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         call.timedOut = undefined;
         span.set({ [ATTR.outcome]: outcome });
         if (failure !== undefined) span.fail(failure);
-        tel.record("graph.step.duration", hrNow() - t0, { [ATTR.nodeType]: type, [ATTR.outcome]: outcome });
+        if (metrics) tel.record("graph.step.duration", hrNow() - t0, { [ATTR.nodeType]: type, [ATTR.outcome]: outcome });
       };
       try {
         answer = Promise.resolve(host.runStep(req));

@@ -423,6 +423,8 @@ export interface Telemetry {
   count(name: string, value: number, attrs?: TelemetryAttrs): void;
   /** A histogram value (durations in ms, sizes in bytes). */
   record(name: string, value: number, attrs?: TelemetryAttrs): void;
+  /** false: count and record do nothing, so the engine doesn't work out their values (spans still run). */
+  metrics?: boolean;
 }
 
 // ---------- the engine's calls (runs.proto) ----------

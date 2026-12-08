@@ -254,6 +254,58 @@ describe("@buffaflow/otel", () => {
     expect(new Set(calls.map((sc) => sc.spanId)).size).toBe(host.calls.length);
   });
 
+  it("childContext keeps each parent's trace id and flags when parents alternate, and a bad parent starts a new trace", () => {
+    const a = { traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", tracestate: "k=v" };
+    const b = { traceparent: "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-00" };
+    const bad = { traceparent: "00-00000000000000000000000000000000-b7ad6b7169203331-01" };
+    const spans = new Set<string>();
+    for (const [parent, trace, flags, state] of [
+      [a, "0af7651916cd43dd8448eb211c80319c", "01", "k=v"],
+      [b, "4bf92f3577b34da6a3ce929d0e0e4736", "00", undefined],
+      [a, "0af7651916cd43dd8448eb211c80319c", "01", "k=v"],
+      [a, "0af7651916cd43dd8448eb211c80319c", "01", "k=v"],
+    ] as const) {
+      const tc = childContext(parent);
+      const sc = parseTraceContext(tc)!;
+      expect([sc.traceId, tc.traceparent.slice(-2), tc.tracestate]).toEqual([trace, flags, state]);
+      spans.add(sc.spanId);
+    }
+    expect(spans.size).toBe(4);
+    for (const parent of [bad, { traceparent: "nonsense" }, bad]) {
+      const sc = parseTraceContext(childContext(parent))!;
+      expect(sc.traceId).not.toBe("00000000000000000000000000000000");
+      expect(childContext(parent).traceparent).toMatch(/-01$/);
+    }
+    expect(parseTraceContext(childContext(a))!.traceId).toBe("0af7651916cd43dd8448eb211c80319c");
+    // A context made here and then changed is read as it is now.
+    const mine = childContext(a);
+    mine.traceparent = b.traceparent;
+    expect(parseTraceContext(childContext(mine))!.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
+    expect(childContext(mine).traceparent).toMatch(/-00$/);
+  });
+
+  it("a hook with metrics: false is never asked to count or record, and still passes the trace to the host", async () => {
+    const asked = { count: 0, record: 0, spans: 0 };
+    const hook = (metrics: boolean | undefined): Telemetry => {
+      const base = traceContextTelemetry();
+      return {
+        span: (name, attrs, parent, fn) => (asked.spans++, base.span(name, attrs, parent, fn)),
+        count: () => void asked.count++,
+        record: () => void asked.record++,
+        ...(metrics === undefined ? {} : { metrics }),
+      };
+    };
+    const fx = load("linear");
+    const r = await runFixture(fx, { telemetry: hook(false) });
+    expect(r.entries.at(-1)).toMatchObject({ type: "run_ended", status: "done" });
+    expect(asked).toMatchObject({ count: 0, record: 0 });
+    expect(asked.spans).toBeGreaterThan(1);
+    // The same run with metrics left unset still counts and records.
+    await runFixture(fx, { telemetry: hook(undefined) });
+    expect(asked.count).toBeGreaterThan(0);
+    expect(asked.record).toBeGreaterThan(0);
+  });
+
   it("a tracer that throws never fails the run", async () => {
     const broken = { startSpan: () => { throw new Error("broken tracer"); } } as unknown as Tracer;
     const telemetry: Telemetry = otelTelemetry({ tracer: broken });
