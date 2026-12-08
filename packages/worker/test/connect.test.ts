@@ -4,7 +4,7 @@ import { fetchTransport } from "@graph-engine/connect";
 import { journalEntryFromProto, runViewFromProto, startToProto, valueToProto, type JournalEntry } from "@graph-engine/core";
 import { EngineService, RunStatus } from "@graph-engine/proto";
 import { describe, expect, it } from "vitest";
-import { asking, chain, engine, ledger, untilStatus } from "./helpers.ts";
+import { asking, chain, engine, ledger, runObject, until, untilStatus } from "./helpers.ts";
 
 const codeOf = async (p: Promise<unknown>): Promise<Code | "ok"> => p.then(() => "ok" as const, (e: unknown) => ConnectError.from(e).code);
 
@@ -64,6 +64,26 @@ for (const format of ["binary", "json"] as const) {
       const tail: number[] = [];
       for await (const m of client.watchRun({ run, afterSeq: seen.length - 2 })) if (m.entry) tail.push(m.entry.seq);
       expect(tail).toEqual([seen.length - 1, seen.length]);
+    });
+
+    it("a WatchRun reader that leaves frees its place on the run", async () => {
+      const { run } = await client.startRun(startToProto({ scope, graph: asking }));
+      await untilStatus(run, ["waiting"]);
+      for (let i = 0; i < 3; i++) {
+        const abort = new AbortController();
+        let entries = 0;
+        try {
+          for await (const m of client.watchRun({ run }, { signal: abort.signal })) {
+            if (m.entry) entries++;
+            else abort.abort(); // the first keep-alive: everything written so far has been read
+          }
+        } catch (err) {
+          expect(ConnectError.from(err).code).toBe(Code.Canceled);
+        }
+        expect(entries).toBeGreaterThan(0);
+      }
+      await until(async () => (await runObject(run).status()).watching === 0, 5_000, "the views to be released");
+      await client.cancelRun({ run, reason: "done watching" });
     });
 
     it("CancelRun, WakeRun, RetryStep and ResetToNode", async () => {
