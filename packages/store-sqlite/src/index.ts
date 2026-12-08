@@ -6,6 +6,7 @@ import {
   ConflictError,
   apply,
   indexRowOf,
+  setOwn,
   type BlobRef,
   type Clock,
   type JournalEntry,
@@ -447,7 +448,7 @@ export class SqliteRunStore implements RunStore {
   async getSharedState(scope: string, workflow: string): Promise<Record<string, Json>> {
     const out: Record<string, Json> = {};
     for (const r of this.q.getState!.all(scope, workflow) as Array<{ field: string; value: string }>) {
-      out[r.field] = JSON.parse(r.value) as Json;
+      setOwn(out, r.field, JSON.parse(r.value) as Json); // a field may be called __proto__
     }
     return out;
   }
@@ -760,7 +761,7 @@ export class SqliteLimiter implements Limiter {
   }
 
   async acquire(scope: string, nodeType: string) {
-    const lim = this.limits[nodeType] ?? this.limits["*"];
+    const lim = (Object.hasOwn(this.limits, nodeType) ? this.limits[nodeType] : undefined) ?? this.limits["*"]; // "constructor" is a type, not Object's
     const conc = lim?.concurrent;
     const rate = lim?.perMinute;
     if (conc == null && rate == null) return { ok: true as const, release: async () => {} };

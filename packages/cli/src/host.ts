@@ -83,7 +83,7 @@ export abstract class LocalHost implements Host {
 
   nodeType(name: string): NodeTypeInfo | undefined {
     const inferred = this.known.get(name);
-    const given = this.registry[name];
+    const given = Object.hasOwn(this.registry, name) ? this.registry[name] : undefined;
     if (!inferred && !given) return undefined;
     const base: NodeTypeInfo = inferred ?? { name, kind: "action", inputs: [], outputs: [] };
     return given ? { ...base, ...given, name } : base;
@@ -148,7 +148,7 @@ export class FixtureHost extends LocalHost {
   protected override answerPorts(node: GraphNode): string[] {
     const steps = this.fixtures.steps ?? {};
     const ports = new Set<string>();
-    for (const found of [steps[node.id], steps[node.type]]) {
+    for (const found of [node.id, node.type].map((k) => (Object.hasOwn(steps, k) ? steps[k] : undefined))) {
       for (const a of found === undefined ? [] : Array.isArray(found) ? found : [found]) {
         if ("done" in a && a.done.port && !a.done.port.includes("{{")) ports.add(a.done.port);
       }
@@ -170,13 +170,14 @@ export class FixtureHost extends LocalHost {
 
   /** The core's test types (test.event, test.action, …) as they are; else the file's own and what the graph shows. */
   override nodeType(name: string): NodeTypeInfo | undefined {
-    if (!this.fixtures.nodeTypes?.[name]) {
+    const declared = !!this.fixtures.nodeTypes && Object.hasOwn(this.fixtures.nodeTypes, name);
+    if (!declared) {
       const builtIn = testNodeTypes()(name);
       if (builtIn) return builtIn;
     }
     const base = super.nodeType(name);
     // A type the file declares is as declared.
-    const more = this.fixtures.nodeTypes?.[name] ? undefined : this.described.get(name);
+    const more = declared ? undefined : this.described.get(name);
     return base && more ? mergeInfo(base, more) : base;
   }
 
@@ -240,7 +241,7 @@ export function describedPorts(graph: Graph, fixtures: Fixtures, kindOf: (type: 
     const kind = kindOf(node.type);
     if (kind === "event") add(node.type, kind, dataPorts(fixtures.input));
     if (kind !== "action") continue;
-    for (const found of [steps[node.id], steps[node.type]]) {
+    for (const found of [node.id, node.type].map((k) => (Object.hasOwn(steps, k) ? steps[k] : undefined))) {
       for (const a of found === undefined ? [] : Array.isArray(found) ? found : [found]) {
         if ("done" in a) add(node.type, kind, dataPorts(a.done.outputs));
       }

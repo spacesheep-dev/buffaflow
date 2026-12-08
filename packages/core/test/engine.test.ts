@@ -370,6 +370,38 @@ describe("payloads and views", () => {
     expect(await blobbed(wide)).toBe(true);
   });
 
+  it("counts a number as the characters JSON writes for it: a long list of long numbers is a blob", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    const g = graph([EV, { id: "a" }], [...chain("ev", "a"), "ev.v -> a.v"]);
+    const blobbed = async (v: number[]) => {
+      const { run } = await t.engine.start({ scope: "s", input: { v }, graph: g });
+      await t.engine.settled();
+      return isBlobRef(((await t.b.store.read(run))[0] as { input: unknown }).input);
+    };
+    const long = Array.from({ length: 1000 }, (_, i) => -1.2345678901234567e-300 * (i + 1)); // 23 to 24 characters each
+    expect(JSON.stringify({ v: long }).length).toBeGreaterThan(STORE_INLINE_LIMIT);
+    expect(await blobbed(long)).toBe(true);
+    const at = [...Array.from({ length: (STORE_INLINE_LIMIT - '{"v":[10]}'.length) / 2 }, () => 0), 10]; // "0," each, then 10]
+    expect(JSON.stringify({ v: at }).length).toBe(STORE_INLINE_LIMIT);
+    expect(await blobbed(at)).toBe(false);
+    expect(await blobbed([...at.slice(0, -1), 100])).toBe(true);
+  });
+
+  it("counts a character JSON escapes as 6 bytes: a text of control characters or half surrogate pairs is a blob", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    const g = graph([EV, { id: "a" }], [...chain("ev", "a"), "ev.v -> a.v"]);
+    const blobbed = async (v: string) => {
+      const { run } = await t.engine.start({ scope: "s", input: { v }, graph: g });
+      await t.engine.settled();
+      return isBlobRef(((await t.b.store.read(run))[0] as { input: unknown }).input);
+    };
+    for (const c of ["\u0001", "\ud800"]) {
+      const v = c.repeat(3000); // 3,000 characters, 18,000 bytes of JSON
+      expect(JSON.stringify({ v }).length).toBeGreaterThan(STORE_INLINE_LIMIT);
+      expect(await blobbed(v)).toBe(true);
+    }
+  });
+
   it("removes secrets from payloads at any depth, and only there", async () => {
     const t = setup({ steps: { a: { echo: true } } });
     const input = { apiKey: "k", api_token: "t", Password: "p", nested: [{ client_secret: "s", name: "ok" }], keyboard: "fine", monkey: "fine", authorization: "Bearer x", key: "k2" };
@@ -432,6 +464,44 @@ describe("payloads and views", () => {
     const none: number[] = [];
     for await (const e of t.engine.watchRun("run_nope")) none.push(e.seq);
     expect(none).toEqual([]);
+  });
+});
+
+describe("names Object.prototype has: own keys only", () => {
+  const line = async (t: ReturnType<typeof setup>, run: string, type: string, step?: string) =>
+    (await t.engine.exportJournal(run)).split("\n").find((l) => l.includes(`"type":"${type}"`) && (!step || l.includes(`"step":"${step}"`)))!;
+
+  it("a port called __proto__ keeps its value, wired, given and set as state", async () => {
+    const t = setup({ steps: { a: { echo: true }, b: { echo: true } } });
+    const g = graph(
+      [EV, { id: "a" }, { id: "b", values: JSON.parse('{"__proto__":{"given":1}}') as Record<string, unknown> }],
+      [...chain("ev", "a", "b"), "ev.v -> a.__proto__", "a.__proto__ -> state.set __proto__"],
+      [{ name: "__proto__", type: "object" }],
+    );
+    const { run } = await t.engine.start({ scope: "s", input: { v: { x: 1 } }, graph: g });
+    await t.engine.settled();
+    const [a, b] = t.host.calls.map((c) => c.input);
+    expect(Object.getPrototypeOf(a)).toBe(Object.prototype); // a plain object, as Workers RPC needs
+    expect(Object.keys(a!)).toEqual(["__proto__"]);
+    expect(Object.getOwnPropertyDescriptor(a, "__proto__")?.value).toEqual({ x: 1 });
+    expect(Object.getOwnPropertyDescriptor(b, "__proto__")?.value).toEqual({ given: 1 });
+    expect(await line(t, run, "step_started", "a")).toContain('"input":{"__proto__":{"x":1}}');
+    expect(await line(t, run, "step_done", "a")).toContain('"outputs":{"__proto__":{"x":1}}');
+    expect(await line(t, run, "run_ended")).toContain('"outputs":{"__proto__":{"x":1}}');
+  });
+
+  it("a template reads only the step's own inputs: {{constructor}} is empty, {{toString}} null", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    const g = graph([EV, { id: "a", values: { part: "hi {{constructor}}", whole: "{{toString}}" } }], chain("ev", "a"));
+    await t.engine.start({ scope: "s", graph: g });
+    await t.engine.settled();
+    expect({ ...t.host.calls[0]!.input }).toEqual({ part: "hi ", whole: null });
+  });
+
+  it("a limit is looked up by own key: a node type called constructor has the * limit", async () => {
+    const { limiter } = createMemoryBackend({ limits: { "*": { perMinute: 1 } } });
+    expect(await limiter.acquire("s", "constructor")).toMatchObject({ ok: true });
+    expect(await limiter.acquire("s", "constructor")).toMatchObject({ ok: false });
   });
 });
 

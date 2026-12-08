@@ -41,16 +41,20 @@ const exec = (from: string, fromPort: string, to: string, toPort = PORTS.run): G
   to: { node: to, port: toPort },
 });
 
-const step = (id: string, n: number): GraphNode => ({ id, type: "bench.step", values: { n } });
+const step = (id: string, n: number, doc?: string): GraphNode => ({ id, type: "bench.step", values: doc === undefined ? { n } : { n, doc } });
 
-/** start → s1 → s2 → … → sN, then optionally a step that waits (the run parks there). */
-export function linearGraph(n: number, opts: { waitAtEnd?: boolean } = {}): Graph {
+/**
+ * start → s1 → s2 → … → sN, then optionally a step that waits (the run parks there). `payloadBytes`: each step is
+ * given a text of that many bytes as `doc`, and gives it back, so its input and its outputs are that big.
+ */
+export function linearGraph(n: number, opts: { waitAtEnd?: boolean; payloadBytes?: number } = {}): Graph {
+  const doc = opts.payloadBytes === undefined ? undefined : "x".repeat(opts.payloadBytes);
   const nodes: GraphNode[] = [{ id: "start", type: "bench.start" }];
   const wires: GraphWire[] = [];
   let prev = "start";
   for (let i = 1; i <= n; i++) {
     const id = `s${i}`;
-    nodes.push(step(id, i));
+    nodes.push(step(id, i, doc));
     wires.push(exec(prev, PORTS.then, id));
     prev = id;
   }
@@ -58,7 +62,7 @@ export function linearGraph(n: number, opts: { waitAtEnd?: boolean } = {}): Grap
     nodes.push({ id: "park", type: "bench.wait" });
     wires.push(exec(prev, PORTS.then, "park"));
   }
-  return { nodes, wires, version: `linear-${n}${opts.waitAtEnd ? "-wait" : ""}` };
+  return { nodes, wires, version: `linear-${n}${opts.waitAtEnd ? "-wait" : ""}${doc === undefined ? "" : `-doc${doc.length}`}` };
 }
 
 /**

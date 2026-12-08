@@ -14,7 +14,8 @@ export class BenchHost implements Host {
       return { wait: { on: "answer", match: { name: "answer", where: { step: req.step } }, timeout: "366d" } };
     }
     if (req.node.type === "bench.start") return { done: { outputs: { items: (req.input.items ?? []) as Json } } };
-    return { done: { outputs: { n: (req.input.n ?? 0) as Json } } };
+    const n = (req.input.n ?? 0) as Json;
+    return { done: { outputs: req.input.doc === undefined ? { n } : { n, doc: req.input.doc } } };
   }
   nodeType(name: string) {
     return BENCH_TYPES[name];

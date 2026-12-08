@@ -5,6 +5,7 @@ import {
   ConflictError,
   apply,
   indexRowOf,
+  setOwn,
   type BlobRef,
   type Clock,
   type JournalEntry,
@@ -415,7 +416,7 @@ export class PgRunStore implements RunStore {
       [scope, workflow],
     );
     const out: Record<string, Json> = {};
-    for (const x of r.rows) out[x.field] = JSON.parse(x.value) as Json;
+    for (const x of r.rows) setOwn(out, x.field, JSON.parse(x.value) as Json); // a field may be called __proto__
     return out;
   }
 
@@ -721,7 +722,7 @@ export class PgLimiter implements Limiter {
   }
 
   async acquire(scope: string, nodeType: string) {
-    const lim = this.limits[nodeType] ?? this.limits["*"];
+    const lim = (Object.hasOwn(this.limits, nodeType) ? this.limits[nodeType] : undefined) ?? this.limits["*"]; // "constructor" is a type, not Object's
     const conc = lim?.concurrent;
     const rate = lim?.perMinute;
     if (conc == null && rate == null) return { ok: true as const, release: async () => {} };

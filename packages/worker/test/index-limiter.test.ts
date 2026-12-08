@@ -79,4 +79,13 @@ describe("LimiterObject", () => {
     expect((await limiter("one").acquire("test.limited")).ok).toBe(true);
     expect((await limiter("two").acquire("test.limited")).ok).toBe(true);
   });
+
+  it("looks a type up by own key: a type called constructor has the \"*\" limit, and one called __proto__ its own", async () => {
+    const l = limiter("own");
+    await l.testSetLimits('{"*": {"concurrent": 1}, "__proto__": {"concurrent": 2}}');
+    expect((await l.acquire("constructor")).ok).toBe(true);
+    expect((await l.acquire("constructor")).ok).toBe(false);
+    for (const ok of [true, true, false]) expect((await l.acquire("__proto__")).ok).toBe(ok);
+    await l.testSetLimits(null);
+  });
 });

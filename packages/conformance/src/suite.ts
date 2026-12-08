@@ -334,6 +334,14 @@ export function runConformance(target: ConformanceTarget): void {
         expect(await b.store.getSharedState("space_1", "wf_b")).toEqual({ count: 9 });
         expect(await b.store.getSharedState("space_2", "wf_a")).toEqual({ count: 7 });
       });
+
+      it("keeps a field called __proto__ as an own key with its value", async () => {
+        const { b } = await setup();
+        await b.store.setSharedState("space_1", "wf_a", "__proto__", { x: 1 });
+        const got = await b.store.getSharedState("space_1", "wf_a");
+        expect(Object.keys(got)).toEqual(["__proto__"]);
+        expect(Object.getOwnPropertyDescriptor(got, "__proto__")?.value).toEqual({ x: 1 });
+      });
     });
 
     describe.skipIf(skip.has("timer"))("timer", () => {
@@ -564,6 +572,14 @@ export function runConformance(target: ConformanceTarget): void {
         expect((await b.limiter.acquire("space_1", "any.type")).ok).toBe(true);
         expect((await b.limiter.acquire("space_1", "any.type")).ok).toBe(false);
         expect((await b.limiter.acquire("space_1", "other.type")).ok).toBe(true);
+      });
+
+      it("looks a type up by own key: types called constructor and toString have the \"*\" limit", async () => {
+        const { b } = await setup({ "*": { concurrent: 1 } });
+        for (const type of ["constructor", "toString"]) {
+          expect((await b.limiter.acquire("space_1", type)).ok, type).toBe(true);
+          expect((await b.limiter.acquire("space_1", type)).ok, type).toBe(false);
+        }
       });
     });
   });

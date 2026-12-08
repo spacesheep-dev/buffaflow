@@ -8,7 +8,7 @@ import { ConflictError, EVENTS_PAGE_MAX, JOURNAL_FORMAT, MAX_JOURNAL_ENTRIES, ST
 import { MAX_ITEMS, MAX_ITEMS_BYTES, targets, type DataWire, type NodePlan } from "./plan.ts";
 import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, staysInJournal, targetScope, InJournal, type RunState, type Step, type Stored } from "./state.ts";
 import { ATTR, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, countEntries, hrNow, runAttrs } from "./telemetry.ts";
-import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, utf8 } from "./util.ts";
+import { EngineError, MAX_WAIT_MS, contains, deepEqual, entryLine, fromUtf8, isBlobRef, isObject, jsonOver, parseDuration, redact, setOwn, utf8 } from "./util.ts";
 
 export interface CoreOptions {
   /** Runs whose state is kept in memory between calls (the rest are replayed when next touched). Default 256. */
@@ -730,7 +730,10 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
 
   async function resolveInput(ctx: Ctx, plan: NodePlan, scope: string): Promise<Resolved> {
     const out: Resolved = { input: undefined, blocked: false, error: undefined };
-    const input: Record<string, Json> = {};
+    // No prototype while it is built: a port is any name, and one called __proto__ keeps its value (as JSON.parse
+    // keeps it when the entry is read back) where {} would take it as the object's prototype; and a template's
+    // {{constructor}} reads only what was given. The host gets a plain copy (below).
+    const input: Record<string, Json> = Object.create(null);
     const values = plan.node.values;
     let templates: string[] | undefined;
     if (values) {
@@ -773,7 +776,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
         return out;
       }
     }
-    out.input = input;
+    out.input = { ...input }; // spread defines each key as its own, __proto__ too; Workers RPC refuses no prototype
     return out;
   }
 
@@ -945,7 +948,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     if (reason !== undefined) e.reason = reason;
     if (status === "done" && st.plan.fields.size) {
       const outputs: Record<string, Json> = {};
-      for (const [name, f] of st.plan.fields) outputs[name] = (st.fields.get(name) as Json | undefined) ?? f.default;
+      for (const [name, f] of st.plan.fields) setOwn(outputs, name, (st.fields.get(name) as Json | undefined) ?? f.default);
       e.outputs = outputs;
     }
     emit(ctx, e);

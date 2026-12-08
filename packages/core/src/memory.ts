@@ -2,7 +2,7 @@
 // ids that count up. For unit tests, the golden journals, and as the reference the other stores are checked against.
 import type { BlobRef, Clock, Ids, JournalEntry, Json, Limiter, ListRunsQuery, Lock, NewEntry, RunId, RunIndexRow, RunStore, Timer } from "./contract.ts";
 import { ConflictError } from "./contract.ts";
-import { platform } from "./util.ts";
+import { platform, setOwn } from "./util.ts";
 
 /** 2026-01-01T00:00:00Z: where a fake clock starts unless told otherwise. */
 export const T0 = 1767225600000;
@@ -198,7 +198,7 @@ export class MemoryStore implements RunStore {
     const key = JSON.stringify([scope, workflow]);
     let fields = this.shared.get(key);
     if (!fields) this.shared.set(key, (fields = {}));
-    fields[field] = JSON.parse(JSON.stringify(value)) as Json;
+    setOwn(fields, field, JSON.parse(JSON.stringify(value)) as Json);
     return Promise.resolve();
   }
 }
@@ -306,7 +306,7 @@ export class MemoryLimiter implements Limiter {
   }
 
   acquire(scope: string, nodeType: string): Promise<{ ok: true; release: () => Promise<void> } | { ok: false; retryAt: number }> {
-    const limit = this.limits[nodeType] ?? this.limits["*"];
+    const limit = (Object.hasOwn(this.limits, nodeType) ? this.limits[nodeType] : undefined) ?? this.limits["*"];
     if (!limit) return Promise.resolve({ ok: true, release: () => Promise.resolve() });
     const key = scope + "\n" + nodeType;
     let s = this.state.get(key);

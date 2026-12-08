@@ -12,7 +12,6 @@ const load = (name: string) => ({
   graph: JSON.parse(readFileSync(`${root}graphs/${name}.json`, "utf8")) as Graph,
   host: JSON.parse(readFileSync(`${root}graphs/${name}.host.json`, "utf8")) as HostFile,
 });
-const parse = (jsonl: string) => jsonl.trimEnd().split("\n").map((l) => JSON.parse(l) as unknown);
 
 describe("golden journals", () => {
   it("has at least 15 graphs", () => expect(names.length).toBeGreaterThanOrEqual(15));
@@ -27,7 +26,8 @@ describe("golden journals", () => {
         if (!process.env.UPDATE_GOLDEN) throw new Error(`no golden for ${name}: run UPDATE_GOLDEN=1 pnpm golden`);
         writeFileSync(path, r.journal);
       }
-      expect(parse(r.journal)).toEqual(parse(readFileSync(path, "utf8")));
+      // Byte for byte (docs/semantics.md, 8), compared a line at a time so a failure shows the line.
+      expect(r.journal.split("\n")).toEqual(readFileSync(path, "utf8").split("\n"));
 
       // seq runs 1, 2, 3… and every append was counted
       r.entries.forEach((e, i) => expect(e.seq).toBe(i + 1));
