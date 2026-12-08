@@ -15,3 +15,10 @@ export {
   errorAnswer, graphShape, parseBody, pathParts, resetBody, retryBody, signalBody, signalRequest, startRequest, traceContext, wholeNumber,
   type ErrorAnswer,
 } from "./requests.ts";
+export {
+  durationFromProto, durationToProto, graphFromProto, graphToProto, journalEntryFromProto, journalEntryToProto, listRunsFromProto, listRunsToProto,
+  nodeTypeFromProto, nodeTypeToProto, runIndexRowFromProto, runIndexRowToProto, runStatusFromProto, runStatusToProto, runViewFromProto, runViewToProto,
+  signalFromProto, signalToProto, startFromProto, startToProto, stepRequestFromProto, stepRequestToProto, stepResultFromProto, stepResultToProto,
+  stepStatusFromProto, stepStatusToProto, stepViewFromProto, stepViewToProto, timeFromProto, timeToProto, traceFromProto, traceToProto, valueFromProto,
+  valueToProto, waitFromProto, waitToProto,
+} from "./wire.ts";

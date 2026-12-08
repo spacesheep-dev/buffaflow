@@ -1,0 +1,14 @@
+{
+  "name": "@graph-engine/connect",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.3.0",
+    "@graph-engine/core": "workspace:*",
+    "@graph-engine/proto": "workspace:*"
+  }
+}
