@@ -85,7 +85,7 @@ awk '/ALLOW_TEST_CLOCK/ { next } { gsub(/"buffaflow-bench"/, "\"buffaflow-bench-
   bench/wrangler.toml > "$CFG"
 grep -q '"buffaflow-bench-wasm"' "$CFG" && [ "$(grep -c '^workers_dev = true' "$CFG")" = 2 ] && ! grep -q '"buffaflow-bench"' "$CFG" || fail "making $CFG"
 
-URL_ts="" URL_wasm=""   # macOS's bash 3.2: no associative arrays
+URL_ts="" URL_wasm="" STARTUP=""   # macOS's bash 3.2: no associative arrays
 url() { if [ "$1" = ts ]; then echo "$URL_ts"; else echo "$URL_wasm"; fi; }
 deploy() { # deploy ts|wasm REV [KEY:VALUE, another var]
   local out s u extra=(--var "BENCH_REV:$2")
@@ -94,6 +94,7 @@ deploy() { # deploy ts|wasm REV [KEY:VALUE, another var]
   else out=$("$W" deploy -c "$CFG" "${extra[@]}" 2>&1); s=$?; fi
   printf '%s\n' "$out" >>"$LOG"
   [ $s = 0 ] || fail "deploy $1"
+  STARTUP=$(printf '%s\n' "$out" | grep -Eo 'Worker Startup Time: [0-9]+ ms' | head -1)   # the top level's cost, as Cloudflare measured it
   u=$(printf '%s\n' "$out" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | head -1)
   [ -n "$u" ] || fail "no workers.dev URL for $1"
   if [ "$1" = ts ]; then URL_ts=$u; else URL_wasm=$u; fi
@@ -111,7 +112,7 @@ echo "Deployed: $URL_ts $URL_wasm"
   for e in ts wasm; do
     deploy $e "$e-$rep"; sleep 5
     node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$e-$rep" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep"
-    echo "cold $e $rep: $(tail -1 "$RES")"
+    echo "cold $e $rep: $(tail -1 "$RES") $STARTUP"
   done
 done
 foreach_reps() { # foreach_reps on|off: a warm-up each, then REPS reps, the engines alternating
