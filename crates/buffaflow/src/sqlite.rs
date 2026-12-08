@@ -432,8 +432,13 @@ impl Leases {
     }
     /// Take the run's lease, or keep it. Err: who has it.
     pub fn take(&self, run: &str) -> Result<std::result::Result<(), String>> {
-        let (name, now) = (format!("drive:{run}"), wall_ms());
-        if let Some(renewed) = self.held.borrow().get(run).copied() {
+        self.take_at(run, wall_ms())
+    }
+    /// `take` at a given time (ms), for tests.
+    pub fn take_at(&self, run: &str, now: f64) -> Result<std::result::Result<(), String>> {
+        let name = format!("drive:{run}");
+        let renewed = self.held.borrow().get(run).copied();
+        if let Some(renewed) = renewed {
             if now - renewed <= LEASE_MS / 3.0 {
                 return Ok(Ok(()));
             }
