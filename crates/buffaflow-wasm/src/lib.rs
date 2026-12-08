@@ -55,7 +55,12 @@ fn bench(job: &serde_json::Value) -> Result<serde_json::Value> {
         match job["do"].as_str() {
             Some("prepare") => {
                 let backend = MemoryBackend::new(None);
-                *kept = Kept { request: Some(request(job["scenario"].as_str().unwrap_or(""))), engines: vec![Engine::new(backend.deps(host()), Options::default())], backend: Some(backend), run: String::new() };
+                *kept = Kept {
+                    request: Some(request(job["scenario"].as_str().unwrap_or(""))),
+                    engines: vec![Engine::new(backend.deps(host()), Options::default())],
+                    backend: Some(backend),
+                    run: String::new(),
+                };
                 return Ok(json!({}));
             }
             Some("rest") => {
