@@ -116,7 +116,7 @@ describe.skipIf(!hasEngine)("a run end to end", () => {
       // as Server-Sent Events: each frees its place, so the next one still opens.
       const watchConnect = async (): Promise<number> => {
         const stop = new AbortController();
-        const res = await fetch(dev.url + "/graphengine.v1.EngineService/WatchRun", {
+        const res = await fetch(dev.url + "/buffaflow.v1.EngineService/WatchRun", {
           method: "POST", headers: { "content-type": "application/connect+json", "connect-protocol-version": "1" }, signal: stop.signal,
           // One enveloped message: flags 0, the length, then the JSON.
           body: Buffer.concat([Buffer.from([0, 0, 0, 0, Buffer.byteLength(JSON.stringify({ run }))]), Buffer.from(JSON.stringify({ run }))]),

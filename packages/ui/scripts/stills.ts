@@ -141,7 +141,7 @@ for (const w of widths) {
     if (want("loading")) {
       await open(page, base, theme, `#/runs/${failed}`);
       // the same engine, answering slowly: what was loaded before shows at once, refreshing underneath
-      await page.route(/\/graphengine\.v1\./, async (route) => {
+      await page.route(/\/buffaflow\.v1\./, async (route) => {
         await new Promise((r) => setTimeout(r, 8000));
         await route.continue().catch(() => {});
       });

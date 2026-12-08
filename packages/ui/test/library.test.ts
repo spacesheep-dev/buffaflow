@@ -146,7 +146,7 @@ describe("hasLibrary", () => {
   afterEach(() => vi.unstubAllGlobals());
   const answer = (status: number, body: unknown) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
   it("is false only when LibraryService is unimplemented (the Worker)", async () => {
-    answer(501, { code: "unimplemented", message: "graphengine.v1.LibraryService is not implemented" });
+    answer(501, { code: "unimplemented", message: "buffaflow.v1.LibraryService is not implemented" });
     expect(await new Client("http://e").hasLibrary()).toBe(false);
   });
   it("is true when it lists workflows (the dev server)", async () => {

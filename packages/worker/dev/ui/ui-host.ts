@@ -66,7 +66,7 @@ interface UiEnv {
 }
 
 /** These calls carry a scope; the page's own is used whatever the browser sent. */
-const SCOPED = new Set(["/graphengine.v1.EngineService/ListRuns", "/graphengine.v1.EngineService/StartRun"]);
+const SCOPED = new Set(["/buffaflow.v1.EngineService/ListRuns", "/buffaflow.v1.EngineService/StartRun"]);
 
 export default {
   async fetch(req: Request, env: UiEnv): Promise<Response> {

@@ -57,7 +57,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 const calls = { library: new Set<string>(), engine: new Set<string>(), http: new Set<string>() };
 page.on("request", (r) => {
   const path = new URL(r.url()).pathname;
-  const rpc = /\/graphengine\.v1\.(LibraryService|EngineService)\/(\w+)$/.exec(path);
+  const rpc = /\/buffaflow\.v1\.(LibraryService|EngineService)\/(\w+)$/.exec(path);
   if (rpc) (rpc[1] === "LibraryService" ? calls.library : calls.engine).add(rpc[2]!);
   else if (/(^|\/)v1\//.test(path)) calls.http.add(path);
 });

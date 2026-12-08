@@ -1,4 +1,4 @@
-// An engine somewhere else, over Connect (EngineService in proto/graphengine/v1/runs.proto): `run --remote <url>`
+// An engine somewhere else, over Connect (EngineService in proto/buffaflow/v1/runs.proto): `run --remote <url>`
 // starts and follows a run there, `replay --remote <url> <run>` reads its journal from there.
 import { Code, ConnectError, createClient, type Client } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";

@@ -6,7 +6,7 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 
 /**
  * A fetch handler for these routes: the Response for a request to one of their paths
- * ("/graphengine.v1.EngineService/StartRun"), undefined for any other, which the caller routes on.
+ * ("/buffaflow.v1.EngineService/StartRun"), undefined for any other, which the caller routes on.
  */
 export function fetchHandler(routes: (router: ConnectRouter) => void, options?: ConnectRouterOptions): (req: Request) => Promise<Response> | undefined {
   const router = createConnectRouter(options);
@@ -16,7 +16,7 @@ export function fetchHandler(routes: (router: ConnectRouter) => void, options?: 
 }
 
 /** Is this a path of a Connect call on one of our services? */
-export const isConnectPath = (pathname: string): boolean => pathname.startsWith("/graphengine.v1.");
+export const isConnectPath = (pathname: string): boolean => pathname.startsWith("/buffaflow.v1.");
 
 /**
  * A transport whose wire is something with fetch: a service binding (`fetchTransport(env.HOST)`), or a fetch

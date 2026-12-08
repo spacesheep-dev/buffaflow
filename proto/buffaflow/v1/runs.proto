@@ -6,13 +6,13 @@
 // internal. Limits: docs/semantics.md section 10.
 syntax = "proto3";
 
-package graphengine.v1;
+package buffaflow.v1;
 
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "graphengine/v1/common.proto";
-import "graphengine/v1/graph.proto";
-import "graphengine/v1/journal.proto";
+import "buffaflow/v1/common.proto";
+import "buffaflow/v1/graph.proto";
+import "buffaflow/v1/journal.proto";
 
 service EngineService {
   // Starts a run, or opens the run already holding this start key in this scope.

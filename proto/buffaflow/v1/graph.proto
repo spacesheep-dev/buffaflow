@@ -11,7 +11,7 @@
 // The calls are in runs.proto (EngineService), host.proto (HostService) and library.proto (LibraryService).
 syntax = "proto3";
 
-package graphengine.v1;
+package buffaflow.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";

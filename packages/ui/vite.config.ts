@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   base: "./",
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
-  server: { proxy: { "/v1": "http://localhost:8787", "/graphengine.v1.LibraryService": "http://localhost:8787" } },
+  server: { proxy: { "/v1": "http://localhost:8787", "/buffaflow.v1.LibraryService": "http://localhost:8787" } },
   build: {
     outDir: "dist",
     rollupOptions: {

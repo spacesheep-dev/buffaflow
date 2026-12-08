@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const base = process.argv[2] ?? "http://localhost:8787";
 const real = fileURLToPath(new URL(".", import.meta.url));
 const call = async (method: string, body: unknown): Promise<Record<string, unknown>> => {
-  const res = await fetch(`${base}/graphengine.v1.EngineService/${method}`, {
+  const res = await fetch(`${base}/buffaflow.v1.EngineService/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json", "connect-protocol-version": "1" },
     body: JSON.stringify(body),

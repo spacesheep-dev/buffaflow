@@ -1,4 +1,4 @@
-// The engine's calls over Connect: EngineService in proto/graphengine/v1/runs.proto, served by the dev server and the
+// The engine's calls over Connect: EngineService in proto/buffaflow/v1/runs.proto, served by the dev server and the
 // Worker. The protos are the wire; the screens get the contract's types, converted here once with core's mappers.
 import { createClient } from "@connectrpc/connect";
 import {

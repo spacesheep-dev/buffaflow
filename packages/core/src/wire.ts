@@ -1,4 +1,4 @@
-// The contract's types to and from their proto messages (proto/graphengine/v1), both ways: the one home for this
+// The contract's types to and from their proto messages (proto/buffaflow/v1), both ways: the one home for this
 // mapping. Stores keep journal format 1; the API speaks proto. A format-1 entry mapped to proto and back is the same
 // JSON, byte for byte, when its keys are in the order written here (the engine's, and entryLine's).
 //

@@ -3,13 +3,13 @@
 // it: docs/semantics.md), which maps one to one onto JournalEntry.
 syntax = "proto3";
 
-package graphengine.v1;
+package buffaflow.v1;
 
 import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "graphengine/v1/common.proto";
-import "graphengine/v1/graph.proto";
+import "buffaflow/v1/common.proto";
+import "buffaflow/v1/graph.proto";
 
 message JournalEntry {
   // 1, 2, 3… per run, no gaps.

@@ -145,7 +145,7 @@ export async function soak(o: SoakOptions): Promise<SoakResult> {
       });
     } else if (r < 0.93) {
       // Not a message the client can make: straight to the call's path.
-      const res = await post(`/graphengine.v1.EngineService/${rand() < 0.5 ? "RetryStep" : "SendSignal"}`, rand() < 0.5 ? "{nope" : JSON.stringify({ step: 5, name: [] }));
+      const res = await post(`/buffaflow.v1.EngineService/${rand() < 0.5 ? "RetryStep" : "SendSignal"}`, rand() < 0.5 ? "{nope" : JSON.stringify({ step: 5, name: [] }));
       await res.arrayBuffer();
       count("a malformed body", res.status);
     } else {

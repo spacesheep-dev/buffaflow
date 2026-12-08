@@ -1,12 +1,12 @@
 // Messages more than one service uses: values, signals, waits, trace context, run status.
 syntax = "proto3";
 
-package graphengine.v1;
+package buffaflow.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "graphengine/v1/graph.proto";
+import "buffaflow/v1/graph.proto";
 
 // A value as the journal keeps it: inline, or a reference to a blob when its JSON passes 16 KiB.
 message Payload {

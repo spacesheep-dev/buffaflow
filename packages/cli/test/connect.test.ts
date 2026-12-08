@@ -195,7 +195,7 @@ for (const format of ["binary", "json"] as const) {
     });
 
     it("refuses a page on another site, as the JSON routes do", async () => {
-      const res = await fetch(`${base}/graphengine.v1.EngineService/GetRun`, {
+      const res = await fetch(`${base}/buffaflow.v1.EngineService/GetRun`, {
         method: "POST",
         headers: { "content-type": "application/json", origin: "https://elsewhere.example" },
         body: "{}",

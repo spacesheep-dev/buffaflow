@@ -1,7 +1,7 @@
 // The engine's contract: every package builds against these types, and only the lead changes them.
 // A change here is a post in the build thread first (who it breaks, why), then one commit that fixes every user.
 //
-// Formats on the wire and on disk are proto3 JSON of proto/graphengine/v1/*.proto. These types mirror them.
+// Formats on the wire and on disk are proto3 JSON of proto/buffaflow/v1/*.proto. These types mirror them.
 // The core imports nothing from Cloudflare, Node or Spacesheep: a store, a timer, a lock and a host are handed in.
 
 // ---------- values ----------

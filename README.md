@@ -16,7 +16,7 @@ Spec: PROJ-51 engine spec page. Contract: `packages/core/src/contract.ts` (only 
 | `ui` | The runs inspector (timeline), the same locally and inside Spacesheep |
 | `bench`, `packages/core/test/fuzz` | Crash-at-every-write fuzzing, property tests, benchmarks |
 
-Formats are proto3 JSON of `proto/graphengine/v1/*.proto`. Test graphs live in `testdata/graphs`, their expected
+Formats are proto3 JSON of `proto/buffaflow/v1/*.proto`. Test graphs live in `testdata/graphs`, their expected
 journals in `testdata/golden`: a port of the core to another language passes when it writes the same journals.
 
 ## Telemetry (OpenTelemetry)

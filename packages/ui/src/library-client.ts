@@ -1,4 +1,4 @@
-// The library's calls (workflows, node types, settings) over Connect: LibraryService in proto/graphengine/v1/library.proto.
+// The library's calls (workflows, node types, settings) over Connect: LibraryService in proto/buffaflow/v1/library.proto.
 // The protos are the wire; the screens get the contract's types, converted here once with core's mappers.
 import { createClient } from "@connectrpc/connect";
 import { graphFromProto, nodeTypeFromProto, runStatusFromProto, timeFromProto, type NodeTypeInfo, type SettingsView, type WorkflowSummary } from "@graph-engine/core";

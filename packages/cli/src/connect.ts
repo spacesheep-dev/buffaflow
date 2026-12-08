@@ -1,4 +1,4 @@
-// LibraryService (proto/graphengine/v1/library.proto) over Connect, mounted beside EngineService in server.ts: the same
+// LibraryService (proto/buffaflow/v1/library.proto) over Connect, mounted beside EngineService in server.ts: the same
 // workflow folder, node types, checks and settings as the HTTP routes. Graphs and node types cross with core's mappers (wire.ts).
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type ConnectRouter, type Interceptor, type ServiceImpl } from "@connectrpc/connect";

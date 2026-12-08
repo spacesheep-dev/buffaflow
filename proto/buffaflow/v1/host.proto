@@ -2,13 +2,13 @@
 // node types. The host serves it with Connect; in Cloudflare the engine reaches it through a service binding.
 syntax = "proto3";
 
-package graphengine.v1;
+package buffaflow.v1;
 
 import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "graphengine/v1/common.proto";
-import "graphengine/v1/graph.proto";
+import "buffaflow/v1/common.proto";
+import "buffaflow/v1/graph.proto";
 
 service HostService {
   // Runs one node that isn't a flow node. Must be safe to call again with the same key: it is, after a crash or a

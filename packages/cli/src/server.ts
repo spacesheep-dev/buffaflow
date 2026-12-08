@@ -78,7 +78,7 @@ const MIME: Record<string, string> = {
 interface Serving {
   /** Open live views, by run. */
   watching: Map<string, number>;
-  /** The Connect services (proto/graphengine/v1): EngineService, and whatever opts.connectRoutes adds. */
+  /** The Connect services (proto/buffaflow/v1): EngineService, and whatever opts.connectRoutes adds. */
   connect: (req: IncomingMessage, res: ServerResponse) => void;
 }
 

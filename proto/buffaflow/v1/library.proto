@@ -2,11 +2,11 @@
 // by any host that keeps graphs. The Worker doesn't serve it: Spacesheep owns graphs there.
 syntax = "proto3";
 
-package graphengine.v1;
+package buffaflow.v1;
 
 import "google/protobuf/timestamp.proto";
-import "graphengine/v1/common.proto";
-import "graphengine/v1/graph.proto";
+import "buffaflow/v1/common.proto";
+import "buffaflow/v1/graph.proto";
 
 service LibraryService {
   // Every node type, flow types included.
