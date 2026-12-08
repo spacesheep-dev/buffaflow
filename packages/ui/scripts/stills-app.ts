@@ -160,10 +160,14 @@ for (const w of [1440, 390]) {
       await page.mouse.move(1, 1);
       await page.locator("buffaflow-app .gc-bar .btn", { hasText: /problem/ }).focus();
       await page.keyboard.press("Enter");
-      await page.locator("buffaflow-app .gc-pop .it").first().focus();
-      await page.keyboard.press("Enter");
-      await page.waitForTimeout(250);
-      await shot(page, `focus-graph-node-${tag}`);
+      await page.waitForTimeout(150);
+      // a workflow with no problems (the real engine's release) has no list to pick from: no still
+      if (await page.locator("buffaflow-app .gc-pop .it").count()) {
+        await page.locator("buffaflow-app .gc-pop .it").first().focus();
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(250);
+        await shot(page, `focus-graph-node-${tag}`);
+      }
     }
 
     if (!noStates) {
