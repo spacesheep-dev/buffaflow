@@ -1,11 +1,11 @@
 //! `buffaflow`: run graph workflows on this machine, from one binary. The command line follows the TS CLI's
-//! (packages/cli): `run`, `check`, `replay`, `export` and `dev`.
+//! (packages/cli): `run`, `resume`, `signal`, `cancel`, `ls`, `show`, `history`, `check`, `replay`, `export`, `dev`.
 use buffaflow::app::{graph_shape, App, Msg, Printing};
 use buffaflow::http;
-use buffaflow::print::brief;
+use buffaflow::print::{brief, run_summary, run_table, JournalPrinter};
 use buffaflow::replay::{parse_journal, replay};
 use buffaflow::sqlite::{self, SqliteStore};
-use buffaflow_core::{check_graph, parse_js, to_json, BlobRef, Error, Host, StartRequest, Store};
+use buffaflow_core::{check_graph, parse_js, to_json, BlobRef, Error, Host, ListRunsQuery, RunView, Signal, StartRequest, Store};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
@@ -15,6 +15,12 @@ use std::sync::mpsc::channel;
 const USAGE: &str = "buffaflow: run graph workflows on this machine
 
   run <graph.json> [--input x.json] --host http://…   run until it ends or waits
+  resume <run>                                        carry on a run (after a crash, or a wait that's due)
+  signal <run> <name> [payload]                       send an event or an answer, then carry on
+  cancel <run> [--reason text]                        stop a run
+  ls [--status failed,waiting] [--workflow id]        runs, failed first
+  show <run>                                          a run and each step's state
+  history <run>                                       its journal, one line per entry
   check <graph.json> [--host http://…]                a graph's problems, every one
   replay <run.jsonl>                                  rebuild a run from a journal and check it matches
   export <run> > run.jsonl                            a run's journal as a file
@@ -23,8 +29,9 @@ const USAGE: &str = "buffaflow: run graph workflows on this machine
 Every command takes --db <file> (default runs.sqlite, or $BUFFAFLOW_DB) and --json.
 --host is the host's URL (or $BUFFAFLOW_HOST): flow nodes run in here, every other node is sent there
 (HostService over Connect: RunStep, CancelJob, ListNodeTypes).
-run takes --scope, --workflow, --start-key and --wait <duration> (default 60s): how long to stay for a retry or
-a timer before leaving the run to dev. dev takes --workflows <folder> (default workflows) and --ui <folder>
+run takes --scope, --workflow and --start-key. run, resume and signal take --wait <duration> (default 60s): how long
+to stay for a retry or a timer before leaving the run to resume or dev. One process drives a run at a time: a
+command is refused while another process has work out on that run. dev takes --workflows <folder> (default workflows) and --ui <folder>
 (the runs UI's build, packages/ui/dist; or $BUFFAFLOW_UI).";
 
 /// A usage mistake: exit code 2.
@@ -145,18 +152,139 @@ fn cmd_run(args: &Args, color: bool) -> Result<i32, Failed> {
         println!("start key {:?} is {}'s already: not started again", args.flag("start-key").unwrap_or(""), started.run);
     }
     let view = app.settle(&started.run, max_wait)?;
+    Ok(report(&view, as_json))
+}
+
+/// How the run stands, and what to do next when it isn't over. The exit code: 1 for a failed run.
+fn report(view: &RunView, as_json: bool) -> i32 {
     let r = &view.index;
     if as_json {
-        println!("{}", to_json(&view));
+        println!("{}", to_json(view));
     } else if r.status == "waiting" || r.status == "running" {
         println!("\n{} is {}{}", r.run, r.status, r.summary.as_ref().map_or(String::new(), |s| format!(": {s}")));
         for wait in view.steps.iter().filter(|s| s.status == "waiting").filter_map(|s| s.waiting_on.as_ref()?.matching.as_ref()) {
             let wher = wait.get("where").map_or(String::new(), |w| format!(" '{}'", to_json(w)));
-            println!("  it waits on: {}{wher}  (POST /v1/runs/{}/signal while buffaflow dev runs)", wait["name"].as_str().unwrap_or(""), r.run);
+            println!("  send it:   buffaflow signal {} {}{wher}", r.run, wait["name"].as_str().unwrap_or(""));
         }
-        println!("  carry on:  keep buffaflow dev running");
+        println!("  carry on:  buffaflow resume {}   (or keep buffaflow dev running)", r.run);
     }
-    Ok((r.status == "failed") as i32)
+    (r.status == "failed") as i32
+}
+
+const TERMINAL: [&str; 3] = ["done", "failed", "cancelled"];
+
+fn open(args: &Args, color: bool) -> Result<App, Failed> {
+    let mut app = App::open(&args.db(), args.host())?;
+    app.color = color;
+    Ok(app)
+}
+fn get_run(app: &mut App, run: &str) -> Result<RunView, Failed> {
+    app.engine.get_run(run)?.ok_or_else(|| Failed::Other(format!("no run {run} here (runs file: {})", app.db)))
+}
+
+/// Wake or signal a run this process may drive, then follow it until it settles.
+fn carry_on(app: &mut App, args: &Args, run: &str, act: impl FnOnce(&mut App) -> Result<(), Error>) -> Result<i32, Failed> {
+    get_run(app, run)?;
+    let as_json = args.on("json");
+    if !as_json && !args.on("quiet") {
+        app.printing = Printing::Run(run.to_string());
+    }
+    app.own(run)?;
+    act(app)?;
+    let view = app.settle(run, wait_ms(args)?)?;
+    Ok(report(&view, as_json))
+}
+
+fn cmd_resume(args: &Args, color: bool) -> Result<i32, Failed> {
+    let run = args.need(0, "the run: buffaflow resume <run>")?;
+    let mut app = open(args, color)?;
+    let view = get_run(&mut app, run)?;
+    let r = &view.index;
+    if TERMINAL.contains(&r.status.as_str()) {
+        println!("{run} is {} already: nothing to resume", r.status);
+        return Ok((r.status == "failed") as i32);
+    }
+    if !args.on("json") {
+        println!("{}  resuming {run}: {}, {} steps done", buffaflow::util::clock_time(buffaflow::util::now_ms()), r.status, r.steps);
+    }
+    carry_on(&mut app, args, run, |app| app.engine.wake(run))
+}
+
+fn cmd_signal(args: &Args, color: bool) -> Result<i32, Failed> {
+    const HOW: &str = "buffaflow signal <run> <name> [payload]";
+    let run = args.need(0, &format!("the run: {HOW}"))?;
+    let name = args.need(1, &format!("the signal's name: {HOW}"))?;
+    let payload = args.positional.get(2).map(|p| json_arg(p, "payload")).transpose()?;
+    let id = args.flag("id").map(String::from).unwrap_or_else(|| format!("sig_{}", buffaflow::util::ulid(buffaflow::util::now_ms())));
+    let mut app = open(args, color)?;
+    carry_on(&mut app, args, run, |app| app.engine.signal(run, Signal { id, name: name.to_string(), payload }))
+}
+
+fn cmd_cancel(args: &Args, color: bool) -> Result<i32, Failed> {
+    let run = args.need(0, "the run: buffaflow cancel <run>")?;
+    let mut app = open(args, color)?;
+    let before = get_run(&mut app, run)?;
+    let as_json = args.on("json");
+    if !as_json {
+        app.printing = Printing::Run(run.to_string());
+    }
+    app.own(run)?;
+    app.engine.cancel(run, args.flag("reason").unwrap_or("cancelled from the command line"))?;
+    let view = app.settle(run, 0.0)?;
+    if as_json {
+        println!("{}", to_json(&view));
+    } else if TERMINAL.contains(&before.index.status.as_str()) {
+        println!("{run} was {} already: nothing to cancel", before.index.status);
+    }
+    Ok(0)
+}
+
+fn cmd_ls(args: &Args) -> Result<i32, Failed> {
+    let app = open(args, false)?;
+    let limit = match args.flag("limit") {
+        None => 50.0,
+        Some(l) => l.parse::<f64>().ok().filter(|l| *l >= 1.0 && l.fract() == 0.0).ok_or_else(|| Usage(format!("--limit {l} isn't a count")))?,
+    };
+    let q = ListRunsQuery {
+        failed_first: true,
+        limit: Some(limit),
+        status: args.flag("status").map(|s| s.split(',').map(String::from).collect()),
+        workflow: args.flag("workflow").map(String::from),
+        ..Default::default()
+    };
+    let runs = app.engine.list_runs(&q)?.runs;
+    println!("{}", if args.on("json") { to_json(&runs) } else { run_table(&runs, buffaflow::util::now_ms()) });
+    Ok(0)
+}
+
+fn cmd_show(args: &Args) -> Result<i32, Failed> {
+    let run = args.need(0, "the run: buffaflow show <run>")?;
+    let mut app = open(args, false)?;
+    let view = get_run(&mut app, run)?;
+    println!("{}", if args.on("json") { to_json(&view) } else { run_summary(&view) });
+    Ok(0)
+}
+
+fn cmd_history(args: &Args, color: bool) -> Result<i32, Failed> {
+    let run = args.need(0, "the run: buffaflow history <run>")?;
+    let mut app = open(args, color)?;
+    get_run(&mut app, run)?;
+    let mut printer = JournalPrinter::new(color);
+    let mut after = 0;
+    loop {
+        let page = app.engine.list_run_events(run, after, Some(500))?;
+        let Some(last) = page.last() else { break };
+        after = last.seq;
+        for e in &page {
+            let line = e.line();
+            if args.on("json") {
+                println!("{line}");
+            } else if let Some(text) = parse_js(&line).ok().and_then(|v| printer.line(&v)) {
+                println!("{text}");
+            }
+        }
+    }
+    Ok(0)
 }
 
 fn cmd_check(args: &Args) -> Result<i32, Failed> {
@@ -279,6 +407,12 @@ fn main() {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() && !args.on("no-color");
     let done = match command {
         "run" => cmd_run(&args, color),
+        "resume" => cmd_resume(&args, color),
+        "signal" => cmd_signal(&args, color),
+        "cancel" => cmd_cancel(&args, color),
+        "ls" => cmd_ls(&args),
+        "show" => cmd_show(&args),
+        "history" => cmd_history(&args, color),
         "check" => cmd_check(&args),
         "replay" => cmd_replay(&args),
         "export" => cmd_export(&args),

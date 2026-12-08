@@ -110,3 +110,58 @@ impl JournalPrinter {
         })
     }
 }
+
+/// Rows as columns, each as wide as its longest cell.
+pub fn table(rows: &[Vec<String>]) -> String {
+    let cols = rows.first().map_or(0, Vec::len);
+    let widths: Vec<usize> = (0..cols).map(|i| rows.iter().map(|r| r.get(i).map_or(0, |c| c.chars().count())).max().unwrap_or(0)).collect();
+    let line = |r: &Vec<String>| {
+        let cells: Vec<String> = r.iter().enumerate().map(|(i, c)| if i + 1 == r.len() { c.clone() } else { format!("{c}{}", " ".repeat(widths[i].saturating_sub(c.chars().count()))) }).collect();
+        cells.join("  ").trim_end().to_string()
+    };
+    rows.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// `ls`: one row per run.
+pub fn run_table(rows: &[buffaflow_core::RunIndexRow], now: f64) -> String {
+    if rows.is_empty() {
+        return "no runs yet: buffaflow run <graph.json>".into();
+    }
+    let mut out = vec![["RUN", "STATUS", "WORKFLOW", "STEPS", "STARTED", "TOOK", "SUMMARY"].map(String::from).to_vec()];
+    for r in rows {
+        let workflow = if r.workflow.is_empty() { "-".to_string() } else { r.workflow.clone() };
+        out.push(vec![r.run.clone(), r.status.clone(), workflow, r.steps.to_string(), clock_time(r.started_at), format_duration(r.ended_at.unwrap_or(now) - r.started_at), r.summary.clone().unwrap_or_default()]);
+    }
+    table(&out)
+}
+
+/// `show`: the run, then one row per step.
+pub fn run_summary(view: &buffaflow_core::RunView) -> String {
+    let r = &view.index;
+    let or_dash = |s: &String| if s.is_empty() { "-".to_string() } else { s.clone() };
+    let ended = r.ended_at.map_or(String::new(), |e| format!(", ended {} ({})", clock_time(e), format_duration(e - r.started_at)));
+    let mut lines = vec![
+        format!("{}  {}{}", r.run, r.status, r.summary.as_ref().filter(|s| !s.is_empty()).map_or(String::new(), |s| format!(": {s}"))),
+        format!("workflow {}, graph {}, scope {}", or_dash(&r.workflow), or_dash(&r.graph_version), r.scope),
+        format!("started {}{ended}, {} journal entries", clock_time(r.started_at), view.last_seq),
+        format!("input {}", brief(&view.input, 100)),
+    ];
+    if let Some(outputs) = &view.outputs {
+        lines.push(format!("outputs {}", brief(&Value::Object(outputs.clone()), 100)));
+    }
+    lines.push(String::new());
+    let mut rows = vec![["STEP", "NODE", "STATUS", "ATTEMPTS", "TOOK", "DETAIL"].map(String::from).to_vec()];
+    for s in &view.steps {
+        let took = match (s.started_at, s.ended_at) {
+            (Some(a), Some(b)) => format_duration(b - a),
+            _ => String::new(),
+        };
+        let detail = s.error.clone().unwrap_or_else(|| {
+            let wait = s.waiting_on.as_ref().and_then(|w| serde_json::to_value(w).ok());
+            wait.map_or(String::new(), |w| format!("waits on {}", describe_wait(&w, s.deadline.flatten())))
+        });
+        rows.push(vec![s.step.clone(), s.node.clone(), s.status.clone(), if s.attempts > 0 { s.attempts.to_string() } else { String::new() }, took, detail]);
+    }
+    lines.push(table(&rows));
+    lines.join("\n")
+}
