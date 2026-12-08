@@ -9,6 +9,7 @@ import { stateClass } from "../model.ts";
 import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History } from "./edit.ts";
 import { missingPlaces, type Room } from "./layout.ts";
 import { boxes, buildView, hasState, moveView, NODE_W, STATE, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
+import { EffectMark } from "./effect.tsx";
 import { Inspector, type Selected } from "./panel.tsx";
 
 export type GraphMode = "view" | "edit" | "run";
@@ -695,7 +696,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
     const hit = all.filter((t) => !q || t.name.toLowerCase().includes(q) || typeTitle(t.name).toLowerCase().includes(q));
     const groups = new Map<string, NodeTypeInfo[]>();
     for (const t of hit) {
-      const g = t.kind === "flow" ? "Flow" : t.name.includes(".") ? t.name.split(".")[0]! : "Other";
+      const g = t.group ?? (t.kind === "flow" ? "Flow" : t.name.includes(".") ? t.name.split(".")[0]! : "Other");
       groups.set(g, [...(groups.get(g) ?? []), t]);
     }
     return [...groups];
@@ -809,6 +810,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
                   <button key={t.name} class={`it k-${t.kind}`} onClick={() => add(t)}>
                     <i class="gn-k" />
                     {typeTitle(t.name)}
+                    <EffectMark t={t} />
                     <span class="mono">{t.name}</span>
                   </button>
                 ))}
@@ -868,6 +870,12 @@ export function GraphCanvas(p: GraphCanvasProps) {
           </svg>
           value
         </span>
+        {view.nodes.some((n) => n.effect === "changes") && (
+          <span>
+            <EffectMark t={{ effect: "changes" }} />
+            changes things
+          </span>
+        )}
       </div>
       <div class="gc-zoom">
         <button class="btn" onClick={() => zoomBy(0.8)} aria-label="Zoom out">
@@ -972,6 +980,8 @@ const textWidth = (text: string, px: number, mono = false) => {
 /** Room for a port's name (.gp is at most 60% of the node, less its padding) and for a header's title and id. */
 const PORT_ROOM = NODE_W * 0.6 - 11;
 const HEAD_ROOM = NODE_W - 4 - 18 - 16 - 7; // borders, padding, a run's dot and its gap, the gap before the tag
+/** The header's mark for a type that changes things (.fx) and the gap before it. */
+const FX_ROOM = 16 + 7;
 
 /**
  * The word in a node's header, as the design's graph has it: "event" for a trigger, the flow's own name ("for each"),
@@ -1003,8 +1013,9 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
   // the kind stays whole and the title gives way first; only a kind too long for its own cap (.gn-id) is cut too
   const tag = kindTag(n);
   const tagW = textWidth(tag, 10.5, true);
-  const cut = textWidth(n.title, 14) + tagW > HEAD_ROOM ? "cut" : undefined;
-  const tagCut = tagW > HEAD_ROOM * 0.55;
+  const room = HEAD_ROOM - (n.effect === "changes" ? FX_ROOM : 0);
+  const cut = textWidth(n.title, 14) + tagW > room ? "cut" : undefined;
+  const tagCut = tagW > room * 0.55;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
   return (
     <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text ?? (n.kind === "state" ? undefined : `${n.id} · ${n.type}`)}>
@@ -1012,6 +1023,7 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
         {status && <span class="dot" />}
         <b class={cut}>{n.title}</b>
         {tag && <span class={tagCut ? "gn-id cut" : "gn-id"}>{tag}</span>}
+        <EffectMark t={n} />
       </div>
       {n.ins.map(port)}
       {n.outs.map(port)}

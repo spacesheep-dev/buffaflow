@@ -2,6 +2,7 @@
 // telemetry, as the host runs with them).
 import type { NodeKind, NodeTypeInfo, PortSpec, SettingsView } from "@buffaflow/core";
 import { useMemo, useState } from "preact/hooks";
+import { EffectMark } from "./graph/effect.tsx";
 import { Page, Pending, SkelRows, Stale, useLoad, type Loaded } from "./library.tsx";
 import type { PageProps } from "./workflows.tsx";
 
@@ -14,6 +15,26 @@ const KIND_SAYS: Record<NodeKind, string> = {
   value: "Give a value, no side effects",
   flow: "Built into the engine",
 };
+
+/**
+ * The page's sections: each integration a type says it belongs to (NodeTypeInfo.group, A to Z), then the kinds, for
+ * the types with no group. A section's key is "g:<group>" or the kind.
+ */
+type Section = { key: string; label: string; says?: string; has: (t: NodeTypeInfo) => boolean };
+function sectionsOf(all: NodeTypeInfo[]): Section[] {
+  const groups = [...new Set(all.flatMap((t) => (t.group ? [t.group] : [])))].sort((a, b) => a.localeCompare(b));
+  return [
+    ...groups.map((g): Section => ({ key: `g:${g}`, label: g, says: `Node types for ${g}`, has: (t) => t.group === g })),
+    ...KINDS.map((k): Section => ({ key: k, label: KIND_WORD[k], says: KIND_SAYS[k], has: (t) => !t.group && t.kind === k })),
+  ].filter((x) => all.some(x.has));
+}
+
+/** "Changes things", "Reads only" or "–", with the mark the canvas puts on a type that changes things. */
+function Effect({ t }: { t: NodeTypeInfo }) {
+  if (t.effect === "changes") return <EffectMark t={t} words="Changes things" />;
+  if (t.effect === "reads") return <span class="ty-reads">Reads only</span>;
+  return <>–</>;
+}
 
 /** A port as the design writes it: a triangle for an execution port, a dot for a data port. */
 function Ports({ ports }: { ports: PortSpec[] }) {
@@ -80,13 +101,16 @@ function useUsedIn(client: PageProps["client"]): Loaded<Record<string, string[]>
 export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
   const load = p.types;
   const used = useUsedIn(p.client).data;
-  const [kind, setKind] = useState<NodeKind | "all">("all");
+  const [pick, setPick] = useState<string>("all");
   const all = load.data ?? [];
   const kinds = KINDS.filter((k) => all.some((t) => t.kind === k));
+  const sections = useMemo(() => sectionsOf(all), [all]);
+  const on = sections.find((x) => x.key === pick);
   const shown = useMemo(
-    () => all.filter((t) => kind === "all" || t.kind === kind).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.name.localeCompare(b.name)),
-    [all, kind],
+    () => (on ? [on] : sections).map((x) => ({ ...x, types: all.filter(x.has).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.name.localeCompare(b.name)) })),
+    [all, sections, on],
   );
+  const changes = all.some((t) => t.effect === "changes");
   const count = (k: NodeKind) => all.filter((t) => t.kind === k).length;
   const meta = kinds.map((k) => `${count(k)} ${count(k) === 1 || k === "flow" ? KIND_ONE[k] : KIND_WORD[k].toLowerCase()}`).join(", ");
 
@@ -112,11 +136,17 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
           <>
             <div class="ap-tools">
               <ul class="k-chips" aria-label="Show">
-                {(["all", ...kinds] as const).map((k) => (
-                  <li key={k}>
-                    <button type="button" class="k-chip" aria-pressed={kind === k} onClick={() => setKind(k)} title={k === "all" ? undefined : KIND_SAYS[k]}>
-                      {k === "all" ? "All" : KIND_WORD[k]}
-                      <span class="ap-n">{k === "all" ? all.length : count(k)}</span>
+                <li>
+                  <button type="button" class="k-chip" aria-pressed={!on} onClick={() => setPick("all")}>
+                    All
+                    <span class="ap-n">{all.length}</span>
+                  </button>
+                </li>
+                {sections.map((x) => (
+                  <li key={x.key}>
+                    <button type="button" class="k-chip" aria-pressed={on?.key === x.key} onClick={() => setPick(x.key)} title={x.says}>
+                      {x.label}
+                      <span class="ap-n">{all.filter(x.has).length}</span>
                     </button>
                   </li>
                 ))}
@@ -131,6 +161,7 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
                   data port
                 </span>
                 <span>* required</span>
+                {changes && <EffectMark t={{ effect: "changes" }} words="changes things outside the run" />}
               </p>
             </div>
             <div class="ink ty-list">
@@ -142,38 +173,51 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
                     <th>Inputs</th>
                     <th>Outputs</th>
                     <th>Waits or times out</th>
+                    <th>When it runs</th>
                     <th>Used in</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {shown.map((t) => {
-                    const waits = waitsWord(t);
-                    const uses = used?.[t.name];
-                    return (
-                      <tr key={t.name}>
-                        <td>
-                          <span class="mono" title={t.title}>
-                            {t.name}
-                          </span>
-                          {t.version && <span class="ty-v mono"> v{t.version}</span>}
-                        </td>
-                        <td data-label="Kind">{t.kind}</td>
-                        <td data-label="Inputs" class={t.inputs.length ? undefined : "ty-empty"}>
-                          <Ports ports={t.inputs} />
-                        </td>
-                        <td data-label="Outputs" class={t.outputs.length ? undefined : "ty-empty"}>
-                          <Ports ports={t.outputs} />
-                        </td>
-                        <td data-label="Waits or times out" class={waits ? undefined : "ty-empty"}>
-                          {waits || "–"}
-                        </td>
-                        <td data-label="Used in" class={uses?.length ? undefined : "ty-empty"}>
-                          {uses?.length ? <UsedIn names={uses} /> : used ? <span class="ty-none">none</span> : "–"}
-                        </td>
+                {shown.map((x) => (
+                  <tbody key={x.key}>
+                    {shown.length > 1 && (
+                      <tr class="ty-sec">
+                        <th colSpan={7} scope="colgroup">
+                          {x.label}
+                        </th>
                       </tr>
-                    );
-                  })}
-                </tbody>
+                    )}
+                    {x.types.map((t) => {
+                      const waits = waitsWord(t);
+                      const uses = used?.[t.name];
+                      return (
+                        <tr key={t.name}>
+                          <td>
+                            <span class="mono" title={t.title}>
+                              {t.name}
+                            </span>
+                            {t.version && <span class="ty-v mono"> v{t.version}</span>}
+                          </td>
+                          <td data-label="Kind">{t.kind}</td>
+                          <td data-label="Inputs" class={t.inputs.length ? undefined : "ty-empty"}>
+                            <Ports ports={t.inputs} />
+                          </td>
+                          <td data-label="Outputs" class={t.outputs.length ? undefined : "ty-empty"}>
+                            <Ports ports={t.outputs} />
+                          </td>
+                          <td data-label="Waits or times out" class={waits ? undefined : "ty-empty"}>
+                            {waits || "–"}
+                          </td>
+                          <td data-label="When it runs" class={t.effect ? undefined : "ty-empty"}>
+                            <Effect t={t} />
+                          </td>
+                          <td data-label="Used in" class={uses?.length ? undefined : "ty-empty"}>
+                            {uses?.length ? <UsedIn names={uses} /> : used ? <span class="ty-none">none</span> : "–"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                ))}
               </table>
             </div>
           </>

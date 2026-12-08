@@ -2,6 +2,7 @@
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
 import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json } from "@buffaflow/core";
 import { useState } from "preact/hooks";
+import { EffectMark, effectSays } from "./effect.tsx";
 import { parseValue, patchNode, patchWire, removeNode, removeWire, renameNode, setValue, showValue } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
@@ -73,6 +74,12 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
         </button>
       </h2>
       <div class="mono faint">{node.type}{v.known ? "" : " · unknown type"}</div>
+      {info?.contained && v.kind === "event" && <p class="fx-line">Runs started by this event are contained</p>}
+      {info?.effect && v.kind !== "flow" && (
+        <p class={`fx-line${info.effect === "changes" ? " changes" : ""}`}>
+          {info.effect === "changes" ? <EffectMark t={info} words={effectSays(info)} /> : effectSays(info)}
+        </p>
+      )}
       <Problems list={mine} />
       <div class="two">
         <label>

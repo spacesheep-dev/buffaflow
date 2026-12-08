@@ -33,6 +33,7 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
             id: w.id,
             nodes: w.graph.nodes.length,
             updatedAt: timeToProto(w.updatedAt),
+            runsAs: w.runsAs ?? "",
             ...(last ? { lastRun: { run: last.run, status: runStatusToProto(last.status), startedAt: timeToProto(last.startedAt) } } : {}),
           };
         }),
@@ -43,7 +44,7 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       const w = flags.has("empty") ? undefined : library.find((x) => x.id === req.id);
       if (!w) throw new ConnectError(`no workflow ${req.id}`, Code.NotFound);
       if (flags.has("fail-run")) throw new ConnectError(`reading ${req.id}.json: unexpected end of JSON (mock)`, Code.Internal);
-      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt) });
+      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt), runsAs: w.runsAs ?? "" });
     },
     saveWorkflow: (req, ctx) => {
       const flags = gate(ctx.values.get(FLAGS));

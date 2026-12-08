@@ -83,6 +83,8 @@ export interface WorkflowDetail {
   id: string;
   graph: Graph;
   updatedAt: number;
+  /** Who its runs run as: a display name. Unset: not said. */
+  runsAs?: string;
 }
 
 export class Client {
@@ -168,7 +170,8 @@ export class Client {
   /** Save a workflow's graph (the editor). The server's problems come back; the saved graph is cached as the workflow. */
   async saveWorkflow(id: string, graph: Graph): Promise<GraphProblem[]> {
     const r = await this.library.saveWorkflow(id, graph);
-    this.cache.set(`workflow:${id}`, { id, graph, updatedAt: r.updatedAt } satisfies WorkflowDetail);
+    const runsAs = (this.cache.get(`workflow:${id}`) as WorkflowDetail | undefined)?.runsAs;
+    this.cache.set(`workflow:${id}`, { id, graph, updatedAt: r.updatedAt, ...(runsAs ? { runsAs } : {}) } satisfies WorkflowDetail);
     return r.problems;
   }
 

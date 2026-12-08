@@ -446,9 +446,10 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
 });
 
 await libCheck("Node types lists the engine's catalogue, flow types included", async () => {
+  // one row per type; the section rows (an integration, a kind) are .ty-sec
   const types = (await eng.nodeTypes()) ?? [];
   await go("#/node-types");
-  await until(`${types.length} rows`, async () => (await count(".ty-list tbody tr")) === types.length);
+  await until(`${types.length} rows`, async () => (await count(".ty-list tbody tr:not(.ty-sec)")) === types.length);
   if (!(await text(".ty-list")).includes("flow.for_each")) throw new Error("no flow.for_each");
 });
 

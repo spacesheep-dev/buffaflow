@@ -35,6 +35,7 @@ export function libraryOverConnect(base: string): LibraryCalls {
         (await lib.listWorkflows({})).workflows.map((w) => {
           const s: WorkflowSummary = { id: w.id, nodes: w.nodes, updatedAt: w.updatedAt ? timeFromProto(w.updatedAt) : 0 };
           if (w.name) s.name = w.name;
+          if (w.runsAs) s.runsAs = w.runsAs;
           if (w.lastRun) s.lastRun = { run: w.lastRun.run, status: runStatusFromProto(w.lastRun.status), startedAt: w.lastRun.startedAt ? timeFromProto(w.lastRun.startedAt) : 0 };
           return s;
         }),
@@ -42,7 +43,7 @@ export function libraryOverConnect(base: string): LibraryCalls {
     getWorkflow: (id) =>
       call("GetWorkflow", async () => {
         const r = await lib.getWorkflow({ id });
-        return { id: r.id, graph: graphFromProto(r.graph), updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : 0 };
+        return { id: r.id, graph: graphFromProto(r.graph), updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : 0, ...(r.runsAs ? { runsAs: r.runsAs } : {}) };
       }),
     saveWorkflow: (id, graph) =>
       call("SaveWorkflow", async () => {

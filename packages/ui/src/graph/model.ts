@@ -36,6 +36,9 @@ export interface VNode {
   kind: NodeKind | "state";
   flow: string | undefined;
   known: boolean;
+  /** Its type's NodeTypeInfo.effect and .group: the header marks a type that changes things. */
+  effect: NodeTypeInfo["effect"];
+  group: string | undefined;
   title: string;
   x: number;
   y: number;
@@ -172,8 +175,9 @@ function place(n: VNode): void {
 /** A node's box and ports, at 0,0: what the layout needs before anything has a place. */
 export function nodeBox(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean, ix?: GraphIndex): VNode {
   const { ins, outs, kind, known } = nodePorts(node, graph, lookup, edit, ix);
+  const info = known && kind !== "flow" ? lookup(node.type) : undefined;
   const v: VNode = {
-    id: node.id, node, type: node.type, kind, flow: FLOW_PORTS[node.type]?.kind, known,
+    id: node.id, node, type: node.type, kind, flow: FLOW_PORTS[node.type]?.kind, known, effect: info?.effect, group: info?.group,
     title: node.label || typeTitle(node.type), x: 0, y: 0, w: NODE_W, h: 0, ins, outs,
   };
   place(v);
@@ -192,7 +196,7 @@ function stateBox(graph: Graph): VNode {
     if (w?.to?.node === STATE && !ins.some((x) => x.name === w.to.port)) ins.push(p(w.to.port, "in", undefined));
     if (w?.from?.node === STATE && !outs.some((x) => x.name === w.from.port)) outs.push(p(w.from.port, "out", undefined));
   }
-  const v: VNode = { id: STATE, node: undefined, type: "state", kind: "state", flow: undefined, known: true, title: "State", x: 0, y: 0, w: NODE_W, h: 0, ins, outs };
+  const v: VNode = { id: STATE, node: undefined, type: "state", kind: "state", flow: undefined, known: true, effect: undefined, group: undefined, title: "State", x: 0, y: 0, w: NODE_W, h: 0, ins, outs };
   place(v);
   return v;
 }
