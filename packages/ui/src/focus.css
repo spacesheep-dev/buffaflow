@@ -35,7 +35,8 @@
 /* the standalone app's own bar: the buffalo and the word (inside Spacesheep, its chrome stands here instead) */
 .bf-bar { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line-soft); background: var(--brand-surface); }
 .bf-mark { display: inline-flex; align-items: center; gap: 10px; }
-.bf-mark img { width: 28px; height: 28px; image-rendering: pixelated; }
+/* The buffalo is 13 x 14 art pixels: 2 px each keeps every edge on a whole pixel. */
+.bf-mark img { width: 26px; height: 28px; flex: none; image-rendering: pixelated; }
 .bf-word { font: 800 18px/1 var(--font-body); letter-spacing: -0.02em; color: var(--brand-ink); }
 .bf-crumb { color: var(--brand-muted); font-size: 15px; }
 
