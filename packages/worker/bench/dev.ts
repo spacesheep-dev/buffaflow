@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { forEach, linear, list, median, once as timed, sleep } from "./runs.ts";
 
 const arg = (name: string, d: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -22,21 +23,6 @@ const engine = arg("engine", "ts");
 const reps = Number(arg("reps", "5"));
 const cold = Number(arg("cold", "0"));
 
-const wire = (from: string, port: string, to: string) => ({ from: { node: from, port }, to: { node: to, port: "run" } });
-const linear = (n: number) => ({
-  version: "v1",
-  nodes: [{ id: "ev", type: "bench.start" }, ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "bench.step" }))],
-  wires: Array.from({ length: n }, (_, i) => wire(i ? `s${i - 1}` : "ev", "then", `s${i}`)),
-});
-const forEach = (n: number, concurrency: number, step = "bench.step") => ({
-  version: "v1",
-  nodes: [
-    { id: "ev", type: "bench.start" },
-    { id: "each", type: "flow.for_each", values: { items: Array.from({ length: n }, (_, i) => i), concurrency } },
-    { id: "s", type: step },
-  ],
-  wires: [wire("ev", "then", "each"), wire("each", "each", "s")],
-});
 const SCENARIOS = [
   { name: "linear 1,000", graph: linear(1000) },
   { name: "for_each 10,000, concurrency 20", graph: forEach(10_000, 20) },
@@ -51,7 +37,6 @@ const freePort = () =>
       s.close(() => resolve(port));
     });
   });
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Dev {
   base: string;
@@ -91,22 +76,8 @@ async function startDev(): Promise<Dev> {
   };
 }
 
-async function once(base: string, scope: string, graph: unknown): Promise<number> {
-  const t0 = performance.now();
-  const res = await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, workflow: "bench", graph, input: {} }) });
-  if (!res.ok) throw new Error(`start: ${res.status} ${await res.text()}`);
-  const { run } = (await res.json()) as { run: string };
-  for (;;) {
-    const v = (await (await fetch(`${base}/v1/runs/${run}`)).json()) as { index?: { status?: string } };
-    const status = v.index?.status;
-    if (status === "done") return performance.now() - t0;
-    if (status === "failed" || status === "cancelled") throw new Error(`run ${run} ${status}`);
-    await sleep(10);
-  }
-}
+const once = async (base: string, scope: string, graph: unknown) => (await timed(base, scope, graph)).ms;
 
-const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
-const list = (xs: number[]) => xs.map((x) => x.toFixed(0)).join(", ");
 
 if (cold > 0) {
   const ready: number[] = [];

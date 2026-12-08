@@ -66,6 +66,11 @@ class_name = "IndexObject"
 name = "LIMITER"
 class_name = "LimiterObject"
 
+# Migrations aren't inherited by an env either: a deploy (bench/cloud.sh) needs them to make the objects' classes.
+[[env.wasm.migrations]]
+tag = "v1"
+new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
+
 [env.wasm.vars]
 LIMITS = '{"*": {"concurrent": 20}, "bench.capped": {"concurrent": 4}}'
 RESUME_AFTER_MS = "10000"

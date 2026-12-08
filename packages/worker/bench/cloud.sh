@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# The bench on Cloudflare itself: both engines deployed as workers.dev Workers, measured, then deleted.
+#   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
+#   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
+# 1. Deploys buffaflow-bench-ts and buffaflow-bench-wasm (bench/wrangler.toml with workers_dev on, no routes, the test
+#    clock off), each binding only itself.
+# 2. Cold start, 5 reps, ts and wasm in turn: a new deploy (a new BENCH_REV, so a new version and a new isolate), then
+#    bench/cloud.ts in a new process: the first POST /v1/runs to its first byte, that 10-step run, the same chain warm.
+#    A rep whose first answer came from the old deploy is shown and left out of the medians.
+# 3. For each 10,000 (concurrency 20): one warm-up each, then 3 reps, ts and wasm in turn.
+# 4. Always (trap on EXIT, so a failure or ^C too): deletes both Workers, then lists the account's Workers and Durable
+#    Object namespaces and says whether anything of either is still there.
+# Prints results only: wrangler's own output goes to a temp log, shown only when a step fails. The token is never
+# printed: it's exported for wrangler, and curl reads it from a pipe (printf is a builtin, so it isn't in ps either).
+set -uo pipefail
+set +x
+cd "$(dirname "$0")/.."
+[ -n "${BUFFAFLOW_CLOUDFLARE:-}" ] || { echo "BUFFAFLOW_CLOUDFLARE isn't set"; exit 1; }
+export CLOUDFLARE_API_TOKEN="$BUFFAFLOW_CLOUDFLARE"
+unset BUFFAFLOW_CLOUDFLARE
+
+NAMES=(buffaflow-bench-ts buffaflow-bench-wasm)
+W="$PWD/node_modules/.bin/wrangler"
+CFG="bench/.cloud.toml"            # beside bench/wrangler.toml, so its main paths resolve the same
+TMP="$(mktemp -d)" LOG="$TMP/wrangler.log" RES="$TMP/results.jsonl"
+COMMIT="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ../../crates || echo '+changes')"
+
+api() { # api METHOD PATH: Cloudflare's API with the token from a pipe
+  printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -sS -K - -X "$1" "https://api.cloudflare.com/client/v4$2"
+}
+fail() { echo "FAILED: $1"; echo "--- last of wrangler's log:"; tail -25 "$LOG"; exit 1; }
+
+cleanup() {
+  set +e
+  rm -f "$CFG"
+  [ "$DEPLOYING" = 1 ] || { rm -rf "$TMP"; return; }   # nothing was sent to Cloudflare
+  echo; echo "== Clean-up"
+  # From an empty folder, so no wrangler.toml there can name another Worker.
+  for n in "${NAMES[@]}"; do
+    if (cd "$TMP" && "$W" delete "$n" --force >>"$LOG" 2>&1); then echo "deleted $n"; else echo "delete $n: wrangler refused (it may never have been made)"; fi
+  done
+  if [ -n "${ACCOUNT:-}" ]; then
+    left=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r '.result[]?.id' | grep -Fx -e "${NAMES[0]}" -e "${NAMES[1]}")
+    echo "Workers still there: ${left:-none}"
+    ns=$(api GET "/accounts/$ACCOUNT/workers/durable_objects/namespaces?per_page=1000" | jq -r --arg a "${NAMES[0]}" --arg b "${NAMES[1]}" '.result[]? | select(.script == $a or .script == $b) | "\(.id) \(.script) \(.class)"')
+    echo "Durable Object namespaces still there: ${ns:-none}"
+    [ -z "$left$ns" ] || { echo "--- last of wrangler's log:"; tail -15 "$LOG"; }
+  else
+    echo "No account id, so the check couldn't run: look for ${NAMES[*]} in the dashboard."
+  fi
+  rm -rf "$TMP"
+}
+DEPLOYING=0
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# The account: the token's only one, unless CLOUDFLARE_ACCOUNT_ID says.
+ACCOUNT="${CLOUDFLARE_ACCOUNT_ID:-}"
+if [ -z "$ACCOUNT" ]; then
+  accts=$(api GET "/accounts?per_page=50" | jq -r '.result[]?.id')
+  [ "$(printf '%s\n' "$accts" | grep -c .)" = 1 ] || { ACCOUNT=""; echo "The token sees $(printf '%s\n' "$accts" | grep -c .) accounts: set CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+  ACCOUNT="$accts"
+fi
+export CLOUDFLARE_ACCOUNT_ID="$ACCOUNT"
+
+# Both Workers must be new: never deploy over one that's there already.
+there=$(api GET "/accounts/$ACCOUNT/workers/scripts" | jq -r '.result[]?.id' | grep -Fx -e "${NAMES[0]}" -e "${NAMES[1]}")
+[ -z "$there" ] || { echo "Already on the account, so not touching them: $there"; exit 1; }
+
+(cd ../.. && pnpm -s wasm) >>"$LOG" 2>&1 || fail "pnpm wasm"
+# workers_dev on at the top and in [env.wasm] (after each `main =`), the test clock off, the TS Worker renamed.
+awk '/ALLOW_TEST_CLOCK/ { next } { gsub(/"buffaflow-bench"/, "\"buffaflow-bench-ts\""); print } /^main = / { print "workers_dev = true" }' \
+  bench/wrangler.toml > "$CFG"
+grep -q '"buffaflow-bench-wasm"' "$CFG" && [ "$(grep -c '^workers_dev = true' "$CFG")" = 2 ] && ! grep -q '"buffaflow-bench"' "$CFG" || fail "making $CFG"
+
+URL_ts="" URL_wasm=""   # macOS's bash 3.2: no associative arrays
+url() { if [ "$1" = ts ]; then echo "$URL_ts"; else echo "$URL_wasm"; fi; }
+deploy() { # deploy ts|wasm REV
+  local out s u
+  if [ "$1" = wasm ]; then out=$("$W" deploy -c "$CFG" --env wasm --var "BENCH_REV:$2" 2>&1); s=$?
+  else out=$("$W" deploy -c "$CFG" --var "BENCH_REV:$2" 2>&1); s=$?; fi
+  printf '%s\n' "$out" >>"$LOG"
+  [ $s = 0 ] || fail "deploy $1"
+  u=$(printf '%s\n' "$out" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | head -1)
+  [ -n "$u" ] || fail "no workers.dev URL for $1"
+  if [ "$1" = ts ]; then URL_ts=$u; else URL_wasm=$u; fi
+}
+
+echo "Buffaflow bench on Cloudflare, from $COMMIT, $(date -u +%Y-%m-%dT%H:%MZ)"
+DEPLOYING=1
+for e in ts wasm; do deploy $e "$e-0"; done
+for e in ts wasm; do # a new workers.dev name can take a minute to answer
+  for i in $(seq 120); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$(url $e)/")" = 404 ] && break; sleep 2; done
+done
+echo "Deployed: $URL_ts $URL_wasm"
+
+for rep in 1 2 3 4 5; do
+  for e in ts wasm; do
+    deploy $e "$e-$rep"; sleep 5
+    node bench/cloud.ts cold --base "$(url $e)" --engine $e --rev "$e-$rep" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "cold $e $rep"
+    echo "cold $e $rep: $(tail -1 "$RES")"
+  done
+done
+for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e >/dev/null 2>>"$LOG" || fail "warm-up $e"; done
+for rep in 1 2 3; do
+  for e in ts wasm; do
+    node bench/cloud.ts foreach --base "$(url $e)" --engine $e 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep"
+    echo "for each $e $rep: $(tail -1 "$RES")"
+  done
+done
+
+echo; echo "== Results (ms; medians, cold over fresh reps only), from $COMMIT"
+jq -rs '
+  . as $in |
+  def med: sort | .[(length / 2 | floor)];
+  def row($label; $mode; $f; $fresh):
+    [$label] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == $mode and (($fresh | not) or .fresh))] |
+      if length == 0 then "-" else "\(map(.[$f]) | med)  (\(map(.[$f] | tostring) | join(" ")))" end));
+  ["", "ts", "wasm"],
+  row("Cold: first POST to first byte"; "cold"; "firstByteMs"; true),
+  row("Cold: first 10-step run, end to end"; "cold"; "firstRunMs"; true),
+  row("Cold: first 10-step run, on the Worker"; "cold"; "firstRunServerMs"; true),
+  row("Warm: POST to first byte"; "cold"; "warmFirstByteMs"; true),
+  row("Warm: 10-step run, end to end"; "cold"; "warmRunMs"; true),
+  row("Warm: 10-step run, on the Worker"; "cold"; "warmRunServerMs"; true),
+  row("For each 10,000, end to end"; "foreach"; "ms"; false),
+  row("For each 10,000, on the Worker"; "foreach"; "serverMs"; false),
+  ["Cold reps left out (old deploy answered)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not))] | length | tostring))
+  | @tsv' "$RES" | column -t -s $'\t'

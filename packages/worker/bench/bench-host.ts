@@ -32,10 +32,15 @@ export class BenchSteps extends WorkerEntrypoint {
   }
 }
 
-/** The bench's front door: /v1 goes to the Engine over its service binding (the deployed Worker has no public route). */
+/** The bench's front door: /v1 goes to the Engine over its service binding (the deployed Worker has no public route).
+ *  BENCH_REV (bench/cloud.sh sets it on each deploy) comes back as x-bench-rev, so a cold rep knows the new deploy answered. */
 export default {
-  async fetch(req: Request, env: { ENGINE: Fetcher }): Promise<Response> {
-    if (new URL(req.url).pathname.startsWith("/v1/")) return env.ENGINE.fetch(req);
-    return new Response("not found", { status: 404 });
+  async fetch(req: Request, env: { ENGINE: Fetcher; BENCH_REV?: string }): Promise<Response> {
+    if (!new URL(req.url).pathname.startsWith("/v1/")) return new Response("not found", { status: 404 });
+    const res = await env.ENGINE.fetch(req);
+    if (!env.BENCH_REV) return res;
+    const out = new Response(res.body, res);
+    out.headers.set("x-bench-rev", env.BENCH_REV);
+    return out;
   },
-} satisfies ExportedHandler<{ ENGINE: Fetcher }>;
+} satisfies ExportedHandler<{ ENGINE: Fetcher; BENCH_REV?: string }>;
