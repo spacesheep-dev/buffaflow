@@ -2,7 +2,7 @@
 //! replay applies the same entries from the store. apply reads only the entry and the graph pinned in run_started.
 use crate::contract::*;
 use crate::plan::{compile, downstream, Flow, NodeTypes, Plan};
-use crate::util::{is_blob_ref, rough_chars, Error, FastMap, FastSet, Obj, Result};
+use crate::util::{is_blob_ref, join, rough_chars, Error, FastMap, FastSet, Obj, Result};
 use serde_json::Value;
 use std::borrow::Borrow;
 use std::hash::Hash;
@@ -201,7 +201,7 @@ pub fn step_key(run: &str, id: &str, resets: u32) -> String {
     if resets > 0 {
         format!("{run}/{id}#{resets}")
     } else {
-        format!("{run}/{id}")
+        join(run, "/", id)
     }
 }
 
@@ -431,7 +431,7 @@ impl RunState {
         };
         let Some(raw) = plan.raw.get(node) else { return Ok(()) };
         let from_port = |w: &&crate::plan::RawWire| port == "*" || w.port == port;
-        let at_prefix = |id: &str| if prefix.is_empty() { id.to_string() } else { format!("{prefix}.{id}") };
+        let at_prefix = |id: &str| if prefix.is_empty() { id.to_string() } else { join(&prefix, ".", id) };
         // Arrivals at Joins: a wire from this port into a Join that hasn't run.
         for w in raw.iter().filter(from_port) {
             if w.side || w.to_node.and_then(|n| plan.nodes[n].flow) != Some(Flow::Join) {

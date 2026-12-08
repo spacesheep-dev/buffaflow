@@ -754,7 +754,7 @@ impl Engine {
         let id = match w.kind {
             WireKind::Iter => at.to_string(),
             _ if w.depth == 0 => plan.nodes[src].id.clone(),
-            _ => format!("{at}.{}", plan.nodes[src].id),
+            _ => join(at, ".", &plan.nodes[src].id),
         };
         if plan.nodes[src].kind == NodeKind::Value {
             if ctx.st.find(&id).is_none() {
@@ -951,7 +951,7 @@ impl Engine {
 
     fn start_iteration(&mut self, ctx: &mut Ctx, fe: usize, i: usize, items: &[Value]) -> Result<()> {
         let s = ctx.st.step(fe);
-        let id = format!("{}[{i}]", s.id);
+        let id = join(&s.id, "[", &join(&i.to_string(), "]", ""));
         let key = step_key(&ctx.run, &id, ctx.st.reset_counts.get(&id).copied().unwrap_or(0));
         let node = ctx.st.plan.nodes[s.plan].id.clone();
         self.emit(ctx, Body::StepStarted { step: id.clone(), node, input: Rc::new(json!({ "index": i })), key, attempt: 1 })?;
@@ -1449,7 +1449,7 @@ fn next_of(st: &RunState, step: usize, port: &str) -> Vec<String> {
     let mut next: Vec<String> = Vec::new();
     for t in st.plan.nodes[s.plan].targets(port) {
         let node = &st.plan.nodes[t.node];
-        let id = if prefix.is_empty() { node.id.clone() } else { format!("{prefix}.{}", node.id) };
+        let id = if prefix.is_empty() { node.id.clone() } else { join(prefix, ".", &node.id) };
         if node.flow != Some(Flow::Join) && !st.by_id.contains_key(id.as_str()) && !next.contains(&id) {
             next.push(id);
         }

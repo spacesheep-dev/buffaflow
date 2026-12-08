@@ -101,6 +101,15 @@ pub(crate) fn write_text(text: &str, out: &mut Vec<u8>) {
     }
 }
 
+/// `a` + `sep` + `b`, without the formatting machinery: ids and keys are built on every step.
+pub fn join(a: &str, sep: &str, b: &str) -> String {
+    let mut out = String::with_capacity(a.len() + sep.len() + b.len());
+    out.push_str(a);
+    out.push_str(sep);
+    out.push_str(b);
+    out
+}
+
 /// JSON.stringify.
 pub fn to_json<T: Serialize + ?Sized>(v: &T) -> String {
     let mut out = Vec::with_capacity(128);
@@ -144,8 +153,10 @@ impl std::hash::Hasher for Fx {
     fn write_usize(&mut self, n: usize) {
         self.add(n as u64);
     }
+    /// Mixed once more: a table takes a hash's low bits for the slot (its low 32 on wasm), and Fx's are its weakest.
     fn finish(&self) -> u64 {
-        self.0
+        let h = (self.0 ^ (self.0 >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^ (h >> 29)
     }
 }
 pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
