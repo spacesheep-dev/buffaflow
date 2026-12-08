@@ -1,5 +1,6 @@
 // Graphs for the canvas's own page, its stills, its tests and its speed test. Not shipped in the element.
 import type { Graph, GraphNode, GraphWire, NodeTypeInfo, StepView } from "@buffaflow/core";
+import type { Seen } from "./edit.ts";
 
 const ex = (...names: string[]) => names.map((name) => ({ name, execution: true }));
 
@@ -79,6 +80,9 @@ export function longNamesGraph(): Graph {
   g.nodes.forEach((node) => names[node.id] && (node.label = names[node.id]));
   return g;
 }
+
+/** What the demo's "last run" saw in the trigger's author, untyped (`object`): the {{ list offers these keys. */
+export const demoSeen = (): Seen => new Map([["merged", new Map([["author", new Map([["login", "string"], ["name", "string"], ["teams", "list"]])]])]]);
 
 export const demoStates: Record<string, StepView["status"]> = {
   merged: "done", summary: "done", files: "done", review: "done", risky: "done", flag: "failed", notes: "done", draft: "done", ok: "waiting", post: "not_run", owner: "not_run",

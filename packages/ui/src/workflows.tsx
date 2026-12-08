@@ -2,7 +2,7 @@
 import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphNode, type Json, type NodeTypeInfo, type PortSpec, type RunIndexRow, type RunStatus, type WorkflowSummary } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client, type WorkflowDetail } from "./api.ts";
-import { GraphCanvas, NODE_TYPE_DRAG } from "./graph-view.ts";
+import { GraphCanvas, NODE_TYPE_DRAG, seenPaths } from "./graph-view.ts";
 import { EffectMark } from "./graph/effect.tsx";
 import { typeTitle } from "./graph/model.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
@@ -294,6 +294,10 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   const now = useNow(30_000);
   const wf = useLoad(client, `workflow:${id}`, () => client.getWorkflow(id), 30_000);
   const runs = useLoad(client, `workflow-runs:${id}`, () => client.listRunsOf(id), 15_000);
+  // the newest run's outputs: the {{ list offers the keys they had where a port's type names no fields
+  const last = runs.data?.reduce<RunIndexRow | undefined>((a, r) => (!a || r.startedAt > a.startedAt ? r : a), undefined)?.run;
+  const lastRun = useLoad(client, last ? `run:${last}` : "run:none", () => (last ? client.getRun(last) : Promise.resolve(undefined)), 300_000);
+  const seen = useMemo(() => lastRun.data && seenPaths(lastRun.data.events), [lastRun.data]);
   const types = p.types.data ?? [];
   // a new workflow (#/workflows/<id>?new) isn't on the server until its first save: it starts from one trigger
   const fresh = !!p.fresh && wf.error instanceof ApiError && wf.error.status === 404;
@@ -425,7 +429,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
               )}
             </div>
             <div class="ed-canvas">
-              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onChange={setEdited} onSave={save} unsaved={unsaved} />
+              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onChange={setEdited} onSave={save} unsaved={unsaved} seen={seen} />
             </div>
           </div>
           {!p.phone && <p class="ed-hint ed-foot">Click a step to open it · Drag from a port to wire it · Delete removes the picked step</p>}

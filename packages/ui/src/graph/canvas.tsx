@@ -6,7 +6,7 @@ import { checkGraph, FLOW_NODE_TYPES, syncRefInputs, type Graph, type GraphProbl
 import { memo } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { stateClass } from "../model.ts";
-import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History } from "./edit.ts";
+import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History, type Seen } from "./edit.ts";
 import { missingPlaces, type Room } from "./layout.ts";
 import { boxes, buildView, FX_ROOM, HEAD_CHROME, hasState, kindTag, moveView, NODE_W, STATE, TAG_PX, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 import { EffectMark } from "./effect.tsx";
@@ -36,6 +36,8 @@ export interface GraphCanvasProps {
   onSave?: (graph: Graph) => Promise<GraphProblem[] | void>;
   /** Edit mode: the graph was never saved (a new workflow), so Save is on before any change. */
   unsaved?: boolean;
+  /** Edit mode: what the workflow's last run gave (seenPaths), so a {{ ref can offer keys its types don't name. */
+  seen?: Seen;
 }
 
 const EMPTY: View = { nodes: [], byId: new Map(), wires: [], bounds: { x: 0, y: 0, w: 0, h: 0 } };
@@ -863,7 +865,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
           </div>
         </div>
       )}
-      {side && <Inspector graph={graph} view={still} sel={sel} lookup={lookup} problems={problems} apply={change} close={() => select({})} />}
+      {side && <Inspector graph={graph} view={still} sel={sel} lookup={lookup} problems={problems} seen={p.seen} apply={change} close={() => select({})} />}
 
       <div class="gc-legend">
         <span>

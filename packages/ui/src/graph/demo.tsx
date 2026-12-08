@@ -6,7 +6,8 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import focusCss from "../focus.css?inline";
 import styles from "../styles.css?inline";
-import { demoGraph, demoStates, demoTypes, gridGraph, longNamesGraph } from "./fixtures.ts";
+import type { Seen } from "./edit.ts";
+import { demoGraph, demoSeen, demoStates, demoTypes, gridGraph, longNamesGraph } from "./fixtures.ts";
 import { GraphCanvas, graphCss, putWorkflow, type GraphMode } from "./index.ts";
 
 const q = new URLSearchParams(location.search);
@@ -21,11 +22,12 @@ interface Loaded {
   graph: Graph;
   types: NodeTypeInfo[];
   states?: Record<string, StepView["status"]>;
+  seen?: Seen;
 }
 
 function local(): Loaded {
   if (name === "big") return { graph: gridGraph(Number(q.get("n") ?? 500)), types: demoTypes };
-  if (name === "demo") return { graph: demoGraph(q.get("placed") === "1"), types: demoTypes, states: demoStates };
+  if (name === "demo") return { graph: demoGraph(q.get("placed") === "1"), types: demoTypes, states: demoStates, seen: demoSeen() };
   if (name === "long") return { graph: longNamesGraph(), types: demoTypes, states: demoStates };
   const graph = file(name) as Graph | undefined;
   if (!graph) throw new Error(`no graph called ${name}`);
@@ -83,6 +85,7 @@ function Demo() {
             types={data.types}
             mode={mode}
             states={mode === "run" ? data.states : undefined}
+            seen={data.seen}
             selected={sel}
             onSelect={setSel}
             phone={phone}

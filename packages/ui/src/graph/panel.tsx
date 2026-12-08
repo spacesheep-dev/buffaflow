@@ -1,9 +1,9 @@
 // Edit mode's side panel: the selected node's settings and input values, or the selected wire's ends.
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
 import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json } from "@buffaflow/core";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
-import { parseValue, patchNode, patchWire, removeNode, removeWire, renameNode, setValue, showValue } from "./edit.ts";
+import { insertRef, matchRefs, openRef, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -17,19 +17,121 @@ interface Props {
   sel: Selected;
   lookup: TypeLookup;
   problems: GraphProblem[];
+  /** The keys the last run's nodes gave, for the {{ list. */
+  seen?: Seen;
   apply: (graph: Graph, sel?: Selected) => void;
   close: () => void;
 }
 
 const text = (e: Event) => (e.currentTarget as HTMLInputElement).value;
 
-export function Inspector({ graph, view, sel, lookup, problems, apply, close }: Props) {
+export function Inspector({ graph, view, sel, lookup, problems, seen, apply, close }: Props) {
   const wire = sel.wire === undefined ? undefined : view.wires.find((w) => w.index === sel.wire);
   const node = sel.node === undefined ? undefined : view.byId.get(sel.node);
   if (!wire && !node) return null;
   return (
     <div class="gc-side" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}>
-      {wire ? <WirePanel key={wire.index} graph={graph} view={view} index={wire.index} problems={problems} apply={apply} close={close} /> : node!.kind === "state" ? <StatePanel graph={graph} apply={apply} close={close} /> : <NodePanel key={node!.id} graph={graph} v={node!} view={view} lookup={lookup} problems={problems} apply={apply} close={close} />}
+      {wire ? <WirePanel key={wire.index} graph={graph} view={view} index={wire.index} problems={problems} apply={apply} close={close} /> : node!.kind === "state" ? <StatePanel graph={graph} apply={apply} close={close} /> : <NodePanel key={node!.id} graph={graph} v={node!} view={view} lookup={lookup} problems={problems} seen={seen} apply={apply} close={close} />}
+    </div>
+  );
+}
+
+/**
+ * A typed-in value that suggests refs: after {{ it lists what this node may read (refChoices), narrowing as you type.
+ * Arrows move, Enter or Tab puts the ref in with its }}, Escape closes the list. A pick writes at once, so the ref
+ * input and its wire come with it; otherwise the field writes on Enter and when it loses focus. Not on change:
+ * preact/compat (loaded for memo) makes onChange fire on every key, and a write mid-typing can drop the next key.
+ */
+function RefField({ id, value, placeholder, choices, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; commit: (text: string) => void }) {
+  const [open, setOpen] = useState<{ start: number; query: string } | undefined>();
+  const [active, setActive] = useState(0);
+  const el = useRef<HTMLInputElement>(null);
+  // The text is the field's own while it's typed in (a controlled value would be put back between two quick keys):
+  // the graph's value is written into it only when that changes.
+  useEffect(() => {
+    if (el.current && el.current.value !== value) el.current.value = value;
+  }, [value]);
+  const list = open ? matchRefs(choices(), open.query) : [];
+  const shown = list.length > 0;
+  const on = Math.min(active, list.length - 1);
+  // the row the arrows reach stays in sight as the list scrolls
+  useEffect(() => {
+    if (shown) el.current?.parentElement?.querySelector(`[id="${id}-${on}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [shown, on]);
+  const look = (i: HTMLInputElement) => setOpen(openRef(i.value, i.selectionStart ?? i.value.length));
+  const write = (t: string) => t !== value && commit(t);
+  const pick = (c: RefChoice) => {
+    const i = el.current!;
+    const r = insertRef(i.value, i.selectionStart ?? i.value.length, open!.start, c.ref);
+    i.value = r.text;
+    i.setSelectionRange(r.caret, r.caret);
+    setOpen(undefined);
+    write(r.text);
+    requestAnimationFrame(() => {
+      i.focus();
+      i.setSelectionRange(r.caret, r.caret);
+    });
+  };
+  return (
+    <div class="gc-ref">
+      <input
+        ref={el}
+        type="text"
+        class="mono"
+        defaultValue={value}
+        placeholder={placeholder}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={shown}
+        aria-controls={`${id}-list`}
+        aria-activedescendant={shown ? `${id}-${on}` : undefined}
+        onInput={(e) => {
+          setActive(0);
+          look(e.currentTarget as HTMLInputElement);
+        }}
+        onClick={(e) => look(e.currentTarget as HTMLInputElement)}
+        onKeyUp={(e) => ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) && look(e.currentTarget as HTMLInputElement)}
+        onKeyDown={(e) => {
+          if (!shown) {
+            if (e.key === "Enter") write((e.currentTarget as HTMLInputElement).value);
+            return;
+          }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") setActive((on + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length);
+          else if (e.key === "Enter" || e.key === "Tab") pick(list[on]!);
+          else if (e.key === "Escape") setOpen(undefined);
+          else return;
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onBlur={(e) => {
+          setOpen(undefined);
+          write((e.currentTarget as HTMLInputElement).value);
+        }}
+      />
+      {shown && (
+        <ul class="gc-refs" role="listbox" id={`${id}-list`} aria-label="Outputs this node can read">
+          {list.map((c, i) => (
+            <li
+              key={c.ref}
+              id={`${id}-${i}`}
+              role="option"
+              aria-selected={i === on}
+              class={`${typeClass(c.type)}${i === on ? " on" : ""}`}
+              title={c.seen ? `${c.from}: seen in the last run's output` : c.from}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                pick(c);
+              }}
+              onPointerEnter={() => setActive(i)}
+            >
+              <i />
+              <span class="ref">{c.ref}</span>
+              {c.type && <em>{c.type}</em>}
+              {c.seen && <em class="seen">last run</em>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -47,7 +149,7 @@ function Problems({ list }: { list: GraphProblem[] }) {
   );
 }
 
-function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: Graph; v: VNode; view: View; lookup: TypeLookup; problems: GraphProblem[]; apply: Props["apply"]; close: () => void }) {
+function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { graph: Graph; v: VNode; view: View; lookup: TypeLookup; problems: GraphProblem[]; seen?: Seen; apply: Props["apply"]; close: () => void }) {
   const node = v.node!;
   const [newInput, setNewInput] = useState("");
   const [idError, setIdError] = useState(false);
@@ -55,7 +157,9 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
   const info = lookup(node.type);
   const mine = problems.filter((p) => p.node === node.id);
   const values = node.values ?? {};
-  const inputs = v.ins.filter((p) => !p.exec && !p.add);
+  // A ref input ({{ node.port }} in a text) is drawn on the node, but here it's the text that says it.
+  const refNames = new Set((node.refInputs ?? []).map((r) => r.name));
+  const inputs = v.ins.filter((p) => !p.exec && !p.add && !refNames.has(p.name));
   const sources = (port: VPort) => view.wires.filter((w) => w.to.id === v.id && w.toPort === port).map((w) => `${w.from.id}.${w.fromPort.name}`);
   const freeInputs = v.ins.some((p) => p.add && !p.exec);
   const routes = Array.isArray(values.routes) ? (values.routes as Json[]) : [];
@@ -186,7 +290,13 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
             {from.length ? (
               <span class="wired">← {from.join(", ")}</span>
             ) : (
-              <input type="text" class="mono" value={showValue(values[p.name], p.type)} placeholder={p.required ? "needs a value or a wire" : "no value"} onChange={(e) => apply(setValue(graph, node.id, p.name, parseValue(text(e), p.type)))} />
+              <RefField
+                id={`ref-${node.id}-${p.name}`}
+                value={showValue(values[p.name], p.type)}
+                placeholder={p.required ? "needs a value or a wire" : "no value"}
+                choices={() => refChoices(view, node.id, seen)}
+                commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
+              />
             )}
           </label>
         );
@@ -208,7 +318,7 @@ function NodePanel({ graph, v, view, lookup, problems, apply, close }: { graph: 
           </button>
         </form>
       )}
-      <span class="hint">Text may use {"{{ input }}"} to put another input's value in.</span>
+      <span class="hint">Type {"{{"} to put in another node's output, or {"{{ input }}"} for one of this node's inputs.</span>
       <button class="btn danger" style={{ marginTop: "auto", alignSelf: "flex-start" }} onClick={() => apply(removeNode(graph, node.id), {})}>
         Delete node <kbd>⌫</kbd>
       </button>

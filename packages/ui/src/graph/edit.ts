@@ -1,7 +1,7 @@
 // What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
 // graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
-import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type Json, type NodeTypeInfo } from "@buffaflow/core";
-import { STATE, type Point, type View, type VNode, type VPort } from "./model.ts";
+import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type JournalEntry, type Json, type NodeTypeInfo } from "@buffaflow/core";
+import { STATE, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
 
@@ -203,4 +203,160 @@ export function undo(h: History): History {
 export function redo(h: History): History {
   const next = h.future[0];
   return next ? { past: [...h.past, h.now], now: next, future: h.future.slice(1) } : h;
+}
+
+// ---- {{ refs: what a text field may read, and typing one ----
+
+export interface RefChoice {
+  /** "find.record": what goes between the braces. */
+  ref: string;
+  type: string | undefined;
+  /** The node's title, to say where it comes from. */
+  from: string;
+  /** A key seen in the node's output in the last run, not one its type names: a later run may not have it. */
+  seen?: boolean;
+}
+
+/** What a run's nodes gave: node id -> output port -> each path seen inside the port's value -> its type. */
+export type Seen = Map<string, Map<string, Map<string, string>>>;
+
+const SEEN_DEPTH = 2;
+const SEEN_MAX = 40;
+const kindOf = (v: Json): string | undefined => (v === null ? undefined : Array.isArray(v) ? "list" : typeof v === "object" ? "object" : typeof v);
+
+/**
+ * The keys inside each node's record-shaped outputs in a run's journal, two levels deep and at most 40 a port, so the
+ * {{ list can offer `moved.after.title` when `after`'s type names no fields. Keys that can't be a path (a dot, a space,
+ * a brace) are left out; outputs kept as a blob aren't read.
+ */
+export function seenPaths(events: readonly JournalEntry[]): Seen {
+  const nodeOf = new Map<string, string>();
+  const out: Seen = new Map();
+  for (const e of events) {
+    if (e.type === "step_started") nodeOf.set(e.step, e.node);
+    if (e.type !== "step_done" || typeof (e.outputs as { blob?: unknown }).blob === "string") continue;
+    const node = nodeOf.get(e.step);
+    if (!node) continue;
+    const ports = out.get(node) ?? out.set(node, new Map()).get(node)!;
+    for (const [port, v] of Object.entries(e.outputs as Record<string, Json>)) {
+      if (kindOf(v) !== "object") continue;
+      const paths = ports.get(port) ?? ports.set(port, new Map()).get(port)!;
+      const walk = (o: Record<string, Json>, prefix: string, depth: number) => {
+        for (const [k, x] of Object.entries(o)) {
+          if (paths.size >= SEEN_MAX) return;
+          const t = kindOf(x);
+          if (!/^[^.\s{}]+$/.test(k) || !t) continue;
+          if (!paths.has(prefix + k)) paths.set(prefix + k, t);
+          if (t === "object" && depth < SEEN_DEPTH) walk(x as Record<string, Json>, `${prefix}${k}.`, depth + 1);
+        }
+      };
+      walk(v as Record<string, Json>, "", 1);
+    }
+  }
+  return out;
+}
+
+/**
+ * The outputs a {{ ref }} in `id`'s text may read: the data outputs of every node that runs before it (upstream over
+ * execution wires), of value nodes (they run when read), and state fields. Only these pass the check, so a pick never
+ * fails it. Nearest node first, each node's outputs as it shows them. A port whose type names its fields offers them as
+ * paths; one that doesn't offers the keys seen in the `last` run's output, if any.
+ */
+export function refChoices(view: View, id: string, last?: Seen): RefChoice[] {
+  const back = new Map<string, string[]>();
+  for (const w of view.wires) if (w.exec) (back.get(w.to.id) ?? back.set(w.to.id, []).get(w.to.id)!).push(w.from.id);
+  const order: string[] = [];
+  const seen = new Set([id]);
+  for (let todo = [id]; todo.length; ) {
+    const next: string[] = [];
+    for (const n of todo) for (const f of back.get(n) ?? []) if (!seen.has(f)) seen.add(f), order.push(f), next.push(f);
+    todo = next;
+  }
+  for (const v of view.nodes) if (v.kind === "value" && v.id !== id && !seen.has(v.id)) order.push(v.id);
+  // What runs inside a For each has a value only inside it, as do its item and index: offer those to its body alone.
+  const bodies = view.nodes.filter((v) => v.flow === "for_each").map((v) => ({ f: v.id, body: bodyOf(view, v.id) }));
+  const out: RefChoice[] = [];
+  for (const n of order) {
+    const v = view.byId.get(n);
+    if (bodies.some((b) => b.body.has(n) && !b.body.has(id))) continue;
+    const iter = bodies.some((b) => b.f === n && !b.body.has(id));
+    for (const p of v?.outs ?? []) {
+      if (p.exec || p.add || (iter && (p.name === "item" || p.name === "index"))) continue;
+      out.push({ ref: `${n}.${p.name}`, type: p.type, from: v!.title });
+      // a record-shaped port whose type lists its fields: each field is a path into it
+      const fields = typeFields(p.type);
+      for (const f of fields) out.push({ ref: `${n}.${p.name}.${f.name}`, type: f.type, from: v!.title });
+      if (!fields.length) for (const [path, type] of last?.get(n)?.get(p.name) ?? []) out.push({ ref: `${n}.${p.name}.${path}`, type, from: v!.title, seen: true });
+    }
+  }
+  const state = view.byId.get(STATE);
+  for (const p of state?.outs ?? []) if (!p.exec && !p.add) out.push({ ref: `${STATE}.${p.name}`, type: p.type, from: "State" });
+  return out;
+}
+
+/** The fields an `object<title:string,status:string>` type lists (none for any other type). */
+export function typeFields(type: string | undefined): { name: string; type: string | undefined }[] {
+  const m = /^object<(.*)>$/.exec(type ?? "");
+  if (!m) return [];
+  const out: { name: string; type: string | undefined }[] = [];
+  let depth = 0;
+  let part = "";
+  for (const ch of `${m[1]},`) {
+    if (ch === "," && depth === 0) {
+      const [name, ...t] = part.split(":");
+      if (name!.trim()) out.push({ name: name!.trim(), type: t.join(":").trim() || undefined });
+      part = "";
+      continue;
+    }
+    if (ch === "<") depth++;
+    else if (ch === ">") depth--;
+    part += ch;
+  }
+  return out;
+}
+
+/**
+ * The nodes in For each `f`'s body: reached from its "each" without leaving through its Collect. The Collect itself
+ * isn't: what it gives is read after the loop.
+ */
+function bodyOf(view: View, f: string): Set<string> {
+  const out = new Map<string, VWire[]>();
+  for (const w of view.wires) if (w.exec) (out.get(w.from.id) ?? out.set(w.from.id, []).get(w.from.id)!).push(w);
+  const body = new Set<string>();
+  const seen = new Set<string>();
+  const todo: [string, number][] = (out.get(f) ?? []).filter((w) => w.fromPort.name === "each").map((w) => [w.to.id, 0]);
+  while (todo.length) {
+    const [n, depth] = todo.pop()!;
+    if (seen.has(`${n}:${depth}`)) continue;
+    seen.add(`${n}:${depth}`);
+    const v = view.byId.get(n);
+    if (!(v?.flow === "collect" && depth === 0)) body.add(n);
+    for (const w of out.get(n) ?? []) {
+      // a nested For each's each goes one body deeper; a Collect's then comes one out (out of f's at depth 0)
+      const d = v?.flow === "for_each" && w.fromPort.name === "each" ? depth + 1 : v?.flow === "collect" && w.fromPort.name === "then" ? depth - 1 : depth;
+      if (d >= 0) todo.push([w.to.id, d]);
+    }
+  }
+  return body;
+}
+
+/** The ref being typed at `caret`: an open {{ with no }} yet, and what's after it. */
+export function openRef(text: string, caret: number): { start: number; query: string } | undefined {
+  const m = /\{\{\s*([^{}\s]*)$/.exec(text.slice(0, caret));
+  return m ? { start: m.index, query: m[1]! } : undefined;
+}
+
+/** Choices that fit what's typed: those starting with it first, then those containing it. */
+export function matchRefs(choices: RefChoice[], query: string): RefChoice[] {
+  const q = query.toLowerCase();
+  if (!q) return choices;
+  const starts = choices.filter((c) => c.ref.toLowerCase().startsWith(q));
+  return [...starts, ...choices.filter((c) => !starts.includes(c) && c.ref.toLowerCase().includes(q))];
+}
+
+/** Put `{{ ref }}` where the open {{ is, keeping a }} already typed after the caret. Gives the text and the new caret. */
+export function insertRef(text: string, caret: number, start: number, ref: string): { text: string; caret: number } {
+  const rest = text.slice(caret).replace(/^[^{}\s]*\s*\}\}/, "");
+  const put = `{{ ${ref} }}`;
+  return { text: text.slice(0, start) + put + rest, caret: start + put.length };
 }

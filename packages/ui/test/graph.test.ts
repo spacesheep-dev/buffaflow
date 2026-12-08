@@ -2,8 +2,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { checkGraph, compile, testNodeTypes, type Graph } from "@buffaflow/core";
-import { addNode, canConnect, commit, connect, freePort, moveNodes, newId, parseValue, patchWire, redo, removeNode, renameNode, setValue, showValue, startHistory, undo, type End } from "../src/graph/edit.ts";
+import { checkGraph, compile, testNodeTypes, type Graph, type JournalEntry } from "@buffaflow/core";
+import { addNode, canConnect, commit, connect, freePort, insertRef, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
 import { boxes, buildView, moveView, NODE_W, NODE_W_MAX, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
@@ -383,6 +383,64 @@ describe("edits and undo", () => {
     expect("refInputs" in ok(g)).toBe(false);
     expect(refWire(g)).toEqual([]);
     expect(g.wires).toEqual(demoGraph().wires);
+  });
+  it("{{ in a text field offers only what has a value there, and every pick checks clean", () => {
+    const refsOf = (g: Graph, id: string, l = lookup) => refChoices(buildView(g, l, missingPlaces(g, boxes(g, l, true)), true), id).map((c) => c.ref);
+    const ok = refsOf(demoGraph(), "ok");
+    for (const r of ["notes.list", "merged.author", "summary.summary", "draft.text", "state.last_notes"]) expect(ok).toContain(r);
+    // downstream (post), a side branch (flag), and what's inside the For each (review, files.item) have no value at ok
+    expect(ok.filter((r) => /^(post|flag|review)\.|^files\.(item|index)$/.test(r))).toEqual([]);
+    for (const r of ok) {
+      const g = setValue(demoGraph(), "ok", "question", `Post it? {{ ${r} }}`);
+      expect(checkGraph(g, lookup).filter((p) => p.node === "ok" && p.severity === "error"), r).toEqual([]);
+    }
+    // inside the body: the item, and what ran before in the same pass
+    expect(refsOf(demoGraph(), "risky")).toEqual(expect.arrayContaining(["review.risk", "files.item", "files.index", "summary.summary"]));
+    // a record whose type lists its fields offers each
+    const typed = typeLookup(demoTypes.map((t) => (t.name === "github.pr.merged" ? { ...t, outputs: t.outputs.map((o) => (o.name === "author" ? { ...o, type: "object<login:string,teams:list<string>>" } : o)) } : t)));
+    expect(refsOf(demoGraph(), "ok", typed)).toEqual(expect.arrayContaining(["merged.author", "merged.author.login", "merged.author.teams"]));
+    expect(typeFields("object<login:string,teams:list<string>>")).toEqual([{ name: "login", type: "string" }, { name: "teams", type: "list<string>" }]);
+    expect(typeFields("object")).toEqual([]);
+  });
+  it("offers the keys the last run saw where a port's type names no fields, and only there", () => {
+    const at = 0;
+    const events = [
+      { seq: 1, at, type: "step_started", step: "merged", node: "merged", input: {}, key: "k", attempt: 1 },
+      { seq: 2, at, type: "step_done", step: "merged", port: "then", next: [], outputs: { title: "t", author: { login: "ada", "a.b": 1, gone: null, teams: ["x"], org: { name: "o", deep: { x: 1 } } } } },
+      { seq: 3, at, type: "step_started", step: "summary", node: "summary", input: {}, key: "k2", attempt: 1 },
+      { seq: 4, at, type: "step_done", step: "summary", port: "then", next: [], outputs: { blob: "sha256:00", size: 9 } },
+    ] as unknown as JournalEntry[];
+    const seen = seenPaths(events);
+    // two levels deep; a key that can't be a path (a dot) or has no value (null) is left out; a blob isn't read
+    expect([...seen.get("merged")!.get("author")!]).toEqual([["login", "string"], ["teams", "list"], ["org", "object"], ["org.name", "string"], ["org.deep", "object"]]);
+    expect(seen.get("merged")!.has("title")).toBe(false);
+    expect(seen.has("summary")).toBe(false);
+    const view = viewOf(demoGraph(), true);
+    const choices = refChoices(view, "ok", seen).filter((c) => c.ref.startsWith("merged.author"));
+    expect(choices.map((c) => [c.ref, c.type, !!c.seen])).toEqual([
+      ["merged.author", "object", false], ["merged.author.login", "string", true], ["merged.author.teams", "list", true],
+      ["merged.author.org", "object", true], ["merged.author.org.name", "string", true], ["merged.author.org.deep", "object", true],
+    ]);
+    // a type that names its fields wins: the run's keys aren't added beside them
+    const typed = typeLookup(demoTypes.map((t) => (t.name === "github.pr.merged" ? { ...t, outputs: t.outputs.map((o) => (o.name === "author" ? { ...o, type: "object<login:string>" } : o)) } : t)));
+    const tv = buildView(demoGraph(), typed, missingPlaces(demoGraph(), boxes(demoGraph(), typed, true)), true);
+    expect(refChoices(tv, "ok", seen).filter((c) => c.ref.startsWith("merged.author")).map((c) => c.ref)).toEqual(["merged.author", "merged.author.login"]);
+    // and every pick still checks clean once it's in the text
+    for (const c of choices) {
+      const g1 = setValue(demoGraph(), "ok", "question", `{{ ${c.ref} }}`);
+      expect(checkGraph(g1, (n) => demoTypes.find((t) => t.name === n)).filter((p) => p.node === "ok" && p.severity === "error")).toEqual([]);
+    }
+  });
+  it("finds the {{ being typed, narrows by it, and puts the pick in with its }}", () => {
+    expect(openRef("Hi {{ mer", 9)).toEqual({ start: 3, query: "mer" });
+    expect(openRef("{{", 2)).toEqual({ start: 0, query: "" });
+    expect(openRef("Hi {{ a.b }} x", 14)).toBeUndefined();
+    const cs = ["merged.author", "summary.summary", "notes.list"].map((ref): RefChoice => ({ ref, type: undefined, from: "" }));
+    expect(matchRefs(cs, "sum").map((c) => c.ref)).toEqual(["summary.summary"]);
+    expect(matchRefs(cs, "no").map((c) => c.ref)).toEqual(["notes.list"]);
+    expect(matchRefs(cs, "t").map((c) => c.ref)).toEqual(["merged.author", "notes.list"]);
+    expect(insertRef("Hi {{ mer", 9, 3, "merged.author")).toEqual({ text: "Hi {{ merged.author }}", caret: 22 });
+    expect(insertRef("Hi {{ mer}} there", 9, 3, "merged.author")).toEqual({ text: "Hi {{ merged.author }} there", caret: 22 });
   });
   it("reads a typed value as JSON when it is, else as text, and shows it back the same", () => {
     expect(["5", "true", "[1]", '{"a":1}', "hello", '"5"', ""].map((t) => parseValue(t))).toEqual([5, true, [1], { a: 1 }, "hello", "5", undefined]);
