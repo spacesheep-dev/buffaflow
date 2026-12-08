@@ -65,6 +65,7 @@ export class GraphRuns extends HTMLElement {
     this.client ??= new Client(new URL(base, location.href).href);
     const t = this.getAttribute("theme") ?? "auto";
     const theme = t === "dark" || (t === "auto" && this.mq?.matches) ? "dark" : "light";
+    this.dataset.theme = theme; // the tokens are on :host, light or dark
     const hash = this.getAttribute("routing") === "hash";
     const run = (hash ? this.hashRun() : undefined) ?? this.getAttribute("run") ?? undefined;
     const app = (

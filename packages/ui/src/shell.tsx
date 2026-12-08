@@ -62,6 +62,14 @@ export interface ShellProps {
   phone: boolean;
   /** The standalone app's bar (the buffalo and the word). Off inside a host with its own chrome. */
   bar?: boolean;
+  /** The left nav (a tab bar on a phone) and the 1-5 keys. Off inside a host that has its own nav. */
+  rail?: boolean;
+  /** Routing by the host: the route ("/workflows/release") comes from here, and a move goes to navigate(), never
+   *  to location. Unset: the page's hash. */
+  route?: string;
+  navigate?: (route: string, replace: boolean) => void;
+  /** Tells the host what it may show in its own chrome: the waiting count, and the screen's title. */
+  emit?: (name: "waiting" | "title", detail: object) => void;
 }
 
 /**
@@ -69,20 +77,23 @@ export interface ShellProps {
  * the back button with hashchange. Not a top-level render() per change: one started from inside a page's effect,
  * during Preact's commit, mounted a second runs screen, and the two then pulled the URL between their two runs.
  */
-export function Shell({ client, theme, phone, bar = true }: ShellProps) {
-  const [route, setRoute] = useState<Route>(() => parseRoute(location.hash));
+export function Shell({ client, theme, phone, bar = true, rail = true, route: hostRoute, navigate, emit }: ShellProps) {
+  const [hashRoute, setRoute] = useState<Route>(() => parseRoute(location.hash));
+  const route = useMemo(() => (navigate ? parseRoute(hostRoute ?? "") : hashRoute), [navigate, hostRoute, hashRoute]);
   useEffect(() => {
+    if (navigate) return;
     const follow = () => setRoute(parseRoute(location.hash));
     addEventListener("hashchange", follow);
     return () => removeEventListener("hashchange", follow);
   }, []);
   const go = useCallback((hash: string, replace = false) => {
+    if (navigate) return navigate(hash.replace(/^#/, ""), replace);
     if (location.hash === hash) return;
     if (replace) {
       history.replaceState(null, "", hash);
       setRoute(parseRoute(hash));
     } else location.hash = hash;
-  }, []);
+  }, [navigate]);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | undefined>();
   const say = (text: string, bad = false) => {
     setToast({ text, bad });
@@ -105,6 +116,7 @@ export function Shell({ client, theme, phone, bar = true }: ShellProps) {
 
   // 1-5 jump between sections, when no field has the keys
   useEffect(() => {
+    if (!rail) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.composedPath()[0] as HTMLElement | undefined;
@@ -118,7 +130,7 @@ export function Shell({ client, theme, phone, bar = true }: ShellProps) {
     };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
-  }, [go, nav]);
+  }, [go, nav, rail]);
 
   const page = useMemo(() => {
     switch (route.page) {
@@ -152,8 +164,19 @@ export function Shell({ client, theme, phone, bar = true }: ShellProps) {
 
   if (bar) useFavicon();
   const label = nav.find((n) => n.page === section)?.label ?? "Runs";
+  useEffect(() => emit?.("waiting", { count: waiting.data ?? 0 }), [emit, waiting.data]);
+  const title = route.page === "workflow" ? route.id : route.page === "runs" && route.run ? route.run : label;
+  useEffect(() => emit?.("title", { title, section: label }), [emit, title, label]);
+  // routed by the host: the screens' own links ("#/workflows/x") go to navigate() too, unless a link's handler took it
+  const onLink = (e: MouseEvent) => {
+    const a = (e.composedPath() as HTMLElement[]).find((t) => t.tagName === "A") as HTMLAnchorElement | undefined;
+    const href = a?.getAttribute("href");
+    if (!navigate || !href?.startsWith("#/") || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    go(href);
+  };
   return (
-    <div class={`ge shell bf${phone ? " phone" : ""}`} data-theme={theme}>
+    <div class={`ge shell bf${phone ? " phone" : ""}${rail ? "" : " no-rail"}`} data-theme={theme} onClick={onLink}>
       {bar && (
         <header class="bf-bar">
           <BrandMark />
@@ -161,19 +184,21 @@ export function Shell({ client, theme, phone, bar = true }: ShellProps) {
         </header>
       )}
       <div class="ap">
-        <nav class="ap-rail" aria-label="Buffaflow">
-          {nav.map((n) => (
-            <a key={n.page} href={n.href} aria-current={section === n.page ? "page" : undefined} aria-keyshortcuts={n.key}>
-              {n.icon}
-              <span>{n.label}</span>
-              {n.page === "waiting" && !!waiting.data && (
-                <span class="ap-badge" aria-label={`${waiting.data} waiting`}>
-                  {waiting.data}
-                </span>
+        {rail && (
+          <nav class="ap-rail" aria-label="Buffaflow">
+            {nav.map((n) => (
+              <a key={n.page} href={n.href} aria-current={section === n.page ? "page" : undefined} aria-keyshortcuts={n.key}>
+                {n.icon}
+                <span>{n.label}</span>
+                {n.page === "waiting" && !!waiting.data && (
+                  <span class="ap-badge" aria-label={`${waiting.data} waiting`}>
+                    {waiting.data}
+                  </span>
               )}
             </a>
           ))}
         </nav>
+        )}
         <div class="ap-main ap-fill shell-main">{page}</div>
       </div>
       {/* always there, so what lands in it is spoken: "Answered “Yes” on …", "Started …" */}

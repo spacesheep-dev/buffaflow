@@ -482,6 +482,31 @@ if (!LIB) {
   });
 }
 
+await libCheck("embedded (chrome=none, routing=attr): no own nav, links move the route attribute not the hash, events and tokens reach the host", async () => {
+  await go("#/runs");
+  const hash = await page.evaluate(() => location.hash);
+  await page.evaluate(() => {
+    const el = document.querySelector("buffaflow-app")! as HTMLElement & { seen?: string[] };
+    el.seen = [];
+    for (const n of ["navigate", "waiting", "title"]) el.addEventListener(`buffaflow-${n}`, (e) => el.seen!.push(`${n}:${JSON.stringify((e as CustomEvent).detail)}`));
+    el.style.setProperty("--brand-accent", "rgb(1, 2, 3)");
+    el.setAttribute("chrome", "none");
+    el.setAttribute("route", "/workflows");
+    el.setAttribute("routing", "attr");
+  });
+  await until("Workflows, embedded", async () => (await count(".ap-link")) > 0);
+  if ((await count(".ap-rail")) + (await count(".bf-bar"))) throw new Error("its own nav or bar still shows");
+  await q(".ap-link").first().click();
+  await until("the workflow, by its route", async () => (await page.evaluate(() => document.querySelector("buffaflow-app")!.getAttribute("route")))?.startsWith("/workflows/") ?? false);
+  const out = await page.evaluate(() => {
+    const el = document.querySelector("buffaflow-app")! as HTMLElement & { seen?: string[] };
+    return { hash: location.hash, seen: el.seen!, accent: getComputedStyle(el.shadowRoot!.querySelector(".ge")!).getPropertyValue("--brand-accent").trim() };
+  });
+  if (out.hash !== hash) throw new Error(`the page's hash moved to ${out.hash}`);
+  for (const want of ["navigate:{\"route\":\"/workflows/", "title:", "waiting:{\"count\":"]) if (!out.seen.some((e) => e.startsWith(want))) throw new Error(`no ${want} event: ${out.seen.join(" | ")}`);
+  if (out.accent !== "rgb(1, 2, 3)") throw new Error(`the host's --brand-accent didn't reach the screens (${out.accent})`);
+});
+
 await check("every call goes over Connect (EngineService, LibraryService), never the HTTP routes", async () => {
   const want = { library: LIB ? ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"] : ["ListWorkflows"], engine: ["ListRuns", "GetRun", "ListRunEvents", "WatchRun"] };
   const missing = [...want.library.filter((m) => !calls.library.has(m)), ...want.engine.filter((m) => !calls.engine.has(m))];

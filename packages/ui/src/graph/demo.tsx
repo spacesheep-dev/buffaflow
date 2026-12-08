@@ -102,7 +102,10 @@ function Demo() {
 
 const style = document.createElement("style");
 // as the app has them: styles.css, then the Focus tokens, then the canvas
-style.textContent = styles.replace(":host{", "#app{") + focusCss + graphCss;
+// a page, not a shadow root: :host (the tokens) is #app, which carries the theme as the elements do
+const host = (css: string) => css.replace(/:host\(([^)]*)\)/g, "#app$1").replaceAll(":host", "#app");
+style.textContent = host(styles) + host(focusCss) + graphCss;
+document.getElementById("app")!.dataset.theme = theme;
 document.head.append(style);
 if (theme === "dark") document.body.style.background = "#1c2028";
 render(<Demo />, document.getElementById("app")!);
