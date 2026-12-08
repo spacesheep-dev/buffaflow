@@ -6,7 +6,13 @@
 //   fuzz       generated graphs from the property tests, driven with and without noise; and the saved seeds
 //   broken     fixture graphs changed: the checker's problems, and the run a start makes of them. Seven in eight keep
 //              a graph's shape (nodes, wires, values, timeouts, retries, state changed), so the engines answer; one in
-//              eight is changed blindly, and mostly stops at the door
+//              eight is changed blindly, and mostly stops at the door. One in four gives a node's type a "choice" port
+//              over one of its values, listed or not
+//   waits      generated graphs of one to four side-by-side waits (a host's answer, event, job or time, and flow.wait),
+//              with "choice" ports typed, wired, referred to and left empty: the checker's problems, the journals, each
+//              run's index row from the store after every call (`deadline`, `waitingOn`), and ListRuns in waiting order
+//   rows       those journals cut at a random entry, some waits' deadlines taken out or moved and their kinds
+//              changed: the row each core makes of the entries
 //
 // Left out (and counted): what TS refuses at the door (graphShape) or throws on, and the few inputs the two languages
 // can't both hold; each has its reason where it is skipped.
@@ -90,10 +96,11 @@ function recorder(limits?: unknown): { trace: Trace; make: (o: EngineOptions) =>
   return { trace, make };
 }
 
-/** What a trace must give on the Rust side: each run's journal, and how each call came out. */
-async function traced(trace: Trace, engine: EngineApi): Promise<unknown> {
+/** What a trace must give on the Rust side: each run's journal, how each call came out, and what its "row" and "list" ops saw. */
+async function traced(trace: Trace, engine: EngineApi, seen: unknown[] = []): Promise<unknown> {
   const journals = await Promise.all(trace.ids.map((run) => engine.exportJournal(run).catch(() => null)));
-  return { journals, errors: trace.ops.filter((o) => o.op !== "restart").map((o) => o.err ?? null) };
+  const errors = trace.ops.filter((o) => o.op !== "restart" && o.op !== "row" && o.op !== "list").map((o) => o.err ?? null);
+  return seen.length ? { journals, errors, seen } : { journals, errors };
 }
 
 // ---------- fixtures, and the same with their host files changed ----------
@@ -283,6 +290,28 @@ function reshaped(rand: () => number, fx: (typeof fixtures)[number]): Graph {
   return g;
 }
 
+/** How many cases reached each of the paths the generator was taught (choice ports, deadlines, several waits at once). */
+const reached: Record<string, number> = { "broken: a choice port": 0, "broken: a value its choice port doesn't list (the checker's error)": 0 };
+
+/**
+ * The fixture's node types with one node's type given a "choice" input over one of the node's values (or a value it
+ * may get): half the time a text it holds is among the choices.
+ */
+function withChoice(rand: () => number, g: Graph, types: HostFile["nodeTypes"]): HostFile["nodeTypes"] {
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(rand() * list.length)]!;
+  const info = core.testNodeTypes(types);
+  const nodes = (Array.isArray(g.nodes) ? g.nodes : []).filter((n) => n && typeof n.type === "string" && !n.type.startsWith("flow.") && info(n.type));
+  if (!nodes.length) return types;
+  const node = pick(nodes);
+  const t = info(node.type)!;
+  const held = node.values && typeof node.values === "object" ? (node.values as Record<string, Json>) : {};
+  const name = pick([...Object.keys(held), "extra"]);
+  const v = Object.hasOwn(held, name) ? held[name] : undefined;
+  const choices = ["text", "other", ...(typeof v === "string" && rand() < 0.5 ? [v] : [])].map((value) => ({ value, label: value }));
+  const inputs = [...t.inputs.filter((p) => p.name !== name), { name, type: "choice", ...(rand() < 0.9 ? { choices } : {}) }];
+  return { ...types, [node.type]: { ...t, inputs } };
+}
+
 /** One broken graph in eight is changed blindly, as before: most of those stop at the door, and the door is worth knocking on. */
 const BLIND = 8;
 const reasons: Record<string, number> = {};
@@ -300,10 +329,13 @@ for (let i = 0; i < CASES; i++) {
   }
   const b = core.createMemoryBackend();
   const { trace, make } = recorder();
-  const canned = core.cannedHost(fx.host);
+  const nodeTypes = i >= fixtures.length && i % 4 === 1 ? withChoice(rand, graph, fx.host.nodeTypes) : fx.host.nodeTypes;
+  const canned = core.cannedHost({ ...fx.host, nodeTypes });
   const engine = make({ ...b, host: canned }) as core.Engine;
   try {
-    const problems = core.checkGraph(graph, (name) => ((trace.nodeTypes[name] = core.testNodeTypes(fx.host.nodeTypes)(name) ?? null), core.testNodeTypes(fx.host.nodeTypes)(name)));
+    const problems = core.checkGraph(graph, (name) => ((trace.nodeTypes[name] = core.testNodeTypes(nodeTypes)(name) ?? null), core.testNodeTypes(nodeTypes)(name)));
+    if (nodeTypes !== fx.host.nodeTypes) reached["broken: a choice port"]!++;
+    if (problems.some(core.notAChoice)) reached["broken: a value its choice port doesn't list (the checker's error)"]!++;
     await engine.start({ scope: "space_test", workflow: fx.name, graph, input: fx.host.input ?? {} }).catch(() => {});
     // Quiet, not counting the calls a canned host never answers (the trace has no answer for them either).
     let turns = 0;
@@ -327,6 +359,214 @@ for (let i = 0; i < CASES; i++) {
   }
 }
 
+// ---------- waits: side-by-side waits, choice ports, the rows a store keeps and the order it lists them in ----------
+
+const execPorts = (...names: string[]) => names.map((name) => ({ name, execution: true }));
+const offered = (value: string) => ({ value, label: value });
+/** The node types of "waits": an event with a value, and an action whose "choice" ports are listed each way one can be. */
+const WAIT_TYPES: Record<string, core.NodeTypeInfo> = {
+  "wt.event": { name: "wt.event", kind: "event", inputs: [], outputs: [...execPorts("then"), { name: "who", type: "string" }] },
+  "wt.ask": {
+    name: "wt.ask",
+    kind: "action",
+    inputs: [
+      ...execPorts("run"),
+      // "deep" is offered only under area "core"
+      { name: "mode", type: "choice", choices: [offered("fast"), offered("slow"), { ...offered("deep"), for: { port: "area", value: "core" } }] },
+      { name: "area", type: "choice", choices: [offered("core"), offered("ui")] },
+      { name: "none", type: "choice", choices: [] }, // nothing to offer yet: takes anything
+      { name: "bare", type: "choice" },
+      { name: "open", type: "string", choices: [offered("fast")] }, // a picker only: takes anything
+    ],
+    outputs: [...execPorts("then", "failed", "timeout"), { name: "value" }],
+  },
+};
+const LISTED: Record<string, string[]> = { mode: ["fast", "slow", "deep"], area: ["core", "ui"], none: ["fast"], bare: ["fast"], open: ["fast"] };
+const UNLISTED: Json[] = ["nope", "Fast", "fast ", "ui", 1, true, ["fast"], { value: "fast" }];
+const REFS = ["{{ input.x }}", "{{ ev.who }}", "as {{ input.x }}", "{{"];
+const WAIT_TIMES = ["1s", "90s", "5m", "1h", "1h", "2d", "30d", "400d"];
+const ON = ["answer", "event", "job", "time"] as const;
+
+/** What a branch's node does when the host runs it: waits (as `wait` says, `ms` from now for a wait on time), or is done at once. */
+type WaitPlan = { wait: Record<string, Json>; ms?: number };
+
+function waitCase(rand: () => number) {
+  const int = (n: number) => Math.floor(rand() * n);
+  const pick = <T>(list: readonly T[]): T => list[int(list.length)]!;
+  const nodes: Graph["nodes"] = [{ id: "ev", type: "wt.event" }];
+  const wires: Graph["wires"] = [];
+  const plans: Record<string, WaitPlan> = {};
+  const drawn = { listed: false, unlisted: false };
+  const ask = (id: string): Graph["nodes"][number] => {
+    const values: Record<string, Json> = {};
+    for (const port of Object.keys(LISTED)) {
+      const r = rand();
+      if (r < 0.4) continue;
+      if (r < 0.62) (values[port] = pick(LISTED[port]!)), (drawn.listed ||= port === "mode" || port === "area");
+      else if (r < 0.78) (values[port] = JSON.parse(JSON.stringify(pick(UNLISTED))) as Json), (drawn.unlisted ||= port === "mode" || port === "area");
+      else if (r < 0.84) values[port] = pick(["", null]);
+      else if (r < 0.93) values[port] = pick(REFS);
+      else wires.push({ from: { node: "ev", port: "who" }, to: { node: id, port } });
+    }
+    return { id, type: "wt.ask", ...(Object.keys(values).length ? { values } : {}), ...(rand() < 0.15 ? { timeout: pick(WAIT_TIMES) } : {}) };
+  };
+  const n = 1 + int(4);
+  if (n > 1) (nodes.push({ id: "fan", type: "flow.parallel" }), wires.push({ from: { node: "ev", port: "then" }, to: { node: "fan", port: "run" } }));
+  for (let i = 0; i < n; i++) {
+    const id = `w${i}`;
+    const timeout = rand() < 0.04 ? pick(["0s", "soon", ""]) : pick(WAIT_TIMES);
+    const r = rand();
+    if (r < 0.12) nodes.push({ id, type: "flow.wait", values: rand() < 0.5 ? { duration: timeout } : { event: `evt.${int(2)}`, timeout, ...(rand() < 0.3 ? { where: { n: int(2) } } : {}) } });
+    else {
+      nodes.push(ask(id));
+      if (r < 0.92) {
+        const on = pick(ON);
+        if (on === "time") plans[id] = { wait: { on }, ms: core.parseDuration(timeout) ?? 60_000 };
+        else if (on === "answer") plans[id] = { wait: { on, timeout, ...(rand() < 0.15 ? { match: { name: "answer", where: { step: id } } } : {}) } };
+        else if (on === "event") plans[id] = { wait: { on, timeout, match: { name: `evt.${int(2)}`, ...(rand() < 0.3 ? { where: { n: int(2) } } : {}) } } };
+        else plans[id] = { wait: { on, timeout, ...(rand() < 0.95 ? { job: `job_${i}` } : {}) } };
+        if (rand() < 0.03) delete plans[id]!.wait.timeout; // refused: a wait needs one
+      }
+    }
+    wires.push({ from: n > 1 ? { node: "fan", port: "abcd"[i]! } : { node: "ev", port: "then" }, to: { node: id, port: "run" } });
+    if (rand() < 0.3) (nodes.push(ask(`after${i}`)), wires.push({ from: { node: id, port: rand() < 0.8 ? "then" : "timeout" }, to: { node: `after${i}`, port: "run" } }));
+  }
+  return { graph: { nodes, wires, version: "1" } as Graph, plans, drawn };
+}
+
+/** A journal's entries (its lines after the first). */
+const entriesOf = (journal: string) => journal.trimEnd().split("\n").slice(1).map((l) => JSON.parse(l) as core.JournalEntry);
+Object.assign(reached, {
+  "waits: a choice port holds a value it lists": 0,
+  "waits: a value its choice port doesn't list (the checker's error)": 0,
+  "waits: runs started": 0,
+  "rows read from the store": 0,
+  "rows of a waiting run with a deadline": 0,
+  "rows of a run waiting on two or more steps": 0,
+  "rows of a run waiting on two or more kinds at once": 0,
+  "ListRuns in waiting order, with two or more runs": 0,
+  "rows from cut journals": 0,
+  "rows from cut journals: waiting with no deadline": 0,
+  "rows from cut journals: waiting on two or more kinds": 0,
+});
+const wrand = core.seeded(SEED ^ 0x5eed5);
+for (let i = 0; i < CASES; i++) {
+  const rand = wrand;
+  const int = (n: number) => Math.floor(rand() * n);
+  const pick = <T>(list: readonly T[]): T => list[int(list.length)]!;
+  const c = waitCase(rand);
+  const b = core.createMemoryBackend();
+  const clock = b.clock as unknown as { advance(ms: number): void; now(): number };
+  const { trace, make } = recorder();
+  const host = {
+    nodeType: (name: string) => (Object.hasOwn(WAIT_TYPES, name) ? WAIT_TYPES[name] : undefined),
+    runStep: async (req: StepRequest) => {
+      const plan = c.plans[req.node.id];
+      if (!plan || req.resume) return { done: { outputs: { value: req.step } } };
+      return { wait: plan.ms === undefined ? plan.wait : { ...plan.wait, until: clock.now() + plan.ms } } as never;
+    },
+  };
+  const engine = make({ ...b, host }) as core.Engine;
+  const seen: unknown[] = [];
+  const runs: string[] = [];
+  /** Each run's row as the store has it now, and what it waits on by its journal. */
+  const rows = async () => {
+    await engine.settled();
+    for (const run of runs) {
+      trace.ops.push({ op: "row", run });
+      const row = (await b.store.getIndex(run)) ?? null;
+      seen.push(structuredClone(row));
+      reached["rows read from the store"]!++;
+      if (row?.status !== "waiting") continue;
+      if (row.deadline !== undefined) reached["rows of a waiting run with a deadline"]!++;
+      const waiting = [...(core.replay(entriesOf(await engine.exportJournal(run)))?.waiting ?? [])];
+      if (waiting.length > 1) reached["rows of a run waiting on two or more steps"]!++;
+      if (new Set(waiting.map((s) => s.wait?.on ?? "answer")).size > 1) reached["rows of a run waiting on two or more kinds at once"]!++;
+    }
+  };
+  const list = async (q: core.ListRunsQuery) => {
+    await engine.settled();
+    trace.ops.push({ op: "list", q: q as unknown as Json });
+    try {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await engine.listRuns({ ...q, cursor });
+        ids.push(...page.runs.map((r) => r.run));
+        cursor = page.cursor;
+      } while (cursor !== undefined && ids.length < 1000);
+      seen.push(ids);
+      if (q.order === "waiting" && ids.length > 1) reached["ListRuns in waiting order, with two or more runs"]!++;
+    } catch (e) {
+      seen.push({ err: e instanceof core.EngineError ? e.code : "internal" });
+    }
+  };
+  try {
+    const problems = core.checkGraph(c.graph, host.nodeType);
+    jobs.push({ group: "waits: check", name: `waits ${i}`, job: { kind: "check", graph: c.graph, nodeTypes: WAIT_TYPES }, expect: { problems } });
+    if (c.drawn.listed) reached["waits: a choice port holds a value it lists"]!++;
+    if (problems.some(core.notAChoice)) reached["waits: a value its choice port doesn't list (the checker's error)"]!++;
+    for (let n = 1 + int(3); n > 0; n--) {
+      const started = await engine.start({ scope: "space_waits", workflow: `wf_${int(2)}`, graph: c.graph, input: { x: pick(["fast", "nope"]) } }).catch(() => undefined);
+      if (started) (runs.push(started.run), reached["waits: runs started"]!++);
+      await rows();
+      clock.advance(pick([0, 1, 1000, 61_000, 3_600_000]));
+    }
+    let sent = 0;
+    for (let n = int(7); n > 0 && runs.length; n--) {
+      const run = pick(runs);
+      const r = rand();
+      const id = `s${i}_${sent++}`;
+      const node = `w${int(4)}`;
+      if (r < 0.25) await engine.signal(run, { id, name: "answer", payload: { step: node, answer: pick(["yes", "no"]) } }).catch(() => {});
+      else if (r < 0.4) await engine.signal(run, { id, name: `evt.${int(2)}`, ...(rand() < 0.7 ? { payload: { n: int(2) } } : {}) }).catch(() => {});
+      else if (r < 0.55) await engine.signal(run, { id, name: "job.done", payload: { job: `job_${int(4)}` } }).catch(() => {});
+      else if (r < 0.9) {
+        // time passes: a step at a time, or to the next deadline; whatever is due is woken
+        const next = b.timer.next();
+        clock.advance(next && rand() < 0.5 ? Math.max(0, next.at - clock.now()) : pick([1000, 90_000, 3_600_000, 2 * 86_400_000]));
+        await engine.settled();
+        for (const due of b.timer.take(clock.now())) await engine.wake(due).catch(() => {});
+      } else if (r < 0.95) await engine.wake(run).catch(() => {});
+      else await engine.cancel(run, "stopped").catch(() => {});
+      await rows();
+      if (rand() < 0.3) await list({ scope: "space_waits", order: "waiting", limit: 1 + int(3) });
+    }
+    await list({ scope: "space_waits", order: "waiting", limit: 1 + int(2) });
+    await list({ scope: "space_waits", order: "waiting", waitingOn: pick(ON) });
+    if (rand() < 0.2) await list({ scope: "space_waits", order: "waiting", ...(rand() < 0.5 ? { status: ["waiting"] } : { failedFirst: true }) }); // refused
+    if (rand() < 0.2) await list({ scope: "space_waits", workflow: "wf_0", limit: 1 });
+    const expect = (await traced(trace, engine, seen)) as { journals: (string | null)[] };
+    jobs.push({ group: "waits: run", name: `waits ${i}`, job: trace as unknown as Record<string, unknown>, expect });
+    // The same journals cut short, some of their waits changed: the row each core makes of the entries alone.
+    for (const journal of expect.journals) {
+      if (!journal) continue;
+      const all = entriesOf(journal);
+      const waits = all.filter((e) => e.type === "step_waiting");
+      const cut = waits.length && rand() < 0.8 ? pick(waits).seq + int(3) : 1 + int(all.length);
+      const none = rand() < 0.3; // no wait of this one has a deadline
+      const entries = all.filter((e) => e.seq <= cut).map((e): core.JournalEntry => {
+        if (e.type !== "step_waiting") return e;
+        const r = rand();
+        if (none || r < 0.35) return { ...e, deadline: null };
+        if (r < 0.5) return { ...e, deadline: e.at + pick([1, 60_000, 86_400_000]) };
+        if (r < 0.65) return { ...e, wait: { ...e.wait, on: pick(ON) } };
+        return e;
+      });
+      const st = core.replay(entries);
+      const row = st ? core.indexRowOf(st) : null;
+      jobs.push({ group: "rows", name: `waits ${i} to ${cut}`, job: { kind: "row", entries }, expect: { row } });
+      reached["rows from cut journals"]!++;
+      if (row?.status === "waiting" && row.deadline === undefined) reached["rows from cut journals: waiting with no deadline"]!++;
+      if (st && row?.status === "waiting" && new Set([...st.waiting].map((s) => s.wait?.on ?? "answer")).size > 1) reached["rows from cut journals: waiting on two or more kinds"]!++;
+    }
+  } catch (e) {
+    skip("waits"); // the TypeScript core itself threw on it
+    const why = `waits, TS threw: ${String((e as Error)?.message ?? e).slice(0, 80)}`;
+    reasons[why] = (reasons[why] ?? 0) + 1;
+  }
+}
+
 // ---------- the Rust side, and the diff ----------
 
 // --store sqlite: the Rust half keeps its journals in SQLite (crates/buffaflow's store), each run in a database of its own.
@@ -334,8 +574,8 @@ const bin = `${root}crates/target/release/examples/${process.argv[process.argv.i
 const out = spawnSync(bin, { input: jobs.map((j) => JSON.stringify(j.job)).join("\n") + "\n", maxBuffer: 1 << 30, encoding: "utf8" });
 if (out.status !== 0) throw new Error(`${bin} failed: ${out.stderr || out.error}`);
 const answers = out.stdout.trimEnd().split("\n");
-/** Problems are compared as sets of JSON objects (key order is TS's own); journals as bytes. */
-const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) && "severity" in x ? Object.fromEntries(Object.entries(x).sort()) : x));
+/** Problems and index rows are compared whatever their keys' order (it is TS's own); journals as bytes. */
+const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) && ("severity" in x || "startedAt" in x) ? Object.fromEntries(Object.entries(x).sort()) : x));
 const counts: Record<string, { same: number; differ: number }> = {};
 const shown: string[] = [];
 jobs.forEach((j, i) => {
@@ -355,5 +595,6 @@ console.log(`goldens: ${fixtures.length - goldenDiffers.length}/${fixtures.lengt
 for (const [group, c] of Object.entries(counts)) console.log(`${group}: ${c.same}/${c.same + c.differ} the same${skipped[group.split(":")[0]!] ? ` (${skipped[group.split(":")[0]!]} left out)` : ""}`);
 console.log(`broken: ${started.clean} graphs had no error from the checker, ${started.runs} started a run, ${started.entries} journal entries in all`);
 if (Object.keys(reasons).length) console.log(`broken, left out: ${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${n} ${why}`).join("; ")}`);
+console.log(`reached:\n${Object.entries(reached).map(([what, n]) => `  ${n} ${what}`).join("\n")}`);
 if (shown.length) console.log("\n" + shown.join("\n\n"));
 process.exit(Object.values(counts).some((c) => c.differ) ? 1 : 0);
