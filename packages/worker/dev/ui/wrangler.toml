@@ -1,0 +1,17 @@
+# Local only (`pnpm dev:ui`, never deployed): the runs UI on the engine Worker. A stand-in for Spacesheep's Worker,
+# `spacesheep-app`, serves the built UI (../../../ui/dist) and proxies its Connect calls to the engine's Engine
+# entrypoint, pinning each run to one scope as Spacesheep pins a page's runs to its space. Its GraphSteps answers
+# from the UI's seed workflows (ui/scripts/real). See ../README.md.
+name = "spacesheep-app"
+main = "ui-host.ts"
+compatibility_date = "2026-12-01"
+# The CLI's FixtureHost imports node:fs and node:crypto (it never touches a file here).
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "../../../ui/dist"
+
+[[services]]
+binding = "ENGINE"
+service = "graph-engine"
+entrypoint = "Engine"

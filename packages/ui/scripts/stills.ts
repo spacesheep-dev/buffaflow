@@ -11,6 +11,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
+import type { RunStatus } from "@graph-engine/core";
+import { engineAt } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -61,13 +63,13 @@ async function open(page: Page, engine: string, theme: string, hash = "", settle
 
 /** The failed run to show: "Release notes" (design B's run) when there is one, else the first failed. */
 const failedRunId = async (): Promise<string> => {
-  const r = (await (await fetch(`${base}/v1/runs?status=failed&limit=50`)).json()) as { runs: Array<{ run: string; workflow?: string }> };
-  return (r.runs.find((x) => x.workflow === W.release) ?? r.runs[0]!).run;
+  const runs = await engineAt(base).runs({ status: ["failed"], limit: 50 });
+  return (runs.find((x) => x.workflow === W.release) ?? runs[0]!).run;
 };
 const runOf = async (workflow: string, status = ""): Promise<string> => {
   for (let i = 0; i < 40; i++) {
-    const r = (await (await fetch(`${base}/v1/runs?workflow=${encodeURIComponent(workflow)}&status=${status}&limit=1`)).json()) as { runs: Array<{ run: string }> };
-    if (r.runs[0]) return r.runs[0].run;
+    const [r] = await engineAt(base).runs({ workflow, ...(status ? { status: [status as RunStatus] } : {}), limit: 1 });
+    if (r) return r.run;
     await new Promise((ok) => setTimeout(ok, 500)); // the live run restarts every few seconds
   }
   throw new Error(`no ${status} run of ${workflow}`);

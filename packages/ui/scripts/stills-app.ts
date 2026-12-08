@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { engineAt } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const args = process.argv.slice(2);
@@ -58,10 +59,9 @@ async function open(page: Page, engine: string, theme: string, hash: string, wai
   if (wait) await settle(page);
 }
 
-const j = async <T>(path: string): Promise<T> => (await (await fetch(`${base}/v1${path}`)).json()) as T;
 const failedRun = async () => {
-  const r = await j<{ runs: Array<{ run: string; workflow?: string }> }>("/runs?status=failed&limit=50");
-  return (r.runs.find((x) => x.workflow === "Release notes" || x.workflow === decodeURIComponent(WF)) ?? r.runs[0]!).run;
+  const runs = await engineAt(base).runs({ status: ["failed"], limit: 50 });
+  return (runs.find((x) => x.workflow === "Release notes" || x.workflow === decodeURIComponent(WF)) ?? runs[0]!).run;
 };
 
 const PAGES: Array<[string, string]> = [

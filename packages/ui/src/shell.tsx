@@ -35,6 +35,9 @@ export function parseRoute(hash: string): Route {
   }
 }
 
+/** The sections a host with no library (the Worker, behind Spacesheep) has nothing for. */
+const LIBRARY_PAGES = new Set<Route["page"]>(["workflows", "workflow", "node-types", "settings"]);
+
 const NAV: Array<{ page: Route["page"]; href: string; label: string; short?: string; icon: preact.JSX.Element; key: string }> = [
   { page: "runs", href: "#/runs", label: "Runs", icon: icons.runs, key: "1" },
   { page: "workflows", href: "#/workflows", label: "Workflows", icon: icons.workflows, key: "2" },
@@ -75,6 +78,13 @@ export function Shell({ client, theme, phone }: ShellProps) {
   };
   // shared by the workflow page, the run's graph tab, Waiting on you and the catalogue
   const types = useLoad(client, "node-types", () => client.nodeTypes(), 120_000);
+  // no library (LibraryService unimplemented): Workflows, Node types and Settings go, and so does Start a run with them
+  const library = useLoad(client, "has-library", () => client.hasLibrary(), 120_000);
+  const noLibrary = library.data === false;
+  const nav = useMemo(() => (noLibrary ? NAV.filter((n) => !LIBRARY_PAGES.has(n.page)) : NAV), [noLibrary]);
+  useEffect(() => {
+    if (noLibrary && LIBRARY_PAGES.has(route.page)) go("#/runs", true);
+  }, [noLibrary, route.page]);
   // the nav's count: one small read, every 20 s
   const waiting = useLoad(client, "waiting-count", () => client.waitingCount(), 20_000);
 
@@ -88,7 +98,7 @@ export function Shell({ client, theme, phone }: ShellProps) {
       const t = e.composedPath()[0] as HTMLElement | undefined;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
       if (t?.closest?.(".dialog")) return;
-      const n = NAV.find((x) => x.key === e.key);
+      const n = nav.find((x) => x.key === e.key);
       if (n) {
         go(n.href);
         e.preventDefault();
@@ -96,7 +106,7 @@ export function Shell({ client, theme, phone }: ShellProps) {
     };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
-  }, [go]);
+  }, [go, nav]);
 
   const page = useMemo(() => {
     switch (route.page) {
@@ -135,7 +145,7 @@ export function Shell({ client, theme, phone }: ShellProps) {
           <div class="logo">S</div>
           <span>Workflows</span>
         </div>
-        {NAV.map((n) => (
+        {nav.map((n) => (
           <a key={n.page} class={`nav-i${section === n.page ? " on" : ""}`} href={n.href} aria-current={section === n.page ? "page" : undefined}>
             {n.icon}
             <span class="nl">{phone ? (n.short ?? n.label) : n.label}</span>

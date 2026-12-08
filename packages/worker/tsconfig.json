@@ -3,9 +3,21 @@
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023"],
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "@cloudflare/workers-types",
+      "@cloudflare/vitest-plugin/types"
+    ],
     "noEmit": true
   },
-  "include": ["src", "test", "dev"]
+  "include": [
+    "src",
+    "test",
+    "dev"
+  ],
+  "exclude": [
+    "dev/ui"
+  ]
 }
