@@ -1,4 +1,4 @@
-// Drives <graph-engine-app> against an engine and checks each section: Workflows, a workflow's graph, starting a run
+// Drives <buffaflow-app> against an engine and checks each section: Workflows, a workflow's graph, starting a run
 // from the form (it opens in Runs), a run on its graph, Waiting on you, Node types and Settings.
 //
 //   node scripts/smoke-app.ts --base http://127.0.0.1:7431 --workflow release   (the real engine: scripts/real/seed.sh,
@@ -77,9 +77,9 @@ async function check(name: string, fn: () => Promise<void>): Promise<void> {
     if (traceFile) console.log(`  at ${page.url()}`);
   }
 }
-const q = (sel: string) => page.locator(`graph-engine-app ${sel}`);
-const count = (sel: string) => page.evaluate((s) => document.querySelector("graph-engine-app")!.shadowRoot!.querySelectorAll(s).length, sel);
-const text = (sel: string) => page.evaluate((s) => document.querySelector("graph-engine-app")!.shadowRoot!.querySelector(s)?.textContent ?? "", sel);
+const q = (sel: string) => page.locator(`buffaflow-app ${sel}`);
+const count = (sel: string) => page.evaluate((s) => document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(s).length, sel);
+const text = (sel: string) => page.evaluate((s) => document.querySelector("buffaflow-app")!.shadowRoot!.querySelector(s)?.textContent ?? "", sel);
 async function until(what: string, fn: () => Promise<boolean>, ms = 15000): Promise<void> {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
@@ -227,7 +227,7 @@ await check("Tab reaches every control in order, each with a focus ring", async 
   for (const hash of pages) {
     await go(hash);
     await page.waitForTimeout(300);
-    const positive = await page.evaluate(() => [...document.querySelector("graph-engine-app")!.shadowRoot!.querySelectorAll("[tabindex]")].filter((e) => Number(e.getAttribute("tabindex")) > 0).length);
+    const positive = await page.evaluate(() => [...document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll("[tabindex]")].filter((e) => Number(e.getAttribute("tabindex")) > 0).length);
     if (positive) bad.push(`${hash}: ${positive} elements with a positive tabindex`);
     const walk = await tabWalk();
     if (walk.length < 3) bad.push(`${hash}: Tab reached only ${walk.length} elements`);
@@ -444,7 +444,7 @@ await check("1 to 5 move between sections", async () => {
 if (!LIB) {
   await check("with no library, Workflows, Node types and Settings leave the nav, and their links open Runs", async () => {
     await go("#/runs");
-    const items = await page.evaluate(() => [...document.querySelector("graph-engine-app")!.shadowRoot!.querySelectorAll(".nav-i .nl")].map((e) => e.textContent));
+    const items = await page.evaluate(() => [...document.querySelector("buffaflow-app")!.shadowRoot!.querySelectorAll(".nav-i .nl")].map((e) => e.textContent));
     if (items.join(",") !== "Runs,Waiting on you") throw new Error(`the nav shows ${items.join(", ")}`);
     for (const hash of ["#/workflows", `#/workflows/${encodeURIComponent(wf)}/start`, "#/node-types", "#/settings"]) {
       await page.goto(`${base}/?theme=light${hash}`);

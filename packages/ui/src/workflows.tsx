@@ -70,7 +70,7 @@ export function WorkflowsPage(p: PageProps) {
           (shown.length === 0 ? (
             <div class="state">
               <h3>{q ? "No workflows match" : "No workflows yet"}</h3>
-              <p>{q ? `Nothing is called “${q}”.` : "Save a graph as JSON in the workflows folder (graph-engine dev --workflows <dir>) and it shows here."}</p>
+              <p>{q ? `Nothing is called “${q}”.` : "Save a graph as JSON in the workflows folder (buffaflow dev --workflows <dir>) and it shows here."}</p>
               {q && (
                 <button class="btn" onClick={() => setQ("")}>
                   Show all

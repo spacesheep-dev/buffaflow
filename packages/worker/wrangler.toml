@@ -1,7 +1,7 @@
-# The graph engine's Worker. Reached only through service bindings: Spacesheep binds its `Engine` entrypoint
+# Buffaflow's Worker. Reached only through service bindings: Spacesheep binds its `Engine` entrypoint
 # (RPC, and fetch() for the runs UI's HTTP routes, which Spacesheep proxies). No public route, no D1, no R2,
 # no secrets: every run's journal lives in its own Durable Object's SQLite.
-name = "graph-engine"
+name = "buffaflow"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false

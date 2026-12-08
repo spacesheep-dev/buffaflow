@@ -1,4 +1,4 @@
-// `graph-engine`: run graphs on a laptop, on a SQLite file, with stand-in nodes.
+// `buffaflow`: run graphs on a laptop, on a SQLite file, with stand-in nodes.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Graph, Json, RunId, RunStatus, RunView, Signal, StartRequest } from "@buffaflow/core";
@@ -20,7 +20,7 @@ const defaultIo = (): Io => ({
   color: !!process.stdout.isTTY && !process.env.NO_COLOR,
 });
 
-export const USAGE = `graph-engine: run graph workflows on this machine
+export const USAGE = `buffaflow: run graph workflows on this machine
 
   run <graph.json> [--input x.json] [--host fixtures.json | --host http://…]   run until it ends or waits
   run <graph.json> --remote <url>    run it on an engine there (Connect), and follow it
@@ -36,7 +36,7 @@ export const USAGE = `graph-engine: run graph workflows on this machine
   new <name>                         scaffold a graph, its fixtures and an input
   dev [--port 7420]                  the HTTP API and runs UI, waking runs when they're due
 
-Every command takes --db <file> (default runs.sqlite, or $GRAPH_ENGINE_DB) and --json.
+Every command takes --db <file> (default runs.sqlite, or $BUFFAFLOW_DB) and --json.
 --otel sends spans and metrics to OpenTelemetry, OTLP over HTTP to $OTEL_EXPORTER_OTLP_ENDPOINT
 (default http://localhost:4318).
 run, resume and signal take --wait <duration> (default 60s): how long to stay for a retry or a timer
@@ -85,15 +85,15 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<number
     }
   } catch (e) {
     if (e instanceof UsageError) {
-      io.err(`graph-engine: ${e.message}\nrun graph-engine --help for the commands`);
+      io.err(`buffaflow: ${e.message}\nrun buffaflow --help for the commands`);
       return 2;
     }
     if (e instanceof NotReadyError) {
-      io.err(`graph-engine: ${e.message}`);
+      io.err(`buffaflow: ${e.message}`);
       return 3;
     }
-    io.err(`graph-engine: ${(e as Error).message}`);
-    if (process.env.GRAPH_ENGINE_DEBUG) io.err((e as Error).stack ?? "");
+    io.err(`buffaflow: ${(e as Error).message}`);
+    if (process.env.BUFFAFLOW_DEBUG) io.err((e as Error).stack ?? "");
     return 1;
   }
 }
@@ -104,7 +104,7 @@ export function envOptions(args: Parsed, host?: string): EnvOptions {
   const opts: EnvOptions = {};
   if (!args.flags.memory) opts.db = dbPath(flag(args, "db"));
   if (host !== undefined) opts.host = host;
-  const calls = flag(args, "calls") ?? process.env.GRAPH_ENGINE_CALL_LOG;
+  const calls = flag(args, "calls") ?? process.env.BUFFAFLOW_CALL_LOG;
   if (calls) opts.callLog = resolve(calls);
   if (args.flags.otel) opts.otel = true;
   return opts;
@@ -205,9 +205,9 @@ function report(view: RunView, io: Io, json: boolean): number {
       const match = s.waitingOn?.match;
       if (!match) continue;
       const where = match.where ? ` '${JSON.stringify(match.where)}'` : "";
-      io.out(`  send it:   graph-engine signal ${r.run} ${match.name}${where}`);
+      io.out(`  send it:   buffaflow signal ${r.run} ${match.name}${where}`);
     }
-    io.out(`  carry on:  graph-engine resume ${r.run}   (or keep graph-engine dev running)`);
+    io.out(`  carry on:  buffaflow resume ${r.run}   (or keep buffaflow dev running)`);
   }
   return r.status === "failed" ? 1 : 0;
 }
@@ -220,7 +220,7 @@ function waitFlag(args: Parsed): number {
 // ---------- commands ----------
 
 async function cmdRun(args: Parsed, io: Io): Promise<number> {
-  const graphPath = need(args, 0, "the graph: graph-engine run <graph.json>");
+  const graphPath = need(args, 0, "the graph: buffaflow run <graph.json>");
   const graph = readJsonFile<Graph>(graphPath, "graph");
   if (!Array.isArray(graph.nodes) || !Array.isArray(graph.wires)) throw new UsageError(`${graphPath} isn't a graph: it needs nodes and wires`);
   const remote = flag(args, "remote");
@@ -291,7 +291,7 @@ async function carryOn(env: Env, args: Parsed, io: Io, run: RunId, act: () => Pr
 }
 
 async function cmdResume(args: Parsed, io: Io): Promise<number> {
-  const run = need(args, 0, "the run: graph-engine resume <run>");
+  const run = need(args, 0, "the run: buffaflow resume <run>");
   return withEnv(args, async (env) => {
     const view = await getRun(env, run);
     if (TERMINAL.includes(view.index.status)) {
@@ -304,8 +304,8 @@ async function cmdResume(args: Parsed, io: Io): Promise<number> {
 }
 
 async function cmdSignal(args: Parsed, io: Io): Promise<number> {
-  const run = need(args, 0, "the run: graph-engine signal <run> <name> [payload]");
-  const name = need(args, 1, "the signal's name: graph-engine signal <run> <name> [payload]");
+  const run = need(args, 0, "the run: buffaflow signal <run> <name> [payload]");
+  const name = need(args, 1, "the signal's name: buffaflow signal <run> <name> [payload]");
   const raw = args.positional[2];
   const signal: Signal = { id: flag(args, "id") ?? newSignalId(), name };
   if (raw !== undefined) signal.payload = jsonArg(raw, "payload", true);
@@ -313,7 +313,7 @@ async function cmdSignal(args: Parsed, io: Io): Promise<number> {
 }
 
 async function cmdCancel(args: Parsed, io: Io): Promise<number> {
-  const run = need(args, 0, "the run: graph-engine cancel <run>");
+  const run = need(args, 0, "the run: buffaflow cancel <run>");
   return withEnv(args, async (env) => {
     const view0 = await getRun(env, run);
     const json = !!args.flags.json;
@@ -345,7 +345,7 @@ async function cmdLs(args: Parsed, io: Io): Promise<number> {
 }
 
 async function cmdShow(args: Parsed, io: Io): Promise<number> {
-  const run = need(args, 0, "the run: graph-engine show <run>");
+  const run = need(args, 0, "the run: buffaflow show <run>");
   return withEnv(args, async (env) => {
     const view = await getRun(env, run);
     io.out(args.flags.json ? JSON.stringify(view, null, 2) : runSummary(view));
@@ -354,7 +354,7 @@ async function cmdShow(args: Parsed, io: Io): Promise<number> {
 }
 
 async function cmdHistory(args: Parsed, io: Io): Promise<number> {
-  const run = need(args, 0, "the run: graph-engine history <run>");
+  const run = need(args, 0, "the run: buffaflow history <run>");
   return withEnv(args, async (env) => {
     await getRun(env, run);
     const printer = new JournalPrinter(io.out, { color: io.color });
@@ -373,7 +373,7 @@ async function cmdHistory(args: Parsed, io: Io): Promise<number> {
 }
 
 async function cmdExport(args: Parsed, io: Io): Promise<number> {
-  const run = need(args, 0, "the run: graph-engine export <run> > run.jsonl");
+  const run = need(args, 0, "the run: buffaflow export <run> > run.jsonl");
   return withEnv(args, async (env) => {
     await getRun(env, run);
     for await (const page of env.engine.exportJournalPages(run)) io.out(page.replace(/\n$/, ""));

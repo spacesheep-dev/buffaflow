@@ -94,7 +94,7 @@ describe("telemetry wiring", () => {
     expect(traces.length).toBeGreaterThan(0);
     expect(metrics.length).toBeGreaterThan(0);
     const spans = Buffer.concat(traces.map((t) => t.body)).toString("latin1");
-    for (const name of ["graph.run.activation", "graph.step", "graph.journal.append", "graph-engine"]) expect(spans).toContain(name);
+    for (const name of ["graph.run.activation", "graph.step", "graph.journal.append", "buffaflow"]) expect(spans).toContain(name);
     const points = Buffer.concat(metrics.map((m) => m.body)).toString("latin1");
     for (const name of ["graph.runs.started", "graph.step.duration", "graph.journal.append.duration"]) expect(points).toContain(name);
     // Without --otel nothing is sent.

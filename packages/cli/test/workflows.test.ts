@@ -1,4 +1,4 @@
-// The library's routes on `graph-engine dev`: workflows in a folder, node types, graph checks, settings.
+// The library's routes on `buffaflow dev`: workflows in a folder, node types, graph checks, settings.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -64,7 +64,7 @@ afterEach(async () => {
   process.env = { ...saved };
 });
 
-describe("workflow routes on graph-engine dev", () => {
+describe("workflow routes on buffaflow dev", () => {
   it("lists an empty library when the folder is missing", async () => {
     const { call, wf } = await start();
     expect(existsSync(wf)).toBe(false);

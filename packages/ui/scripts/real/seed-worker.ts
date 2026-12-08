@@ -1,5 +1,5 @@
 // The UI smoke tests' runs, started on the engine Worker under `pnpm dev:ui` as scripts/real/seed.sh starts them on
-// `graph-engine dev`: a failed release and invoice, onboard waiting on time, approval waiting on an answer, a running
+// `buffaflow dev`: a failed release and invoice, onboard waiting on time, approval waiting on an answer, a running
 // triage. Each over EngineService in proto JSON, through the stand-in, which pins the scope.
 //
 //   (cd packages/worker && pnpm dev:ui), then: node packages/ui/scripts/real/seed-worker.ts [http://localhost:8787]

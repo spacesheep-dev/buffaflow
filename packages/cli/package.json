@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "type": "module",
   "bin": {
-    "graph-engine": "./bin/graph-engine.ts"
+    "buffaflow": "./bin/buffaflow.ts"
   },
   "exports": {
     ".": "./src/index.ts"

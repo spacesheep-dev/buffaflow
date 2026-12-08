@@ -1,4 +1,4 @@
-// <graph-engine-app base-url="https://engine.example" theme="auto|light|dark">
+// <buffaflow-app base-url="https://engine.example" theme="auto|light|dark">
 // The library's whole UI as one element: runs, workflows, waiting steps, node types and settings, routed by the
 // page's hash (#/runs/<run>, #/workflows/<id>, #/waiting, #/node-types, #/settings). Styles live in its shadow root.
 import { render } from "preact";
@@ -8,7 +8,7 @@ import { graphCss } from "./graph-view.ts";
 import { Shell } from "./shell.tsx";
 import css from "./styles.css?inline";
 
-export class GraphEngineApp extends HTMLElement {
+export class BuffaflowApp extends HTMLElement {
   static observedAttributes = ["base-url", "theme"];
   private root?: ShadowRoot;
   private client?: Client;
@@ -59,4 +59,4 @@ export class GraphEngineApp extends HTMLElement {
   }
 }
 
-if (!customElements.get("graph-engine-app")) customElements.define("graph-engine-app", GraphEngineApp);
+if (!customElements.get("buffaflow-app")) customElements.define("buffaflow-app", BuffaflowApp);

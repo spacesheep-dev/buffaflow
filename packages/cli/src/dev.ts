@@ -1,4 +1,4 @@
-// `graph-engine dev`: the HTTP API and the runs UI over the runs file, waking runs when they're due.
+// `buffaflow dev`: the HTTP API and the runs UI over the runs file, waking runs when they're due.
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import type { Graph, LimitConfig, NodeTypeInfo, RunId, RunIndexRow } from "@buffaflow/core";
@@ -167,7 +167,7 @@ async function allRuns(env: Env, status: RunIndexRow["status"]): Promise<RunInde
 export async function cmdDev(args: Parsed, io: Io): Promise<number> {
   const dev = await startDev(args, io);
   const ui = fileExists(resolve(flag(args, "ui") ?? UI_DIST, "index.html")) ? "runs UI" : "placeholder page (runs UI not built)";
-  io.out(`graph-engine dev on ${dev.url}  (${ui}; API at ${dev.url}/v1/runs; runs file ${dev.env.db ?? "memory"}; workflows in ${dev.workflows})`);
+  io.out(`buffaflow dev on ${dev.url}  (${ui}; API at ${dev.url}/v1/runs; runs file ${dev.env.db ?? "memory"}; workflows in ${dev.workflows})`);
   io.out("Ctrl-C to stop. Waiting runs wake on time while this runs.");
   await new Promise<void>((done) => {
     const stop = () => {

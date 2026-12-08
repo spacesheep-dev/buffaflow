@@ -1,4 +1,4 @@
-// Stills of <graph-engine-app>, the library's whole UI: each section and the four states (loading, empty, error,
+// Stills of <buffaflow-app>, the library's whole UI: each section and the four states (loading, empty, error,
 // offline), at 1440 and 390 wide, light and dark.
 //
 //   node scripts/stills-app.ts [outDir] [--base http://localhost:8787] [--only workflows]   (run `pnpm build` first)
@@ -47,7 +47,7 @@ async function shot(page: Page, name: string): Promise<void> {
 const settle = async (page: Page) => {
   await page
     .waitForFunction(() => {
-      const r = document.querySelector("graph-engine-app")?.shadowRoot;
+      const r = document.querySelector("buffaflow-app")?.shadowRoot;
       return !!r && !!r.querySelector(".shell-main > *") && !r.querySelector(".progress") && !r.querySelector(".skel");
     }, undefined, { timeout: 15000 })
     .catch(() => {});
@@ -89,9 +89,9 @@ for (const w of [1440, 390]) {
     if (want("workflow")) {
       // a node picked: its ports and settings beside the graph
       await open(page, base, theme, `#/workflows/${WF}`);
-      await page.locator("graph-engine-app .gn", { hasText: "Summarise" }).first().click();
+      await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(200);
-      if (w < 600) await page.locator("graph-engine-app .side").scrollIntoViewIfNeeded();
+      if (w < 600) await page.locator("buffaflow-app .side").scrollIntoViewIfNeeded();
       await shot(page, `workflow-node-${tag}`);
     }
     if (want("start")) {
@@ -102,11 +102,11 @@ for (const w of [1440, 390]) {
       const failed = await failedRun();
       await open(page, base, theme, `#/runs/${failed}`);
       await shot(page, `runs-${tag}`);
-      await page.locator("graph-engine-app .tab", { hasText: "Graph" }).click();
+      await page.locator("buffaflow-app .tab", { hasText: "Graph" }).click();
       await page.waitForTimeout(300);
       await shot(page, `run-graph-${tag}`);
       // the same click on a node opens the same step panel
-      await page.locator("graph-engine-app .gn", { hasText: "Summarise" }).first().click();
+      await page.locator("buffaflow-app .gn", { hasText: "Summarise" }).first().click();
       await page.waitForTimeout(300);
       await shot(page, `run-graph-step-${tag}`);
     }

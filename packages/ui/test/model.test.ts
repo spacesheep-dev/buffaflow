@@ -92,7 +92,7 @@ describe("the timeline", () => {
   });
 
   it("counts a For each's items across all its body nodes (the real engine's journal)", () => {
-    // graph-engine dev: 12 commits, 4 at once, each item Summarise then Join; commit 7 fails 3 times and the run fails
+    // buffaflow dev: 12 commits, 4 at once, each item Summarise then Join; commit 7 fails 3 times and the run fails
     const entries = readFileSync(new URL("./real-release-notes.jsonl", import.meta.url), "utf8")
       .split("\n")
       .filter((l) => l.startsWith('{"seq"'))

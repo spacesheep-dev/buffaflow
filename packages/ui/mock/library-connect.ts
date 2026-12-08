@@ -1,4 +1,4 @@
-// The mock's LibraryService over Connect, as `graph-engine dev` serves it, with the same /x/<flags> states as the
+// The mock's LibraryService over Connect, as `buffaflow dev` serves it, with the same /x/<flags> states as the
 // mock's HTTP routes: fail, fail-list, fail-run, empty, no-library (a host that keeps no graphs, as the Worker).
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { create } from "@bufbuild/protobuf";

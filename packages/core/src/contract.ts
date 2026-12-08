@@ -446,7 +446,7 @@ export interface EngineApi {
 }
 
 /**
- * HTTP for the runs UI, served the same by the Worker and by the local dev server (`graph-engine dev`).
+ * HTTP for the runs UI, served the same by the Worker and by the local dev server (`buffaflow dev`).
  * JSON bodies; errors are {error: {code, message}}: 400 invalid, 403 forbidden (dev: not a local origin), 404 not_found,
  * 409 conflict, 413 too_large, 429 too_many_watchers, 500 internal. Limits: docs/semantics.md section 10.
  *

@@ -1,4 +1,4 @@
-// `graph-engine dev`: the HTTP API from contract.ts over a local engine, plus the runs UI's static files.
+// `buffaflow dev`: the HTTP API from contract.ts over a local engine, plus the runs UI's static files.
 // EngineService (engine-connect.ts) and LibraryService (connect.ts) are served over Connect beside it.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -358,11 +358,11 @@ function serveStatic(uiDir: string | undefined, pathname: string, res: ServerRes
 
 const PLACEHOLDER = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>graph-engine dev</title>
+<title>buffaflow dev</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;color:#222}
 code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}code{background:#222}}</style>
 </head><body>
-<h1>graph-engine dev</h1>
+<h1>buffaflow dev</h1>
 <p>The API is up. The runs UI isn't built yet: run <code>pnpm --filter @buffaflow/ui build</code>, then reload.</p>
 <p>Meanwhile: <a href="/v1/runs?failedFirst=1">/v1/runs</a></p>
 <ul id="runs"></ul>

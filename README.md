@@ -1,4 +1,4 @@
-# graph-engine
+# Buffaflow
 
 A durable engine for graph workflows: it is handed a graph and an input, runs it to the end, and remembers where
 every run is. One append-only journal per run; resume from the last finished step after any crash or deploy.
@@ -11,7 +11,7 @@ Spec: PROJ-51 engine spec page. Contract: `packages/core/src/contract.ts` (only 
 | `core` | Graph walker, journal, flow nodes, retries, waits, memory store, golden-journal runner |
 | `store-sqlite`, `store-postgres`, `conformance` | Stores, timers and locks off Cloudflare, and the tests every store must pass |
 | `worker` | Cloudflare Worker: one Durable Object per run, alarms, run index, limiter, RPC + HTTP |
-| `cli` | `graph-engine run/resume/history/export/replay/dev` on a SQLite file, with stand-in nodes |
+| `cli` | `buffaflow run/resume/history/export/replay/dev` on a SQLite file, with stand-in nodes |
 | `otel` | The engine's telemetry on OpenTelemetry (`@opentelemetry/api` only), and trace context for the Worker |
 | `ui` | The runs inspector (timeline), the same locally and inside Spacesheep |
 | `bench`, `packages/core/test/fuzz` | Crash-at-every-write fuzzing, property tests, benchmarks |
@@ -30,9 +30,9 @@ import { otelTelemetry } from "@buffaflow/otel";
 const engine = createEngine({ ...opts, telemetry: otelTelemetry() }); // the global tracer and meter
 ```
 
-- **Locally:** `graph-engine run … --otel` or `graph-engine dev --otel` send OTLP over HTTP to
+- **Locally:** `buffaflow run … --otel` or `buffaflow dev --otel` send OTLP over HTTP to
   `$OTEL_EXPORTER_OTLP_ENDPOINT` (default `http://localhost:4318`), as service `$OTEL_SERVICE_NAME` (default
-  `graph-engine`). Try it with `docker run -p 16686:16686 -p 4318:4318 jaegertracing/jaeger` and open
+  `buffaflow`). Try it with `docker run -p 16686:16686 -p 4318:4318 jaegertracing/jaeger` and open
   http://localhost:16686.
 - **Trace context:** a run's start joins its caller's trace (`StartRequest.trace`, or a `traceparent` header on
   `POST /v1/runs`), and `run_started.trace` keeps the start's context. Each host call gets its own span's context in

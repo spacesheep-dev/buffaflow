@@ -152,9 +152,9 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
   return env;
 }
 
-/** The runs file: --db, else $GRAPH_ENGINE_DB, else runs.sqlite here. */
+/** The runs file: --db, else $BUFFAFLOW_DB, else runs.sqlite here. */
 export function dbPath(flag: string | undefined): string {
-  return flag ?? process.env.GRAPH_ENGINE_DB ?? "runs.sqlite";
+  return flag ?? process.env.BUFFAFLOW_DB ?? "runs.sqlite";
 }
 
 export const fileExists = (p: string) => existsSync(p);

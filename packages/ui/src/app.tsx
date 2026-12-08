@@ -38,7 +38,7 @@ export interface AppProps {
   workflow?: string;
   /** The host's node types, for the graph tab; loaded on first use when not given. */
   types?: NodeTypeInfo[];
-  /** Inside <graph-engine-app>: its nav has the logo. */
+  /** Inside <buffaflow-app>: its nav has the logo. */
   inShell?: boolean;
   onRoute?: (run: string | undefined) => void;
 }

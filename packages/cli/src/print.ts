@@ -106,7 +106,7 @@ export class JournalPrinter {
 
 /** `ls`: one row per run. */
 export function runTable(rows: RunIndexRow[], now = Date.now()): string {
-  if (rows.length === 0) return "no runs yet: graph-engine run <graph.json>";
+  if (rows.length === 0) return "no runs yet: buffaflow run <graph.json>";
   const head = ["RUN", "STATUS", "WORKFLOW", "STEPS", "STARTED", "TOOK", "SUMMARY"];
   const body = rows.map((r) => [
     r.run,

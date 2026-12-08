@@ -138,5 +138,5 @@ export function workflows(now: number): MockWorkflow[] {
 
 export const settings: SettingsView = {
   limits: { model: { concurrent: 4, perMinute: 60 }, github: { perMinute: 30 }, machine: { concurrent: 1 } },
-  telemetry: { endpoint: "http://localhost:4318", service: "graph-engine-dev" },
+  telemetry: { endpoint: "http://localhost:4318", service: "buffaflow-dev" },
 };

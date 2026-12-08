@@ -1,17 +1,17 @@
 # Bench-only config: the real Worker with a host on the same Worker that answers every step at once (BenchSteps).
 # LIMITS is the Worker's default except perMinute, which would hold a 1,000-step run to 300 steps a minute.
-name = "graph-engine-bench"
+name = "buffaflow-bench"
 main = "bench-worker.ts"
 compatibility_date = "2026-12-01"
 
 [[services]]
 binding = "HOST"
-service = "graph-engine-bench"
+service = "buffaflow-bench"
 entrypoint = "BenchSteps"
 
 [[services]]
 binding = "ENGINE"
-service = "graph-engine-bench"
+service = "buffaflow-bench"
 entrypoint = "Engine"
 
 [[durable_objects.bindings]]

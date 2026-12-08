@@ -1,4 +1,4 @@
-// `graph-engine replay run.jsonl`: rebuild a run from its journal in memory and check the engine writes the same one.
+// `buffaflow replay run.jsonl`: rebuild a run from its journal in memory and check the engine writes the same one.
 // The host answers each step as the journal says it did, the clock reads each entry's time, and the run is driven by
 // the same outside calls (signals, wakes, cancel, retry, reset) in the same order.
 import { existsSync, readFileSync } from "node:fs";
@@ -239,7 +239,7 @@ function firstDiff(expected: JournalEntry[], got: JournalEntry[]): number | unde
 
 export async function cmdReplay(args: Parsed, io: Io): Promise<number> {
   const remote = flag(args, "remote");
-  const path = need(args, 0, remote === undefined ? "the journal: graph-engine replay <run.jsonl>" : "the run: graph-engine replay <run> --remote <url>");
+  const path = need(args, 0, remote === undefined ? "the journal: buffaflow replay <run.jsonl>" : "the run: buffaflow replay <run> --remote <url>");
   let text: string;
   if (remote !== undefined) {
     text = await (await import("./remote.ts")).exportJournal(remote, path);

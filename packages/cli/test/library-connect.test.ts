@@ -1,4 +1,4 @@
-// LibraryService over Connect on `graph-engine dev`: the same folder, node types, checks and settings as the HTTP routes.
+// LibraryService over Connect on `buffaflow dev`: the same folder, node types, checks and settings as the HTTP routes.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fromJson, toJson } from "@bufbuild/protobuf";
@@ -52,7 +52,7 @@ afterEach(async () => {
   process.env = { ...saved };
 });
 
-describe("LibraryService on graph-engine dev", () => {
+describe("LibraryService on buffaflow dev", () => {
   it("saves a workflow, reads the same graph back and lists it", async () => {
     const { lib } = await start();
     const { graph } = scaffold("hello");

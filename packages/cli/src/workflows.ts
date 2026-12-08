@@ -1,4 +1,4 @@
-// The library's graphs for `graph-engine dev`: one JSON file per workflow in a folder, node types, checks, settings.
+// The library's graphs for `buffaflow dev`: one JSON file per workflow in a folder, node types, checks, settings.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";

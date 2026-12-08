@@ -1,6 +1,6 @@
 // `--otel`: the engine's spans and metrics to an OpenTelemetry collector, OTLP over HTTP. The exporters read the
 // standard variables: OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318), OTEL_EXPORTER_OTLP_HEADERS, and the
-// per-signal ones. OTEL_SERVICE_NAME names the service (default "graph-engine"). Loaded only when asked for.
+// per-signal ones. OTEL_SERVICE_NAME names the service (default "buffaflow"). Loaded only when asked for.
 import type { Telemetry } from "@buffaflow/core";
 import { otelTelemetry } from "@buffaflow/otel";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
@@ -18,7 +18,7 @@ export interface Otel {
 
 export function startOtel(): Otel {
   const resource = resourceFromAttributes({
-    [ATTR_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME || "graph-engine",
+    [ATTR_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME || "buffaflow",
     [ATTR_SERVICE_VERSION]: "0.0.0",
   });
   const tracerProvider = new TracerProvider({ resource, spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter() })] });

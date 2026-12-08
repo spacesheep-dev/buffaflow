@@ -1,6 +1,6 @@
 # Running graphs on your laptop
 
-`graph-engine` runs a graph on your machine: the same engine as in production, a SQLite file instead of Durable
+`buffaflow` runs a graph on your machine: the same engine as in production, a SQLite file instead of Durable
 Objects, and stand-in nodes instead of Spacesheep. No accounts, no keys. Five minutes, start to finish.
 
 ## Quick start
@@ -8,28 +8,28 @@ Objects, and stand-in nodes instead of Spacesheep. No accounts, no keys. Five mi
 You need Node 22.5 or newer and pnpm.
 
 ```sh
-git clone <this repo> graph-engine && cd graph-engine
+git clone <this repo> buffaflow && cd buffaflow
 pnpm install
-alias graph-engine="node $PWD/packages/cli/bin/graph-engine.ts"   # or: pnpm -s graph-engine …
+alias buffaflow="node $PWD/packages/cli/bin/buffaflow.ts"   # or: pnpm -s buffaflow …
 ```
 
 **1. Make a graph.** `new` writes a small one: someone asks for a greeting, the engine writes it, a person approves
 it, a router checks the answer, and a notify step sends it (it fails once, then a retry gets through).
 
 ```sh
-graph-engine new hello
+buffaflow new hello
 ```
 
 ```
 made hello/: graph.json (5 nodes), fixtures.json (canned answers), input.json
-run it:  graph-engine run hello/graph.json --input hello/input.json
+run it:  buffaflow run hello/graph.json --input hello/input.json
 ```
 
 **2. Run it.** Each step prints a line as it happens, with its time. The run stops at the approval: it waits for a
 person.
 
 ```sh
-graph-engine run hello/graph.json --input hello/input.json
+buffaflow run hello/graph.json --input hello/input.json
 ```
 
 ```
@@ -42,15 +42,15 @@ graph-engine run hello/graph.json --input hello/input.json
 22:45:27.081  ⏸ approve        waits on answer "answer" {"step":"approve"}, gives up 2026-12-08 22:45:27.081
 
 run_01M98FEZKM841NQ7X6N1K56BQ0 is waiting: approve: waiting on answer
-  send it:   graph-engine signal run_01M98FEZKM841NQ7X6N1K56BQ0 answer '{"step":"approve"}'
-  carry on:  graph-engine resume run_01M98FEZKM841NQ7X6N1K56BQ0   (or keep graph-engine dev running)
+  send it:   buffaflow signal run_01M98FEZKM841NQ7X6N1K56BQ0 answer '{"step":"approve"}'
+  carry on:  buffaflow resume run_01M98FEZKM841NQ7X6N1K56BQ0   (or keep buffaflow dev running)
 ```
 
 **3. Answer it.** Copy the `signal` line it printed and add your answer. The run carries on: the router takes the
 `yes` path, the notify step fails once, the engine retries it a second later, and the run ends.
 
 ```sh
-graph-engine signal <run> answer '{"step":"approve","ok":true}'
+buffaflow signal <run> answer '{"step":"approve","ok":true}'
 ```
 
 ```
@@ -69,16 +69,16 @@ graph-engine signal <run> answer '{"step":"approve","ok":true}'
 **4. Look back.** Every run is a journal in `runs.sqlite`, here in this folder.
 
 ```sh
-graph-engine ls                 # every run, failed first
-graph-engine show <run>         # each step: status, attempts, how long
-graph-engine history <run>      # the journal, one line per entry
+buffaflow ls                 # every run, failed first
+buffaflow show <run>         # each step: status, attempts, how long
+buffaflow history <run>      # the journal, one line per entry
 ```
 
 **5. Open the runs UI.** Build it once, then serve it:
 
 ```sh
 pnpm --filter @buffaflow/ui build
-graph-engine dev                # open http://127.0.0.1:7420
+buffaflow dev                # open http://127.0.0.1:7420
 ```
 
 It serves the runs UI and the HTTP API (`/v1/runs`, the same calls the Worker answers) over `runs.sqlite`, and wakes
@@ -102,7 +102,7 @@ That's it. The rest of this page is what to reach for next.
 | `new <name>` | A graph, its fixtures and an input to start from. |
 | `dev [--port 7420]` | The HTTP API, the runs UI, and a timer loop. |
 
-Every command takes `--db <file>` (default `runs.sqlite`, or `$GRAPH_ENGINE_DB`) and `--json`. `run`, `resume` and
+Every command takes `--db <file>` (default `runs.sqlite`, or `$BUFFAFLOW_DB`) and `--json`. `run`, `resume` and
 `signal` stay up to `--wait 60s` for a retry or a timer that's nearly due; past that they leave the run for `resume`
 or `dev`. Exit codes: 0 done or waiting, 1 failed, 2 a usage mistake.
 
@@ -141,7 +141,7 @@ fixtures, so `resume`, `signal` and `dev` use the same ones.
   the graph can't show. So locally any type name runs: a misspelt type is caught by the real host, not here.
 
 This is the same format as the core's test graphs (`testdata/graphs/<name>.host.json`), so any of them runs as is:
-`graph-engine run testdata/graphs/<name>.json --host testdata/graphs/<name>.host.json`.
+`buffaflow run testdata/graphs/<name>.json --host testdata/graphs/<name>.host.json`.
 
 ## A real host
 
@@ -156,10 +156,10 @@ The engine writes a step's result and what comes next in one append, so a crash 
 `greet` a `"delay": "10s"` in `hello/fixtures.json`, kill the run while greet is with the host, and resume it:
 
 ```sh
-graph-engine run hello/graph.json --input hello/input.json &
+buffaflow run hello/graph.json --input hello/input.json &
 kill -9 %1                       # while greet is running
-graph-engine ls                  # the run is still "running"
-graph-engine resume <run>
+buffaflow ls                  # the run is still "running"
+buffaflow resume <run>
 ```
 
 The step that was with the host is sent again with the same key, and every step is done once. The test suite does this

@@ -13,7 +13,7 @@
 #         node packages/ui/scripts/smoke-app.ts --base http://127.0.0.1:<port> --workflow release
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-ge="node $here/../../../cli/bin/graph-engine.ts"
+ge="node $here/../../../cli/bin/buffaflow.ts"
 dir=${1:-$(mktemp -d)}
 port=${2:-7431}
 mkdir -p "$dir/workflows"
@@ -26,4 +26,4 @@ nohup $ge run workflows/triage.json --host workflows/triage.fixtures.json --wait
 nohup $ge dev --port "$port" --workflows workflows >dev.log 2>&1 &
 sleep 2
 $ge ls
-echo "runs in $dir; graph-engine dev on http://127.0.0.1:$port (pid $!)"
+echo "runs in $dir; buffaflow dev on http://127.0.0.1:$port (pid $!)"

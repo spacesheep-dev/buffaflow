@@ -139,7 +139,7 @@ export class Client {
   // ---------- the library: workflows, node types, settings ----------
 
   /**
-   * Whether the host keeps a library (LibraryService answers): `graph-engine dev` does; the Worker, behind Spacesheep,
+   * Whether the host keeps a library (LibraryService answers): `buffaflow dev` does; the Worker, behind Spacesheep,
    * doesn't, as Spacesheep keeps the workflows. Only "unimplemented" means no: any other failure throws, so the last
    * answer (cached) stands while offline.
    */

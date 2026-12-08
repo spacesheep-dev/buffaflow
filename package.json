@@ -12,7 +12,7 @@
     "golden": "vitest run packages/core/test/golden.test.ts",
     "bench": "node bench/run.ts",
     "bench:worker": "node bench/worker.ts",
-    "graph-engine": "node packages/cli/bin/graph-engine.ts",
+    "buffaflow": "node packages/cli/bin/buffaflow.ts",
     "bench:telemetry": "node bench/telemetry.ts",
     "proto": "buf lint && buf generate"
   },

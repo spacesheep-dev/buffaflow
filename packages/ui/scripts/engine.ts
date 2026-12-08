@@ -1,5 +1,5 @@
 // The scripts' own calls to the engine, over Connect with the UI's clients (EngineService, LibraryService), so the
-// stills and smoke tests run against any backend the UI does: the mock, `graph-engine dev`, or the Worker.
+// stills and smoke tests run against any backend the UI does: the mock, `buffaflow dev`, or the Worker.
 import type { Json, ListRunsQuery, Signal } from "@buffaflow/core";
 import { Client } from "../src/api.ts";
 import { engineOverConnect, type StartRun } from "../src/engine-connect.ts";

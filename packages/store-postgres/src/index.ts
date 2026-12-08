@@ -85,7 +85,7 @@ export interface PostgresOptions {
   /** The engine's clock: wake times and the limiter's minute use it. Default: Date.now. */
   clock?: Clock;
   limits?: LimitConfig;
-  /** Tables live in this schema (created if missing). Default "graph_engine". */
+  /** Tables live in this schema (created if missing). Default "buffaflow". */
   schema?: string;
   /** How long a lock outlives a holder that died (ms). Held locks renew every leaseMs / 3. Default 10s. */
   leaseMs?: number;
@@ -163,11 +163,11 @@ CREATE INDEX IF NOT EXISTS limiter_starts_by_at ON ${s}.limiter_starts (scope, t
 
 /** Create the tables if needed and give the four parts an engine needs. */
 export async function openPostgres(driver: PgDriver, opts: PostgresOptions = {}): Promise<PostgresBackend> {
-  const schema = opts.schema ?? "graph_engine";
+  const schema = opts.schema ?? "buffaflow";
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error(`bad schema name: ${schema}`);
   await driver.transaction(async (tx) => {
     // Two processes creating the tables at once would race on the catalog: take a lock for it.
-    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`graph_engine:schema:${schema}`]);
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`buffaflow:schema:${schema}`]);
     for (const stmt of schemaSql(schema).split(";").map((x) => x.trim()).filter(Boolean)) await tx.query(stmt);
   });
 
@@ -729,7 +729,7 @@ export class PgLimiter implements Limiter {
     const now = this.clock.now();
     const id = randomUUID();
     const res = await this.db.transaction(async (tx): Promise<{ ok: false; retryAt: number } | null> => {
-      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`graph_engine:limit:${s}:${scope}:${nodeType}`]);
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`buffaflow:limit:${s}:${scope}:${nodeType}`]);
       let retryAt = 0;
       if (conc != null) {
         await tx.query(`DELETE FROM ${s}.limiter_slots WHERE scope = $1 AND type = $2 AND expires <= $3`, [scope, nodeType, now]);

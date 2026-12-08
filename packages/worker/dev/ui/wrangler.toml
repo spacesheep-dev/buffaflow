@@ -13,5 +13,5 @@ directory = "../../../ui/dist"
 
 [[services]]
 binding = "ENGINE"
-service = "graph-engine"
+service = "buffaflow"
 entrypoint = "Engine"

@@ -37,7 +37,7 @@ describe.skipIf(!hasEngine)("a run end to end", () => {
     const run = runIdIn(first.out)!;
     expect(first.out).toMatch(/✓ greet +done .*"Hello, Ada!"/);
     expect(first.out).toMatch(/⏸ approve +waits on answer "answer" \{"step":"approve"\}/);
-    expect(first.out).toContain(`graph-engine signal ${run} answer '{"step":"approve"}'`);
+    expect(first.out).toContain(`buffaflow signal ${run} answer '{"step":"approve"}'`);
 
     const second = await cli("signal", run, "answer", '{"step":"approve","ok":true}', "--db", db);
     expect(second.code, second.err).toBe(0);
@@ -139,7 +139,7 @@ describe.skipIf(!hasEngine)("a run end to end", () => {
       const done = await waitFor("done");
       expect(done.steps.find((s: { step: string }) => s.step === "send")).toMatchObject({ status: "done", attempts: 2 });
       expect((await get("/v1/runs?failedFirst=1")).runs[0].workflow).toBe("hello");
-      expect(await (await fetch(dev.url + "/")).text()).toContain("graph-engine dev");
+      expect(await (await fetch(dev.url + "/")).text()).toContain("buffaflow dev");
       expect(out.join("\n")).toContain("■ run done");
     } finally {
       await dev.close();

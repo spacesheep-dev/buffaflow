@@ -1,5 +1,5 @@
 // `run --remote` and `replay --remote` against an engine over Connect. Until EngineService is served by the dev
-// server, a stand-in here serves the four calls they use, over `graph-engine dev`'s HTTP API, with core's mappers.
+// server, a stand-in here serves the four calls they use, over `buffaflow dev`'s HTTP API, with core's mappers.
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";

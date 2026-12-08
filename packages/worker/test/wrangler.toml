@@ -1,16 +1,16 @@
 # Test-only config: the real Worker, plus a fake host on the same Worker (HOST -> FakeSteps) and the Ledger it writes.
-name = "graph-engine-test"
+name = "buffaflow-test"
 main = "test-worker.ts"
 compatibility_date = "2026-12-01"
 
 [[services]]
 binding = "HOST"
-service = "graph-engine-test"
+service = "buffaflow-test"
 entrypoint = "FakeSteps"
 
 [[services]]
 binding = "ENGINE"
-service = "graph-engine-test"
+service = "buffaflow-test"
 entrypoint = "Engine"
 
 [[durable_objects.bindings]]

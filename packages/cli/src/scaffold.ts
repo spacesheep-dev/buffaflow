@@ -1,4 +1,4 @@
-// `graph-engine new <name>`: a small graph that shows each part (a wait for a person, a router, a retry),
+// `buffaflow new <name>`: a small graph that shows each part (a wait for a person, a router, a retry),
 // with fixtures that answer for every node and an input.
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -43,7 +43,7 @@ export function scaffold(name: string): { graph: Graph; fixtures: Fixtures; inpu
 }
 
 export async function cmdNew(args: Parsed, io: Io): Promise<number> {
-  const dir = resolve(need(args, 0, "a name: graph-engine new <name>"));
+  const dir = resolve(need(args, 0, "a name: buffaflow new <name>"));
   const name = basename(dir);
   if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name)) throw new UsageError(`"${name}": use lower case letters, digits, - and _`);
   if (existsSync(dir) && readdirSync(dir).length > 0) throw new UsageError(`${dir} exists and isn't empty`);
@@ -55,6 +55,6 @@ export async function cmdNew(args: Parsed, io: Io): Promise<number> {
   write("input.json", input);
   const rel = need(args, 0, "");
   io.out(`made ${rel}/: graph.json (5 nodes), fixtures.json (canned answers), input.json`);
-  io.out(`run it:  graph-engine run ${rel}/graph.json --input ${rel}/input.json`);
+  io.out(`run it:  buffaflow run ${rel}/graph.json --input ${rel}/input.json`);
   return 0;
 }

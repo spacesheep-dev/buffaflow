@@ -9,7 +9,7 @@ import { openSqlite } from "@buffaflow/store-sqlite";
 import type { CallLogLine } from "../src/host.ts";
 import { hasEngine, runIdIn, tmp } from "./helpers.ts";
 
-const BIN = resolve(import.meta.dirname, "../bin/graph-engine.ts");
+const BIN = resolve(import.meta.dirname, "../bin/buffaflow.ts");
 
 const graph: Graph = {
   version: "1",
