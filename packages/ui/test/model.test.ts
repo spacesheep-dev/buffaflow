@@ -129,6 +129,7 @@ describe("the timeline", () => {
     const failed = rows[defaultRow(rows)]!;
     expect(failed.label).toBe("Summarise 7 · 3 tries");
     expect(stepTitle(view, failed.steps[0]!)).toBe("Summarise · 7 of 12");
+    expect(view.steps.find((s) => s.step === "each_commit")!.items).toBe(12);
     // nodes that never ran come last, once each
     expect(rows.slice(-4).map((r) => [r.key, r.status])).toEqual([
       ["join", "not_run"],
@@ -180,6 +181,20 @@ describe("the timeline", () => {
     const segs = buildSegments(entries, NOW + 500).get("fetch")!;
     expect(segs.filter((g) => g.old).length).toBe(3); // try 1, its backoff, try 2
     expect(segs.at(-1)).toMatchObject({ kind: "run", attempt: 3, open: true });
+  });
+});
+
+describe("a step's title", () => {
+  it("counts a For each's items from the loop's own count, the ones not started too", () => {
+    const view = deriveView(byWorkflow("Release notes"));
+    // only 3 of the 12 items started: "of 12" still, from the For each's items
+    const started = (s: { step: string }) => !/^each_commit\[(\d+)\]/.test(s.step) || Number(s.step.match(/\[(\d+)\]/)![1]) < 3;
+    const early = { ...view, steps: view.steps.filter(started) };
+    const item = early.steps.find((s) => s.step === "each_commit[2].summarise")!;
+    expect(stepTitle(early, item)).toBe("Summarise · 3 of 12");
+    // an engine without the count: the items started so far
+    const bare = { ...early, steps: early.steps.map((s) => (s.step === "each_commit" ? { ...s, items: undefined } : s)) };
+    expect(stepTitle(bare, item)).toBe("Summarise · 3 of 3");
   });
 });
 

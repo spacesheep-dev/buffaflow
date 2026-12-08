@@ -403,7 +403,10 @@ export function stepTitle(view: RunView, step: StepView): string {
   const label = nodeLabel(view.graph.nodes, step.node);
   const i = itemIndex(step.step);
   if (i === undefined) return label;
-  const total = view.steps.filter((s) => groupKey(s.step) === groupKey(step.step)).length;
+  // The For each's own count (its items, started or not); an engine without it: the items started so far.
+  const loop = step.step.replace(/\[\d+\][^[]*$/, "");
+  const total =
+    view.steps.find((s) => s.step === loop)?.items ?? view.steps.filter((s) => groupKey(s.step) === groupKey(step.step)).length;
   return `${label} · ${i + 1} of ${total}`;
 }
 

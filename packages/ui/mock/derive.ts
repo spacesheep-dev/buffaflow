@@ -10,6 +10,9 @@ export interface MockRun {
 const isBlob = (v: unknown): v is BlobRef => typeof v === "object" && v !== null && "blob" in v;
 
 /** The node a step belongs to: "send[3].fmt[0]" -> "fmt". */
+/** An iteration of a For each (`each[3]`), not the For each itself. */
+const isIteration = (step: string) => /\]$/.test(step);
+
 export function nodeOf(step: string): string {
   const last = step.split(".").pop() ?? step;
   return last.replace(/\[\d+\]$/, "");
@@ -43,6 +46,12 @@ export function deriveView(run: MockRun): RunView {
         s.attempts = e.attempt;
         s.startedAt ??= e.at;
         s.firstSeq ??= e.seq;
+        // A For each's item count, as the engine's view gives it (the fixtures write `items: 12` for a list of 12).
+        const items = isBlob(e.input) ? undefined : e.input.items;
+        if (!isIteration(e.step) && graph.nodes.find((n) => n.id === e.node)?.type === "flow.for_each") {
+          if (Array.isArray(items)) s.items = items.length;
+          else if (typeof items === "number") s.items = items;
+        }
         delete s.endedAt;
         delete s.waitingOn;
         delete s.deadline;
