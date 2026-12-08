@@ -78,24 +78,7 @@ pub fn call(input: Vec<u8>) -> String {
     }
     match op.as_str() {
         "new" => return plain(new(&req)),
-        "check" | "timeouts" => {
-            let types = &req["types"];
-            let by_name = |name: &str| -> Option<NodeTypeInfo> {
-                let found = match types {
-                    Value::Array(list) => list.iter().find(|t| t["name"] == name),
-                    other => other.get(name),
-                };
-                flow_node_types().into_iter().find(|t| t.name == name).or_else(|| found.and_then(|t| buffaflow_core::json::from_value(t.clone()).ok()))
-            };
-            if op == "check" {
-                return plain(Ok(format!("{{\"problems\":{}}}", to_json(&check_graph(&req["graph"], &by_name)))));
-            }
-            let plan = compile(&req["graph"], &by_name);
-            let nodes: Obj = plan.nodes.iter().map(|p| (p.id.clone(), json!({ "type": p.type_name, "timeoutMs": p.timeout_ms }))).collect();
-            let shared: Vec<&str> = plan.fields.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
-            return plain(Ok(to_json(&json!({ "nodes": nodes, "sharedFields": shared }))));
-        }
-        "flow_node_types" => return plain(Ok(to_json(&flow_node_types()))),
+        "check" | "timeouts" | "flow_node_types" => return plain(Ok(of_graph(&op, &req))),
         _ => {}
     }
     let at = req["handle"].as_f64().unwrap_or(0.0) as usize;
@@ -108,6 +91,31 @@ pub fn call(input: Vec<u8>) -> String {
     answer
 }
 
+/// The ops that ask about a graph, with no handle. Kept out of `call`, as `new` and `Handle::op` are: an isolate
+/// compiles a function the first time it is called, whole, and `call` is in every first call.
+#[inline(never)]
+fn of_graph(op: &str, req: &Value) -> String {
+    if op == "flow_node_types" {
+        return to_json(&flow_node_types());
+    }
+    let types = &req["types"];
+    let by_name = |name: &str| -> Option<NodeTypeInfo> {
+        let found = match types {
+            Value::Array(list) => list.iter().find(|t| t["name"] == name),
+            other => other.get(name),
+        };
+        flow_node_types().into_iter().find(|t| t.name == name).or_else(|| found.and_then(|t| buffaflow_core::json::from_value(t.clone()).ok()))
+    };
+    if op == "check" {
+        return format!("{{\"problems\":{}}}", to_json(&check_graph(&req["graph"], &by_name)));
+    }
+    let plan = compile(&req["graph"], &by_name);
+    let nodes: Obj = plan.nodes.iter().map(|p| (p.id.clone(), json!({ "type": p.type_name, "timeoutMs": p.timeout_ms }))).collect();
+    let shared: Vec<&str> = plan.fields.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
+    to_json(&json!({ "nodes": nodes, "sharedFields": shared }))
+}
+
+#[inline(never)]
 fn new(req: &Value) -> Result<String> {
     let run = text(req, "run")?;
     let o = &req["options"];
@@ -133,16 +141,10 @@ fn new(req: &Value) -> Result<String> {
 }
 
 impl Handle {
+    #[inline(never)]
     fn op(&mut self, op: &str, req: &mut Value, input: Vec<u8>) -> String {
-        let run = self.run.clone();
-        let read = match op {
-            "get_run" => Some(self.engine.get_run(&run).map(|view| to_json(&view))),
-            "payload" => Some(self.engine.get_payload(&run, req["seq"].as_f64().unwrap_or(0.0) as u64).map(|v| to_json(&v))),
-            "index_row" => Some(self.engine.index_row(&run).map(|row| to_json(&row))),
-            "export" => Some(self.export(req)),
-            _ => None,
-        };
-        if let Some(read) = read {
+        if matches!(op, "get_run" | "payload" | "index_row" | "export") {
+            let read = self.read(op, req);
             return self.answer(read);
         }
         if op == "answer" {
@@ -159,6 +161,18 @@ impl Handle {
         }
         let done = self.change(op, req);
         self.settle(done, input)
+    }
+
+    /// A read op's answer.
+    #[inline(never)]
+    fn read(&mut self, op: &str, req: &mut Value) -> Result<String> {
+        let run = self.run.clone();
+        match op {
+            "get_run" => self.engine.get_run(&run).map(|view| to_json(&view)),
+            "payload" => self.engine.get_payload(&run, req["seq"].as_f64().unwrap_or(0.0) as u64).map(|v| to_json(&v)),
+            "index_row" => self.engine.index_row(&run).map(|row| to_json(&row)),
+            _ => self.export(req),
+        }
     }
 
     /// A change op: its result as JSON text.
@@ -243,6 +257,7 @@ impl Handle {
     }
 
     /// An `answer` for an open op: all of its needs, or it stays open.
+    #[inline(never)]
     fn close(&mut self, open: Open, req: &mut Value) -> String {
         let of = |req: &mut Value, id: &str| req["answers"].as_array_mut().into_iter().flatten().find(|a| a["id"] == id).map(|a| a["result"].take());
         if let Some(id) = &open.shared {

@@ -189,3 +189,36 @@ What is left in the module, by part (twiggy on a build with names): the core 331
 state 42K, check 40K, plan 37K, json 36K, util 17K), the API 65K, core/alloc/std 94K (20K of it float parsing and
 printing, 17K `fmt`), data 50K, hashbrown 34K, dlmalloc and sha2 14K.
 
+## What a new isolate pays: the first run (crates/wasm-cold.mjs)
+
+`node crates/wasm-cold.mjs --module a.wasm --module b.wasm`: every sample is a new Node process (V8, as workerd has),
+which compiles the module, instantiates it and takes a 10-step run through `call` to its end, then again, and a
+tenth time. Medians of 21 to 31 processes, ms, Mac load 7. The TypeScript engine's first runs stand beside it (its
+import is not timed).
+
+| Module | Raw bytes | gzip -9 | Compile | Instantiate | First run | Second | Tenth | To the first run's end |
+|---|---|---|---|---|---|---|---|---|
+| After size step 2 (3923c0e) | 593,709 | 226,771 | 0.68 | 0.15 | 9.99 | 0.41 | 0.28 | 10.81 |
+| **`call` split (this commit)** | 593,148 | 226,388 | 0.67 | 0.15 | 9.19 | 0.41 | 0.28 | 10.01 |
+| TypeScript engine | | | | | 4.63 | 0.40 | 0.19 | 4.63 |
+
+Compiling and instantiating the module is under a millisecond: V8 compiles a wasm function the first time it is
+called (Liftoff, on the calling thread), whole, so the first run pays for every function it touches, at about 30
+microseconds a KB of function body. With `--no-wasm-lazy-compilation` the same module compiles in 4.5 ms (on all
+cores) and its first run takes 0.9. `--trace-wasm-compilation-times` on a build with names says what a first run
+touches: 306 of the module's 730 functions, 296 KB of its 540 KB of code. The biggest was `api::call`, 32.7 KB with
+every op inlined into it, compiled for a `new` that needs none of it (`new` alone took 2 ms). The ops that ask about
+a graph, `new`, the read ops and the close of an open call are functions of their own now and `call` is 1.5 KB: a
+first run touches 267 KB. What is left is the run's own path: `plan::compile` 30 KB, `Handle::change` 16, `apply` 16,
+`start_ready` 13.5, `finish` 13, `resolve_input` 10, then 300 small ones.
+
+Tried and not kept, each against the same module in the same run of the script:
+
+| Variant | Raw bytes | gzip -9 | To the first run's end | Bench through the API | Why not |
+|---|---|---|---|---|---|
+| As built (core at opt-level 2) | 593,709 | 226,771 | 11.07 | as above | |
+| `wasm-opt -Oz --converge` (binaryen 132) | 519,799 | 223,451 | 12.35 | flat | 12% fewer raw bytes, 1.5% gzipped, and the first run is slower, not faster; `-O3` 524,199 raw, the same |
+| Core and hashbrown at opt-level "s" | 544,282 | 209,808 | 9.91 | 8% to 45% slower (linear 13.2 against 12.3, for_each 127 against 110, capped 20.0 against 12.5, resume 13.3 against 9.2) | trades speed |
+| Core and hashbrown at opt-level "z" | 440,718 | 179,389 | 8.82 | slower again (a warm 10-step run 0.54 against 0.42) | trades speed |
+| Core at opt-level 1 | 591,977 | 227,253 | 10.99 | not run | no smaller |
+
