@@ -5,6 +5,7 @@ pub mod contract;
 pub mod embed;
 pub mod engine;
 pub mod json;
+pub mod listing;
 pub mod memory;
 pub mod plan;
 pub mod refs;

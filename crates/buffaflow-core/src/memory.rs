@@ -3,6 +3,7 @@
 use crate::contract::*;
 use crate::util::{Error, Obj, Result};
 use crate::json::Value;
+use crate::listing::WaitingKey;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -75,9 +76,9 @@ impl Store for MemoryStore {
         match index.get_mut(&row.run) {
             // The row is put after every append: write over the one kept, text for text, without a new row.
             Some(kept) => {
-                let RunIndexRow { run: _, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, deadline, steps } = row;
+                let RunIndexRow { run: _, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, deadline, waiting_on, steps } = row;
                 (kept.started_at, kept.updated_at, kept.ended_at, kept.deadline, kept.steps) = (*started_at, *updated_at, *ended_at, *deadline, *steps);
-                (kept.scope.clone_from(scope), kept.workflow.clone_from(workflow), kept.graph_version.clone_from(graph_version), kept.status.clone_from(status), kept.summary.clone_from(summary));
+                (kept.scope.clone_from(scope), kept.workflow.clone_from(workflow), kept.graph_version.clone_from(graph_version), kept.status.clone_from(status), kept.summary.clone_from(summary), kept.waiting_on.clone_from(waiting_on));
             }
             None => _ = index.insert(row.run.clone(), row.clone()),
         }
@@ -87,8 +88,25 @@ impl Store for MemoryStore {
         Ok(self.index.borrow().get(run).cloned())
     }
     /// Newest first (failed ones first when asked); the cursor is how many rows were given.
+    /// With order "waiting": waiting runs by `WaitingKey`; the cursor is the last row's key.
     fn list_runs(&self, q: &ListRunsQuery) -> Result<RunsPage> {
         let index = self.index.borrow();
+        if q.order.as_deref() == Some("waiting") {
+            let after = q.cursor.as_ref().filter(|c| !c.is_empty()).map(|c| WaitingKey::from_cursor(c)).transpose()?;
+            let kinds = q.waiting_on.as_ref().filter(|k| !k.is_empty());
+            let keep = |r: &&RunIndexRow| {
+                r.status == "waiting"
+                    && q.scope.as_ref().is_none_or(|s| *s == r.scope)
+                    && q.workflow.as_ref().is_none_or(|w| *w == r.workflow)
+                    && kinds.is_none_or(|k| r.waiting_on.as_ref().is_some_and(|on| k.contains(on)))
+            };
+            let mut keys: Vec<WaitingKey> = index.values().filter(keep).map(WaitingKey::of).filter(|k| after.as_ref().is_none_or(|a| k.cmp(a).is_gt())).collect();
+            keys.sort_by(WaitingKey::cmp);
+            let limit = q.limit.unwrap_or(50.0).clamp(1.0, 500.0) as usize;
+            let more = keys.len() > limit;
+            keys.truncate(limit);
+            return Ok(RunsPage { cursor: keys.last().filter(|_| more).map(WaitingKey::cursor), runs: keys.iter().map(|k| index[&k.r].clone()).collect() });
+        }
         let keep = |r: &&RunIndexRow| {
             q.scope.as_ref().is_none_or(|s| *s == r.scope)
                 && q.workflow.as_ref().is_none_or(|w| *w == r.workflow)

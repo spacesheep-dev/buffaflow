@@ -5,6 +5,7 @@ import type {
   StepId, StepRequest, StepResult, StepView, Telemetry, TelemetryAttrs, TraceContext, WaitSpec,
 } from "./contract.ts";
 import { ConflictError, EVENTS_PAGE_MAX, JOURNAL_FORMAT, MAX_JOURNAL_ENTRIES, STORE_INLINE_LIMIT } from "./contract.ts";
+import { checkListQuery } from "./listing.ts";
 import { MAX_ITEMS, MAX_ITEMS_BYTES, targets, type DataWire, type NodePlan } from "./plan.ts";
 import { apply, countsIn, depthOf, indexRowOf, nextWake, runStatus, scopeAt, scopeOf, stepKey, staysInJournal, targetScope, InJournal, type RunState, type Step, type Stored } from "./state.ts";
 import { ATTR, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, countEntries, hrNow, runAttrs } from "./telemetry.ts";
@@ -1419,7 +1420,8 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
       });
     },
 
-    listRuns(q: ListRunsQuery) {
+    async listRuns(q: ListRunsQuery) {
+      checkListQuery(q);
       return store.listRuns(q);
     },
 

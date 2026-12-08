@@ -508,6 +508,14 @@ pub fn list_runs_from(m: &Value) -> Result<Value> {
         o.insert("before".into(), before.into());
     }
     copy(m, &mut o, &["limit", "cursor", "failedFirst"]);
+    // RUN_ORDER_WAITING (or 1); unspecified is newest started first
+    match field(m, "order") {
+        None => {}
+        Some(v) if v == "RUN_ORDER_UNSPECIFIED" || v.as_u64() == Some(0) => {}
+        Some(v) if v == "RUN_ORDER_WAITING" || v.as_u64() == Some(1) => _ = o.insert("order".into(), "waiting".into()),
+        Some(v) => return Err(invalid(format!("unknown run order: {v}"))),
+    }
+    put(&mut o, "waitingOn", list(m, "waitingOn").iter().map(|on| enum_from(WAIT_ON, Some(on)).map(Value::from).ok_or_else(|| invalid(format!("unknown wait: {on}")))).collect::<Result<Vec<_>>>()?);
     Ok(o.into())
 }
 pub fn index_row_to(r: &Value) -> Result<Value> {
@@ -522,6 +530,9 @@ pub fn index_row_to(r: &Value) -> Result<Value> {
     copy(r, &mut o, &["summary", "steps"]);
     if let Some(at) = r.get("deadline").and_then(Value::as_f64) {
         o.insert("deadline".into(), time_to(at));
+    }
+    if let Some(on) = r.get("waitingOn").and_then(Value::as_str) {
+        o.insert("waitingOn".into(), enum_to(WAIT_ON, on)?);
     }
     Ok(o.into())
 }

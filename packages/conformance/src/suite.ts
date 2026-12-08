@@ -178,6 +178,68 @@ export function runConformance(target: ConformanceTarget): void {
         await b.store.putIndex({ ...sooner, status: "running", summary: undefined, deadline: undefined });
         expect((await b.store.getIndex(run))?.deadline).toBeUndefined();
       });
+      it("lists 300 waiting runs in the order a person works through them, the soonest deadline first though it started first", async () => {
+        const { b } = await setup();
+        const scope = "space_waiting";
+        const kinds = ["answer", "event", "job", "time"] as const;
+        const t0 = 1_800_000_000_000;
+        const rows: RunIndexRow[] = [];
+        for (let i = 0; i < 300; i++) {
+          const on = kinds[i % 7 === 0 ? 0 : i % 4]!;
+          const row = indexRow(runId(), { scope, workflow: i % 2 ? "wf_a" : "wf_b", status: "waiting", startedAt: t0 + i * 1000, updatedAt: t0 + i * 1000 + (i % 5) * 7, summary: `s: waiting on ${on}`, waitingOn: on });
+          // a third have no deadline, and some share one, so the ties are broken by the longest wait and then the id
+          if (i % 3 !== 1) row.deadline = t0 + 86_400_000 * (1 + ((i * 37) % 11));
+          rows.push(row);
+        }
+        // the oldest-started run is a question that runs out before every other
+        rows[0] = { ...rows[0]!, waitingOn: "answer", summary: "s: waiting on answer", deadline: t0 + 60_000 };
+        // rows that aren't waiting never show, and one from before rows said what they wait on comes last
+        const quiet = indexRow(runId(), { scope, status: "waiting", startedAt: t0 - 5000, updatedAt: t0 - 5000, deadline: t0 + 1 });
+        const others = (["running", "done", "failed", "cancelled"] as const).map((status, i) => indexRow(runId(), { scope, status, startedAt: t0 + 400_000 + i, updatedAt: t0 + 400_000 + i }));
+        const elsewhere = indexRow(runId(), { scope: "space_other", status: "waiting", waitingOn: "answer", deadline: t0 });
+        for (const r of [...rows.slice().reverse(), quiet, ...others, elsewhere]) await b.store.putIndex(r);
+
+        const want = [...rows]
+          .sort((x, y) =>
+            kinds.indexOf(x.waitingOn!) - kinds.indexOf(y.waitingOn!) || (x.deadline ?? Infinity) - (y.deadline ?? Infinity) || x.updatedAt - y.updatedAt || (x.run < y.run ? -1 : 1))
+          .concat(quiet);
+        expect(want[0]!.run).toBe(rows[0]!.run);
+
+        // newest started first, 200 at most at a time, never reaches it: the reason for the order
+        const newest = await b.store.listRuns({ scope, status: ["waiting"], limit: 200 });
+        expect(newest.runs.some((r) => r.run === rows[0]!.run)).toBe(false);
+
+        const first = await b.store.listRuns({ scope, order: "waiting", limit: 20 });
+        expect(first.runs.map((r) => r.run)).toEqual(want.slice(0, 20).map((r) => r.run));
+        expect(first.runs[0]).toEqual(rows[0]);
+        expect(first.cursor).toBeTruthy();
+
+        const all: RunIndexRow[] = [];
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const page = await b.store.listRuns({ scope, order: "waiting", limit: 70, ...(cursor ? { cursor } : {}) });
+          all.push(...page.runs);
+          cursor = page.cursor;
+          pages++;
+        } while (cursor);
+        expect(pages).toBe(5);
+        expect(all.map((r) => r.run)).toEqual(want.map((r) => r.run));
+
+        const some = await b.store.listRuns({ scope, order: "waiting", waitingOn: ["event", "time"], workflow: "wf_a", limit: 500 });
+        expect(some.runs.map((r) => r.run)).toEqual(want.filter((r) => (r.waitingOn === "event" || r.waitingOn === "time") && r.workflow === "wf_a").map((r) => r.run));
+        expect(some.runs.length).toBeGreaterThan(10);
+        expect(some.cursor).toBeUndefined();
+
+        // answered: it leaves the list, and the next one is first
+        await b.store.putIndex({ ...rows[0]!, status: "running", updatedAt: t0 + 900_000, summary: undefined, deadline: undefined, waitingOn: undefined });
+        expect((await b.store.getIndex(rows[0]!.run))?.waitingOn).toBeUndefined();
+        expect((await b.store.listRuns({ scope, order: "waiting", limit: 1 })).runs[0]!.run).toBe(want[1]!.run);
+        // a timer that becomes a question moves up among the questions
+        const timer = want.filter((r) => r.waitingOn === "time").at(-1)!;
+        await b.store.putIndex({ ...timer, updatedAt: timer.updatedAt + 1, waitingOn: "answer", deadline: t0 + 1 });
+        expect((await b.store.listRuns({ scope, order: "waiting", limit: 1 })).runs[0]!.run).toBe(timer.run);
+      });
       it("puts, gets and replaces a row", async () => {
         const { b } = await setup();
         const run = runId();

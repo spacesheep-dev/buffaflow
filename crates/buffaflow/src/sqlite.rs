@@ -3,6 +3,7 @@
 use buffaflow_core::state::{permissive, replay};
 use buffaflow_core::*;
 use buffaflow_core::json::Value;
+use buffaflow_core::listing::{wait_rank, WaitingKey, WAITING_SQL_KEY, WAIT_ORDER};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -161,25 +162,28 @@ impl Db {
     /// for more.
     fn write_index(&self, r: &RunIndexRow, seq: u64) -> Result<()> {
         let (ended, summary, deadline) = (r.ended_at.map_or(P::N, num), r.summary.as_deref().map_or(P::N, P::T), r.deadline.map_or(P::N, num));
+        // Where the row's kind of wait comes in a list of waiting runs. Null: it isn't waiting.
+        let waiting_on = r.waiting_on.as_deref().map_or(P::N, |on| P::I(wait_rank(Some(on)) as i64));
         // The usual change (a step went by) touches no indexed column: this leaves the five indexes alone. No row
         // changed: the full statement below runs.
         let touched = self.change(
-            "UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?, deadline = ?
+            "UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?, deadline = ?, waiting_on = ?
              WHERE run = ? AND seq <= ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?",
-            &[num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), deadline, P::T(&r.run), P::I(seq as i64), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), num(r.started_at)],
+            &[num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), deadline, waiting_on, P::T(&r.run), P::I(seq as i64), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), num(r.started_at)],
         )?;
         if touched == 1 {
             return Ok(());
         }
         self.change(
-            "INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline, stale)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            "INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline, waiting_on, stale)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
              ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
                graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
                started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-               summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline
+               summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline,
+               waiting_on = excluded.waiting_on
              WHERE runs.seq <= excluded.seq",
-            &[P::T(&r.run), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), P::I((r.status == "failed") as i64), num(r.started_at), num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), deadline],
+            &[P::T(&r.run), P::T(&r.scope), P::T(&r.workflow), P::T(&r.graph_version), P::T(&r.status), P::I((r.status == "failed") as i64), num(r.started_at), num(r.updated_at), ended, summary, P::I(r.steps as i64), P::I(seq as i64), deadline, waiting_on],
         )?;
         self.change("DELETE FROM unindexed WHERE run = ?", &[P::T(&r.run)])?;
         Ok(())
@@ -215,7 +219,7 @@ CREATE TABLE IF NOT EXISTS runs (
   run TEXT PRIMARY KEY, scope TEXT NOT NULL, workflow TEXT NOT NULL, graph_version TEXT NOT NULL,
   status TEXT NOT NULL, failed INTEGER NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   ended_at INTEGER, summary TEXT, steps INTEGER NOT NULL,
-  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0, deadline INTEGER
+  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waiting_on INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS unindexed (run TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS runs_by_start ON runs (started_at DESC, run DESC);
@@ -250,6 +254,11 @@ pub fn open(path: &str) -> Result<Rc<Db>> {
         if db.one("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'deadline'", &[], |_| ())?.is_none() {
             db.exec("ALTER TABLE runs ADD COLUMN deadline INTEGER")?;
         }
+        // And from before it said what it waits on, as its place in the list (wait_rank). Old rows are left without.
+        if db.one("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'waiting_on'", &[], |_| ())?.is_none() {
+            db.exec("ALTER TABLE runs ADD COLUMN waiting_on INTEGER")?;
+        }
+        db.exec(&format!("CREATE INDEX IF NOT EXISTS runs_waiting ON runs ({WAITING_SQL_KEY}) WHERE status = 'waiting'"))?;
         Ok(())
     })?;
     let db = Rc::new(db);
@@ -258,7 +267,7 @@ pub fn open(path: &str) -> Result<Rc<Db>> {
     Ok(db)
 }
 
-const INDEX_COLUMNS: &str = "run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline";
+const INDEX_COLUMNS: &str = "run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline, waiting_on";
 fn index_row(r: &Row) -> RunIndexRow {
     RunIndexRow {
         run: r.text(0).into(),
@@ -272,6 +281,7 @@ fn index_row(r: &Row) -> RunIndexRow {
         summary: (!r.is_null(8)).then(|| r.text(8).to_string()),
         steps: r.int(9) as u64,
         deadline: (!r.is_null(10)).then(|| r.float(10)),
+        waiting_on: (!r.is_null(11)).then(|| WAIT_ORDER.get(r.int(11) as usize).map(|on| on.to_string())).flatten(),
     }
 }
 
@@ -364,14 +374,14 @@ impl Store for SqliteStore {
             None => self.last_seq(&row.run)?,
         };
         // Only steps and updated_at moved: it can wait for the next append's transaction. Anything a list filters or
-        // shows a person (a status, an end, a summary, a deadline), and a run's first row, is in the file before this returns.
+        // shows a person (a status, an end, a summary, a deadline, what it waits on), and a run's first row, is in the file before this returns.
         let small = {
             let last = &mut self.0.group.borrow_mut().last;
             if last.len() > 20_000 {
                 last.clear();
             }
             last.insert(row.run.clone(), row.clone()).is_some_and(|prev| {
-                prev.status == row.status && prev.ended_at == row.ended_at && prev.summary == row.summary && prev.deadline == row.deadline && prev.scope == row.scope && prev.workflow == row.workflow && prev.graph_version == row.graph_version && prev.started_at == row.started_at
+                prev.status == row.status && prev.ended_at == row.ended_at && prev.summary == row.summary && prev.deadline == row.deadline && prev.waiting_on == row.waiting_on && prev.scope == row.scope && prev.workflow == row.workflow && prev.graph_version == row.graph_version && prev.started_at == row.started_at
             })
         };
         if small {
@@ -391,10 +401,39 @@ impl Store for SqliteStore {
         self.0.one(&format!("SELECT {INDEX_COLUMNS} FROM runs WHERE run = ?"), &[P::T(run)], index_row)
     }
     /// Newest first (failed first when asked), by keyset: the cursor is the last row's place, as the TS store's.
+    /// With order "waiting": waiting runs by `WAITING_SQL_KEY`, the cursor the last row's key, as the TS store's.
     fn list_runs(&self, q: &ListRunsQuery) -> Result<RunsPage> {
         self.0.flush_index()?;
         let mut wher: Vec<String> = Vec::new();
         let mut params: Vec<P> = Vec::new();
+        if q.order.as_deref() == Some("waiting") {
+            // written in, not passed, so the index over waiting rows only can serve it
+            wher.push("status = 'waiting'".into());
+            if let Some(scope) = &q.scope {
+                wher.push("scope = ?".into());
+                params.push(P::T(scope));
+            }
+            if let Some(workflow) = &q.workflow {
+                wher.push("workflow = ?".into());
+                params.push(P::T(workflow));
+            }
+            if let Some(kinds) = q.waiting_on.as_ref().filter(|k| !k.is_empty()) {
+                wher.push(format!("waiting_on IN ({})", vec!["?"; kinds.len()].join(", ")));
+                params.extend(kinds.iter().map(|on| P::I(wait_rank(Some(on)) as i64)));
+            }
+            let after = q.cursor.as_ref().filter(|c| !c.is_empty()).map(|c| WaitingKey::from_cursor(c)).transpose()?;
+            if let Some(a) = &after {
+                wher.push(format!("({WAITING_SQL_KEY}) > (?, ?, ?, ?)"));
+                params.extend([P::I(a.k as i64), num(a.d), num(a.u), P::T(&a.r)]);
+            }
+            let limit = (q.limit.unwrap_or(50.0).trunc() as i64).clamp(1, 500);
+            params.push(P::I(limit + 1));
+            let mut runs = Vec::new();
+            self.0.run(&format!("SELECT {INDEX_COLUMNS} FROM runs WHERE {} ORDER BY {WAITING_SQL_KEY} LIMIT ?", wher.join(" AND ")), &params, &mut |r| Ok(runs.push(index_row(r))))?;
+            let more = runs.len() as i64 > limit;
+            runs.truncate(limit as usize);
+            return Ok(RunsPage { cursor: runs.last().filter(|_| more).map(|last| WaitingKey::of(last).cursor()), runs });
+        }
         if let Some(scope) = &q.scope {
             wher.push("scope = ?".into());
             params.push(P::T(scope));

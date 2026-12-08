@@ -1,5 +1,6 @@
 // The mock's stand-in for the engine's read calls: a run's index row and RunView, worked out from its journal.
 // Only for the mock server: the real ones come from @buffaflow/core.
+import { WAIT_ORDER } from "../../core/src/listing.ts";
 import type { BlobRef, Graph, JournalEntry, Json, RunIndexRow, RunView, StepView, WaitSpec } from "../../core/src/contract.ts";
 
 export interface MockRun {
@@ -142,6 +143,8 @@ export function deriveView(run: MockRun): RunView {
           ? ended?.reason
           : undefined;
 
+  // of several waiting steps, the first of answer, event, job, time: as the engine's row says it
+  const waitingOn = WAIT_ORDER.find((on) => ordered.some((s) => s.status === "waiting" && s.waitingOn?.on === on));
   const deadlines = ordered.flatMap((s) => (s.status === "waiting" && s.deadline != null ? [s.deadline] : []));
   const index: RunIndexRow = {
     run: first.run,
@@ -155,6 +158,7 @@ export function deriveView(run: MockRun): RunView {
     ...(ended ? { endedAt: ended.at } : {}),
     ...(summary ? { summary } : {}),
     ...(status === "waiting" && deadlines.length ? { deadline: Math.min(...deadlines) } : {}),
+    ...(status === "waiting" && waitingOn ? { waitingOn } : {}),
   };
   return {
     index,

@@ -7,6 +7,10 @@ import {
   apply,
   indexRowOf,
   setOwn,
+  waitingSql,
+  waitRank,
+  WAIT_ORDER,
+  WAITING_SQL_KEY,
   type BlobRef,
   type Clock,
   type JournalEntry,
@@ -84,7 +88,7 @@ CREATE TABLE IF NOT EXISTS runs (
   run TEXT PRIMARY KEY, scope TEXT NOT NULL, workflow TEXT NOT NULL, graph_version TEXT NOT NULL,
   status TEXT NOT NULL, failed INTEGER NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   ended_at INTEGER, summary TEXT, steps INTEGER NOT NULL,
-  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0, deadline INTEGER
+  seq INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waiting_on INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS unindexed (run TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS runs_by_start ON runs (started_at DESC, run DESC);
@@ -129,7 +133,10 @@ export function openSqlite(path: string, opts: SqliteOptions = {}): SqliteBacken
     if (!cols.includes("seq")) db.exec(`ALTER TABLE runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0`);
     if (!cols.includes("stale")) db.exec(`ALTER TABLE runs ADD COLUMN stale INTEGER NOT NULL DEFAULT 0`);
     if (!cols.includes("deadline")) db.exec(`ALTER TABLE runs ADD COLUMN deadline INTEGER`);
+    // What a waiting run waits on, as its place in the list (waitRank). Rows from before it are left without one.
+    if (!cols.includes("waiting_on")) db.exec(`ALTER TABLE runs ADD COLUMN waiting_on INTEGER`);
     db.exec(`CREATE INDEX IF NOT EXISTS runs_stale ON runs (run) WHERE stale = 1`);
+    db.exec(`CREATE INDEX IF NOT EXISTS runs_waiting ON runs (${WAITING_SQL_KEY}) WHERE status = 'waiting'`);
   });
 
   const clock = opts.clock ?? systemClock;
@@ -219,12 +226,13 @@ export class SqliteRunStore implements RunStore {
       readPage: p(`SELECT '[' || group_concat(entry, ',') || ']' AS j
         FROM (SELECT entry FROM journal WHERE run = ? AND seq > ? ORDER BY seq LIMIT ?)`),
       // A row stands for the journal up to `seq`, and never replaces one that stands for more.
-      putIndex: p(`INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline, stale)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      putIndex: p(`INSERT INTO runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline, waiting_on, stale)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
           graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
           started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-          summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline
+          summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline,
+          waiting_on = excluded.waiting_on
         WHERE runs.seq <= excluded.seq`),
       // An append leaves its run's row behind the journal (stale), or with no row at all (unindexed).
       markStale: p(`UPDATE runs SET stale = 1 WHERE run = ? AND stale = 0`),
@@ -236,7 +244,7 @@ export class SqliteRunStore implements RunStore {
       behind: p(`SELECT run FROM unindexed UNION SELECT run FROM runs WHERE stale = 1`),
       // The usual change (a step went by) touches no indexed column: this leaves the five indexes alone, which
       // halves the cost of a commit. No row changed: the full statement above runs.
-      touchIndex: p(`UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?, deadline = ?
+      touchIndex: p(`UPDATE runs SET updated_at = ?, ended_at = ?, summary = ?, steps = ?, seq = ?, deadline = ?, waiting_on = ?
         WHERE run = ? AND seq <= ? AND scope = ? AND workflow = ? AND graph_version = ? AND status = ? AND started_at = ?`),
       getIndex: p(`SELECT * FROM runs WHERE run = ?`),
       claim: p(`INSERT INTO start_keys (scope, key, run) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`),
@@ -287,13 +295,13 @@ export class SqliteRunStore implements RunStore {
   /** Inside a transaction: write a row that stands for the journal up to `seq`. */
   private writeIndex(r: RunIndexRow, seq: number): void {
     const touched = this.q.touchIndex!.run(
-      r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps, seq, r.deadline ?? null,
+      r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps, seq, r.deadline ?? null, rankOf(r),
       r.run, seq, r.scope, r.workflow, r.graphVersion, r.status, r.startedAt,
     );
     if (touched.changes === 1) return;
     this.q.putIndex!.run(
       r.run, r.scope, r.workflow, r.graphVersion, r.status, r.status === "failed" ? 1 : 0,
-      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps, seq, r.deadline ?? null,
+      r.startedAt, r.updatedAt, r.endedAt ?? null, r.summary ?? null, r.steps, seq, r.deadline ?? null, rankOf(r),
     );
     this.q.indexed!.run(r.run);
   }
@@ -386,9 +394,9 @@ export class SqliteRunStore implements RunStore {
     if (this.last.size > 20_000) this.last.clear();
     this.last.set(r.run, { ...r });
     // Only steps and updatedAt moved: it can wait for the next append's transaction. Anything a list filters or
-    // shows a person (a status, an end, a summary, a deadline), and a run's first row, is in the file before this resolves.
+    // shows a person (a status, an end, a summary, a deadline, what it waits on), and a run's first row, is in the file before this resolves.
     const small = this.group && prev !== undefined && prev.status === r.status && prev.endedAt === r.endedAt &&
-      prev.summary === r.summary && prev.deadline === r.deadline && prev.scope === r.scope && prev.workflow === r.workflow &&
+      prev.summary === r.summary && prev.deadline === r.deadline && prev.waitingOn === r.waitingOn && prev.scope === r.scope && prev.workflow === r.workflow &&
       prev.graphVersion === r.graphVersion && prev.startedAt === r.startedAt;
     if (!small) {
       this.pending.delete(r.run);
@@ -473,8 +481,15 @@ function toIndexRow(r: Row): RunIndexRow {
   if (r.ended_at != null) out.endedAt = Number(r.ended_at);
   if (r.summary != null) out.summary = r.summary as string;
   if (r.deadline != null) out.deadline = Number(r.deadline);
+  const on = r.waiting_on == null ? undefined : WAIT_ORDER[Number(r.waiting_on)];
+  if (on) out.waitingOn = on;
   return out;
 }
+
+/** The `waiting_on` column: where the row's kind of wait comes in a list of waiting runs. Null: it isn't waiting. */
+const rankOf = (r: RunIndexRow): number | null => (r.waitingOn === undefined ? null : waitRank(r.waitingOn));
+
+const LIST_COLUMNS = "run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline, waiting_on";
 
 // ---------- listRuns: keyset paging, shared shape with the Postgres store ----------
 
@@ -486,6 +501,10 @@ interface Cursor {
 
 /** The SQL for one page, newest first (failed first when asked), with `?` or `$n` placeholders. */
 export function buildListQuery(q: ListRunsQuery, ph: (n: number) => string) {
+  if (q.order === "waiting") {
+    const w = waitingSql(q, ph);
+    return { sql: `SELECT ${LIST_COLUMNS} FROM runs${w.tail}`, params: w.params as unknown[], page: w.page };
+  }
   const where: string[] = [];
   const params: unknown[] = [];
   const p = (v: unknown) => ph(params.push(v));
@@ -501,7 +520,7 @@ export function buildListQuery(q: ListRunsQuery, ph: (n: number) => string) {
   }
   const limit = Math.min(Math.max(Math.trunc(q.limit ?? 50), 1), 500);
   const sql =
-    `SELECT run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline FROM runs` +
+    `SELECT ${LIST_COLUMNS} FROM runs` +
     (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
     ` ORDER BY ${ff ? "failed DESC, " : ""}started_at DESC, run DESC LIMIT ${p(limit + 1)}`;
   return {

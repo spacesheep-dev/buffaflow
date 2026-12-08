@@ -386,6 +386,9 @@ pub struct RunIndexRow {
     /// While it waits: the soonest deadline (ms) among the steps it waits on. None: it isn't waiting, or none of
     /// those steps has a deadline.
     pub deadline: Option<f64>,
+    /// While it waits: what it waits on. Of several waiting steps, the first of answer, event, job, time, so a run
+    /// with a question open lists among the questions. None: it isn't waiting.
+    pub waiting_on: Option<String>,
     pub steps: u64,
 }
 
@@ -398,6 +401,13 @@ pub struct ListRunsQuery {
     pub limit: Option<f64>,
     pub cursor: Option<String>,
     pub failed_first: bool,
+    /// "waiting": only waiting runs, in the order a person works through them: questions, then events, jobs and
+    /// timers (a row that doesn't say what it waits on comes last); in each the soonest deadline, then the ones with
+    /// none by longest wait (oldest updated_at). Paged with `cursor` as usual. `status`, `before` and `failed_first`
+    /// are refused with it.
+    pub order: Option<String>,
+    /// With order "waiting": only runs waiting on one of these.
+    pub waiting_on: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -846,6 +856,7 @@ impl ToJson for RunIndexRow {
             .some("endedAt", &self.ended_at)
             .some("summary", &self.summary)
             .some("deadline", &self.deadline)
+            .some("waitingOn", &self.waiting_on)
             .field("steps", &self.steps)
             .end();
     }
@@ -864,19 +875,20 @@ impl FromJson for RunIndexRow {
             ended_at: t.maybe("endedAt")?,
             summary: t.maybe("summary")?,
             deadline: t.maybe("deadline")?,
+            waiting_on: t.maybe("waitingOn")?,
             steps: t.need("steps")?,
         })
     }
 }
 impl ToJson for ListRunsQuery {
     fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("scope", &self.scope).field("workflow", &self.workflow).field("status", &self.status).field("before", &self.before).field("limit", &self.limit).field("cursor", &self.cursor).field("failedFirst", &self.failed_first).end();
+        Fields::new(out).field("scope", &self.scope).field("workflow", &self.workflow).field("status", &self.status).field("before", &self.before).field("limit", &self.limit).field("cursor", &self.cursor).field("failedFirst", &self.failed_first).some("order", &self.order).some("waitingOn", &self.waiting_on).end();
     }
 }
 impl FromJson for ListRunsQuery {
     fn from_value(v: Value) -> json::Result<ListRunsQuery> {
         let mut t = Taken::of(v, "a runs query")?;
-        Ok(ListRunsQuery { scope: t.maybe("scope")?, workflow: t.maybe("workflow")?, status: t.maybe("status")?, before: t.maybe("before")?, limit: t.maybe("limit")?, cursor: t.maybe("cursor")?, failed_first: t.or_default("failedFirst")? })
+        Ok(ListRunsQuery { scope: t.maybe("scope")?, workflow: t.maybe("workflow")?, status: t.maybe("status")?, before: t.maybe("before")?, limit: t.maybe("limit")?, cursor: t.maybe("cursor")?, failed_first: t.or_default("failedFirst")?, order: t.maybe("order")?, waiting_on: t.maybe("waitingOn")? })
     }
 }
 impl ToJson for RunsPage {

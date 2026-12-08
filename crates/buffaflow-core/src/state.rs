@@ -551,6 +551,7 @@ impl RunState {
             ended_at: None,
             summary: None,
             deadline: None,
+            waiting_on: None,
             steps: self.steps_done,
         };
         if let Some(e) = &self.ended {
@@ -559,6 +560,8 @@ impl RunState {
         } else if row.status == "waiting" {
             row.summary = self.waiting.keys().next().map(|i| format!("{}: waiting on {}", self.step(*i).id, self.step(*i).wait.as_ref().map_or("answer", |w| &w.on)));
             row.deadline = self.waiting.keys().filter_map(|i| self.step(*i).deadline).reduce(f64::min);
+            let on = |i: &_| self.step(*i).wait.as_ref().map_or("answer", |w| w.on.as_str());
+            row.waiting_on = self.waiting.keys().map(on).min_by_key(|on| crate::listing::wait_rank(Some(on))).map(String::from);
         }
         row
     }

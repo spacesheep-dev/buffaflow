@@ -6,6 +6,7 @@ export {
   createMemoryBackend, MemoryStore, MemoryTimer, MemoryLock, MemoryLimiter, FakeClock, countingIds, ulidIds, T0,
   type MemoryBackend, type Limits,
 } from "./memory.ts";
+export { checkListQuery, compareWaiting, waitingCursor, waitingKey, waitingSql, waitRank, NO_DEADLINE, WAIT_ORDER, WAITING_SQL_KEY, type WaitingKey } from "./listing.ts";
 export { EngineError, entryLine, isBlobRef, isSecretName, parseDuration, redact, REMOVED, setOwn } from "./util.ts";
 export { cannedHost, mutated, randomJson, runFixture, seeded, testNodeTypes, type CannedHost, type Fixture, type FixtureRun, type HostFile, type ScriptItem } from "./testing.ts";
 export { ATTR, METRICS, SPAN_ACTIVATION, SPAN_APPEND, SPAN_STEP, type MetricName, type MetricKind } from "./telemetry.ts";

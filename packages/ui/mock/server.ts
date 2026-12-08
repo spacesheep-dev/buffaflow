@@ -16,7 +16,7 @@ import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { engineRoutes, type EngineCalls } from "@buffaflow/connect";
 import { EngineService } from "@buffaflow/proto";
 import type { GraphNode, JournalEntry, Json, ListRunsQuery, NewEntry, RunStatus, Signal, StartRequest } from "../../core/src/contract.ts";
-import { EngineError } from "@buffaflow/core";
+import { EngineError, checkListQuery, compareWaiting, waitingCursor, waitingKey } from "@buffaflow/core";
 import { deriveView, payloadOf, type MockRun } from "./derive.ts";
 import { fixtureRuns, graphs, Journal, runId } from "./fixtures.ts";
 import { extraRuns, manyWaiting, nodeTypes, settings, workflows } from "./library.ts";
@@ -294,9 +294,22 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 }
 
 function listRuns(q: ListRunsQuery): { runs: ReturnType<typeof view>["index"][]; cursor?: string } {
+  checkListQuery(q);
   let rows = [...runs.keys()].map((id) => view(id).index);
   if (q.scope) rows = rows.filter((r) => r.scope === q.scope);
   if (q.workflow) rows = rows.filter((r) => r.workflow === q.workflow);
+  if (q.order === "waiting") {
+    // as the stores answer it: waiting runs only, by kind, deadline and longest wait; the cursor is the last row's key
+    const after = q.cursor ? waitingCursor(q.cursor) : undefined;
+    const limit = Math.min(q.limit ?? 50, 500);
+    const keys = rows
+      .filter((r) => r.status === "waiting" && (!q.waitingOn?.length || (r.waitingOn !== undefined && q.waitingOn.includes(r.waitingOn))))
+      .map(waitingKey)
+      .filter((k) => !after || compareWaiting(k, after) > 0)
+      .sort(compareWaiting);
+    const page = keys.slice(0, limit);
+    return { runs: page.map((k) => rows.find((r) => r.run === k.r)!), ...(keys.length > limit ? { cursor: JSON.stringify(page.at(-1)) } : {}) };
+  }
   if (q.status?.length) rows = rows.filter((r) => q.status!.includes(r.status));
   if (q.before) rows = rows.filter((r) => r.startedAt < q.before!);
   rows.sort((a, b) => (q.failedFirst ? Number(b.status === "failed") - Number(a.status === "failed") : 0) || b.startedAt - a.startedAt);

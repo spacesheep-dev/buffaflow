@@ -179,6 +179,9 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
       const limit = wholeNumber(q.get("limit"), "limit", 1);
       if (limit !== undefined) query.limit = limit;
       if (q.get("failedFirst") === "1" || q.get("failedFirst") === "true") query.failedFirst = true;
+      // order=waiting and waitingOn=answer,event: what they may be is the engine's to say (checkListQuery)
+      if (q.get("order")) query.order = q.get("order") as "waiting";
+      if (q.get("waitingOn")) query.waitingOn = q.get("waitingOn")!.split(",").filter(Boolean) as NonNullable<ListRunsQuery["waitingOn"]>;
       return sendJson(res, 200, await engine.listRuns(query));
     }
     case "POST /runs": {

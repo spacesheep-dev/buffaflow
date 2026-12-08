@@ -11,7 +11,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { Graph } from "./graph_pb.js";
+import type { Graph, GraphWaitOn } from "./graph_pb.js";
 import type { Timestamp, Value } from "@bufbuild/protobuf/wkt";
 import type { RunStatus, Signal, TraceContext, WaitSpec } from "./common_pb.js";
 import type { JournalEntry } from "./journal_pb.js";
@@ -323,6 +323,22 @@ export declare type ListRunsRequest = Message<"buffaflow.v1.ListRunsRequest"> & 
    * @generated from field: bool failed_first = 7;
    */
   failedFirst: boolean;
+
+  /**
+   * RUN_ORDER_WAITING: only waiting runs: questions, then events, jobs and timers (a row that doesn't say what it
+   * waits on comes last); in each the soonest deadline, then the ones with none by longest wait. status, before and
+   * failed_first are refused with it.
+   *
+   * @generated from field: buffaflow.v1.RunOrder order = 8;
+   */
+  order: RunOrder;
+
+  /**
+   * With RUN_ORDER_WAITING: only runs waiting on one of these.
+   *
+   * @generated from field: repeated buffaflow.v1.GraphWaitOn waiting_on = 9;
+   */
+  waitingOn: GraphWaitOn[];
 };
 
 /**
@@ -421,6 +437,14 @@ export declare type RunIndexRow = Message<"buffaflow.v1.RunIndexRow"> & {
    * @generated from field: google.protobuf.Timestamp deadline = 11;
    */
   deadline?: Timestamp | undefined;
+
+  /**
+   * While it waits: what it waits on (of several steps: the first of answer, event, job, time). Unset: it isn't
+   * waiting.
+   *
+   * @generated from field: buffaflow.v1.GraphWaitOn waiting_on = 12;
+   */
+  waitingOn: GraphWaitOn;
 };
 
 /**
@@ -732,6 +756,28 @@ export declare type ExportJournalResponse = Message<"buffaflow.v1.ExportJournalR
  * Use `create(ExportJournalResponseSchema)` to create a new message.
  */
 export declare const ExportJournalResponseSchema: GenMessage<ExportJournalResponse>;
+
+/**
+ * @generated from enum buffaflow.v1.RunOrder
+ */
+export enum RunOrder {
+  /**
+   * Newest started first.
+   *
+   * @generated from enum value: RUN_ORDER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: RUN_ORDER_WAITING = 1;
+   */
+  WAITING = 1,
+}
+
+/**
+ * Describes the enum buffaflow.v1.RunOrder.
+ */
+export declare const RunOrderSchema: GenEnum<RunOrder>;
 
 /**
  * @generated from enum buffaflow.v1.StepStatus

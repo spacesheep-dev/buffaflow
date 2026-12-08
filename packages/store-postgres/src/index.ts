@@ -6,6 +6,10 @@ import {
   apply,
   indexRowOf,
   setOwn,
+  waitingSql,
+  waitRank,
+  WAIT_ORDER,
+  WAITING_SQL_KEY,
   type BlobRef,
   type Clock,
   type JournalEntry,
@@ -144,6 +148,8 @@ CREATE TABLE IF NOT EXISTS ${s}.runs (
   seq integer NOT NULL DEFAULT 0);
 ALTER TABLE ${s}.runs ADD COLUMN IF NOT EXISTS seq integer NOT NULL DEFAULT 0;
 ALTER TABLE ${s}.runs ADD COLUMN IF NOT EXISTS deadline double precision;
+ALTER TABLE ${s}.runs ADD COLUMN IF NOT EXISTS waiting_on smallint;
+CREATE INDEX IF NOT EXISTS runs_waiting ON ${s}.runs (${WAITING_SQL_KEY}) WHERE status = 'waiting';
 CREATE INDEX IF NOT EXISTS runs_by_start ON ${s}.runs (started_at DESC, run DESC);
 CREATE INDEX IF NOT EXISTS runs_by_failed ON ${s}.runs (failed DESC, started_at DESC, run DESC);
 CREATE INDEX IF NOT EXISTS runs_by_scope ON ${s}.runs (scope, started_at DESC, run DESC);
@@ -323,15 +329,16 @@ export class PgRunStore implements RunStore {
     // One statement. Columns whose value doesn't change cost Postgres no index work (a heap-only update), so there
     // is no narrower form to try first: measured on PGlite, that was slower.
     await this.db.query(
-      `INSERT INTO ${s}.runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::int, $13)
+      `INSERT INTO ${s}.runs (run, scope, workflow, graph_version, status, failed, started_at, updated_at, ended_at, summary, steps, seq, deadline, waiting_on)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::int, $13, $14::smallint)
        ON CONFLICT (run) DO UPDATE SET scope = excluded.scope, workflow = excluded.workflow,
          graph_version = excluded.graph_version, status = excluded.status, failed = excluded.failed,
          started_at = excluded.started_at, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
-         summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline
+         summary = excluded.summary, steps = excluded.steps, seq = excluded.seq, deadline = excluded.deadline,
+         waiting_on = excluded.waiting_on
        WHERE ${s}.runs.seq <= excluded.seq`,
       [x.run, x.scope, x.workflow, x.graphVersion, x.status, x.status === "failed" ? 1 : 0, x.startedAt, x.updatedAt,
-        x.endedAt ?? null, x.summary ?? null, x.steps, seq, x.deadline ?? null],
+        x.endedAt ?? null, x.summary ?? null, x.steps, seq, x.deadline ?? null, x.waitingOn === undefined ? null : waitRank(x.waitingOn)],
     );
   }
 
@@ -444,8 +451,12 @@ function toIndexRow(r: Row): RunIndexRow {
   if (r.ended_at != null) out.endedAt = Number(r.ended_at);
   if (r.summary != null) out.summary = r.summary as string;
   if (r.deadline != null) out.deadline = Number(r.deadline);
+  const on = r.waiting_on == null ? undefined : WAIT_ORDER[Number(r.waiting_on)];
+  if (on) out.waitingOn = on;
   return out;
 }
+
+const LIST_COLUMNS = "run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline, waiting_on";
 
 // ---------- listRuns: keyset paging (the same shape as the SQLite store's) ----------
 
@@ -456,6 +467,10 @@ interface Cursor {
 }
 
 export function buildListQuery(q: ListRunsQuery, table: string, ph: (n: number) => string) {
+  if (q.order === "waiting") {
+    const w = waitingSql(q, ph);
+    return { sql: `SELECT ${LIST_COLUMNS} FROM ${table}${w.tail}`, params: w.params as unknown[], page: w.page };
+  }
   const where: string[] = [];
   const params: unknown[] = [];
   const p = (v: unknown) => ph(params.push(v));
@@ -471,7 +486,7 @@ export function buildListQuery(q: ListRunsQuery, table: string, ph: (n: number) 
   }
   const limit = Math.min(Math.max(Math.trunc(q.limit ?? 50), 1), 500);
   const sql =
-    `SELECT run, scope, workflow, graph_version, status, started_at, updated_at, ended_at, summary, steps, deadline FROM ${table}` +
+    `SELECT ${LIST_COLUMNS} FROM ${table}` +
     (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
     ` ORDER BY ${ff ? "failed DESC, " : ""}started_at DESC, run DESC LIMIT ${p(limit + 1)}`;
   return {

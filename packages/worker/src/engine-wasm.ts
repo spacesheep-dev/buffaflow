@@ -1,4 +1,4 @@
-import { EngineError } from "@buffaflow/core";
+import { EngineError, checkListQuery } from "@buffaflow/core";
 import type { EngineApi, EngineOptions, Graph, GraphProblem, Json, NodeTypeInfo, PortSpec, RunId, RunIndexRow, StepRequest, StepResult } from "@buffaflow/core";
 import { instantiate, type Glue, type Io } from "../../../crates/buffaflow-wasm/glue.mjs";
 import wasm from "../../../crates/target/wasm32-unknown-unknown/wasm/buffaflow_wasm.wasm";
@@ -131,6 +131,7 @@ class WasmEngine implements EngineApi {
     return this.read(run, { op: "payload", seq }) as Json;
   }
   listRuns(q: Parameters<EngineApi["listRuns"]>[0]) {
+    checkListQuery(q);
     return this.opts.store.listRuns(q);
   }
   watchRun(): AsyncIterable<never> {

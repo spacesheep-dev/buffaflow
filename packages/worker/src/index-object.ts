@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { setOwn, type Json, type ListRunsQuery, type RunId, type RunIndexRow, type RunStatus } from "@buffaflow/core";
+import { setOwn, waitingSql, waitRank, WAITING_SQL_KEY, type Json, type ListRunsQuery, type RunId, type RunIndexRow, type RunStatus } from "@buffaflow/core";
 import type { Env } from "./env.ts";
 
 const DEFAULT_LIMIT = 50;
@@ -37,6 +37,14 @@ export class IndexObject extends DurableObject<Env> {
         workflow TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (workflow, field)
       );
     `);
+    // A waiting run's place in a list of waiting runs: what it waits on (waitRank), its soonest deadline and when it
+    // last moved. Set only while it waits, so the index over them holds the waiting rows and nothing else. Rows from
+    // before these columns are left without them.
+    const cols = new Set(this.sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('runs')").toArray().map((c) => c.name));
+    if (!cols.has("waiting_on")) this.sql.exec("ALTER TABLE runs ADD COLUMN waiting_on INTEGER");
+    if (!cols.has("deadline")) this.sql.exec("ALTER TABLE runs ADD COLUMN deadline INTEGER");
+    if (!cols.has("updated_at")) this.sql.exec("ALTER TABLE runs ADD COLUMN updated_at INTEGER");
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS runs_waiting ON runs (${WAITING_SQL_KEY}) WHERE status = 'waiting'`);
   }
 
   /**
@@ -45,24 +53,29 @@ export class IndexObject extends DurableObject<Env> {
    */
   putRow(row: RunIndexRow, rev: number): boolean {
     const old = this.sql
-      .exec<{ rev: number; workflow: string; started_at: number }>("SELECT rev, workflow, started_at FROM runs WHERE run = ?", row.run)
+      .exec<{ rev: number; workflow: string; started_at: number; status: string }>("SELECT rev, workflow, started_at, status FROM runs WHERE run = ?", row.run)
       .toArray()[0];
     if (old && old.rev >= rev) return false;
-    if (old && old.workflow === row.workflow && old.started_at === row.startedAt) {
-      // No indexed column changed (the usual case: a step went by): the two indexes are left alone.
+    const waits = row.status === "waiting";
+    if (old && old.workflow === row.workflow && old.started_at === row.startedAt && !waits && old.status !== "waiting") {
+      // No indexed column changed (the usual case: a step went by): the indexes are left alone.
       this.sql.exec("UPDATE runs SET status = ?, rev = ?, row = ? WHERE run = ?", row.status, rev, JSON.stringify(row), row.run);
       return true;
     }
     this.sql.exec(
-      `INSERT INTO runs (run, workflow, status, started_at, rev, row) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO runs (run, workflow, status, started_at, rev, row, waiting_on, deadline, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run) DO UPDATE SET workflow = excluded.workflow, status = excluded.status,
-         started_at = excluded.started_at, rev = excluded.rev, row = excluded.row`,
+         started_at = excluded.started_at, rev = excluded.rev, row = excluded.row,
+         waiting_on = excluded.waiting_on, deadline = excluded.deadline, updated_at = excluded.updated_at`,
       row.run,
       row.workflow,
       row.status,
       row.startedAt,
       rev,
       JSON.stringify(row),
+      waits && row.waitingOn !== undefined ? waitRank(row.waitingOn) : null,
+      waits ? (row.deadline ?? null) : null,
+      waits ? row.updatedAt : null,
     );
     return true;
   }
@@ -73,6 +86,12 @@ export class IndexObject extends DurableObject<Env> {
   }
 
   listRuns(q: ListRunsQuery): { runs: RunIndexRow[]; cursor?: string } {
+    if (q.order === "waiting") {
+      // the scope is this object: it has no column for it
+      const w = waitingSql({ ...q, scope: undefined }, () => "?");
+      const rows = this.sql.exec<{ row: string }>(`SELECT row FROM runs${w.tail}`, ...w.params).toArray();
+      return w.page(rows.map((r) => JSON.parse(r.row) as RunIndexRow));
+    }
     const limit = Math.min(Math.max(1, Math.floor(q.limit ?? DEFAULT_LIMIT)), MAX_LIMIT);
     const failedFirst = q.failedFirst === true;
     const f = failedFirst ? "(CASE WHEN status = 'failed' THEN 1 ELSE 0 END)" : "0";

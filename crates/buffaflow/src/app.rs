@@ -647,6 +647,9 @@ impl App {
                 q.before = whole(req.param("before"), "before", 0)?.map(|n| n as f64);
                 q.limit = whole(req.param("limit"), "limit", 1)?.map(|n| n as f64);
                 q.failed_first = matches!(req.param("failedFirst").as_deref(), Some("1" | "true"));
+                // order=waiting and waitingOn=answer,event: what they may be is the engine's to say (check_list_query)
+                q.order = req.param("order").filter(|s| !s.is_empty());
+                q.waiting_on = req.param("waitingOn").filter(|s| !s.is_empty()).map(|s| s.split(',').filter(|s| !s.is_empty()).map(String::from).collect());
                 Ok(json_reply(200, to_json(&self.engine.list_runs(&q)?)))
             }
             ("POST", ["runs"]) => {

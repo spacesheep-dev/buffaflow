@@ -1641,6 +1641,7 @@ impl Engine {
     }
 
     pub fn list_runs(&self, q: &ListRunsQuery) -> Result<RunsPage> {
+        crate::listing::check_list_query(q)?;
         self.d.store.list_runs(q)
     }
 

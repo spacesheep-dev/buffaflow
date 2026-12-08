@@ -64,6 +64,7 @@ fn list_runs_pages_as_the_memory_store_does() {
             ended_at: (status == "done").then_some(3_000.0),
             summary: (status == "failed").then(|| "it broke".to_string()),
             deadline: (status == "waiting").then_some(9_000.0 + i as f64),
+            waiting_on: (status == "waiting").then(|| ["answer", "time"][i as usize % 2].to_string()),
             steps: i as u64,
         };
         sql.put_index(&row).unwrap();

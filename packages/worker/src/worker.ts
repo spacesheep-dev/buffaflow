@@ -3,7 +3,7 @@ import type { JournalEntry, Json, ListRunsQuery, RunId, RunIndexRow, RunView, Si
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
 import type { RunObject } from "./run-object.ts";
-import { signalRequest, startRequest, type Graph, type GraphProblem, type NodeTypeInfo } from "@buffaflow/core";
+import { checkListQuery, signalRequest, startRequest, type Graph, type GraphProblem, type NodeTypeInfo } from "@buffaflow/core";
 import { core } from "./engine-core.ts";
 import { engineRoutes, fetchHandler, isConnectPath } from "@buffaflow/connect";
 import { serveHttp, HttpError } from "./http.ts";
@@ -109,6 +109,7 @@ export class Engine extends WorkerEntrypoint<Env> {
 
   async listRuns(q: ListRunsQuery): Promise<{ runs: RunIndexRow[]; cursor?: string }> {
     if (!q?.scope) throw new HttpError(400, "invalid", "scope: is required (the index is kept per scope)");
+    checkListQuery(q);
     return this.index(q.scope).listRuns(q);
   }
 

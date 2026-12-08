@@ -57,3 +57,34 @@ fn it_is_unset_while_it_runs_and_once_it_has_ended() {
     assert_eq!(row("approval_times_out", 6, &as_is).deadline, None); // timed out: the step carries on
     assert_eq!(row("cancel_reaches_jobs", 14, &as_is).deadline, None);
 }
+
+#[test]
+fn it_says_what_the_waiting_step_waits_on() {
+    assert_eq!(row("approval_times_out", 5, &as_is).waiting_on.as_deref(), Some("answer"));
+    assert_eq!(row("wait_time", 7, &as_is).waiting_on.as_deref(), Some("time"));
+    assert_eq!(row("cancel_reaches_jobs", 11, &as_is).waiting_on.as_deref(), Some("job"));
+}
+
+#[test]
+fn it_is_the_first_of_answer_event_job_time_whichever_the_summary_names() {
+    let r = row("cancel_reaches_jobs", 11, &|e| {
+        if e["type"] == "step_waiting" && e["step"] == "laptop" {
+            e["wait"]["on"] = "answer".into();
+        }
+    });
+    assert_eq!((r.status.as_str(), r.summary.as_deref(), r.waiting_on.as_deref()), ("waiting", Some("box: waiting on job"), Some("answer")));
+    let r = row("cancel_reaches_jobs", 11, &|e| {
+        if e["type"] == "step_waiting" && e["step"] == "box" {
+            e["wait"]["on"] = "time".into();
+        }
+    });
+    assert_eq!((r.summary.as_deref(), r.waiting_on.as_deref()), (Some("box: waiting on time"), Some("job")));
+}
+
+#[test]
+fn what_it_waits_on_is_unset_while_it_runs_and_once_it_has_ended() {
+    assert_eq!(row("cancel_reaches_jobs", 9, &as_is).waiting_on, None);
+    assert_eq!(row("approval_times_out", 6, &as_is).waiting_on, None);
+    assert_eq!(row("cancel_reaches_jobs", 14, &as_is).waiting_on, None);
+    assert!(!to_string(&row("cancel_reaches_jobs", 14, &as_is)).contains("waitingOn"));
+}
