@@ -4,6 +4,10 @@
 //   node scripts/smoke-app.ts --base http://127.0.0.1:7431 --workflow release   (the real engine: scripts/real/seed.sh,
 //   with the graphs of scripts/real copied into its workflows folder)
 //   node scripts/smoke-app.ts                                                   (the mock, on a free port)
+//
+// Known flakes (look at these before trusting a single failure):
+// - "an ask's choice, with the keyboard, answers it with {choice}, and the run goes on": failed 1 in 3 full runs on
+//   2026-12-08 with "timed out waiting for ask to stop waiting"; it passes alone. Cause not yet known.
 import { spawn } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -563,6 +567,42 @@ await check("an ask with no choices is answered in its text box, keyboard only, 
   const events = (await eng.events(found.run)) as unknown as Array<{ type: string; signal?: { name: string; payload?: Record<string, unknown> } }>;
   const sent = events.find((e) => e.type === "signal_received" && e.signal?.name === "answer")?.signal?.payload;
   if (sent?.answer !== "Yes, post it" || "choice" in sent) throw new Error(`sent ${JSON.stringify(sent)}`);
+});
+
+await libCheck("Archive takes a workflow out of the list and under Archived; Restore, from its page, brings it back", async () => {
+  // not the workflow the other checks use
+  const target = ((await eng.workflows()) ?? []).map((w) => w.name || w.id).find((n) => n !== wf);
+  if (!target) throw new Error("no second workflow to archive");
+  await go("#/workflows");
+  const card = (n: string) => q(".ap-wf").filter({ has: page.locator("h2", { hasText: n }) });
+  await card(target).first().waitFor({ timeout: 10000 });
+  // Archive is a button beside the title's link, not inside it: the topmost thing at its centre, and pressing it
+  // doesn't open the workflow (the link's ::after stretches over the card, under the button)
+  const act = card(target).locator(".ap-wf-act");
+  if (await act.evaluate((b) => !!b.closest("a"))) throw new Error("the Archive button is inside a link");
+  const topmost = await act.evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    const root = b.getRootNode() as ShadowRoot | Document;
+    return root.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+  });
+  if (!topmost) throw new Error("something lies over the Archive button");
+  const before = page.url();
+  await act.click();
+  await until(`${target} to leave the list`, async () => (await card(target).count()) === 0, 5000);
+  const chip = q(".k-chip").filter({ hasText: "Archived" });
+  await chip.waitFor({ timeout: 5000 });
+  await chip.click();
+  await until(`${target} under Archived`, async () => (await card(target).count()) === 1, 5000);
+  if (page.url() !== before) throw new Error(`Archive opened ${page.url()}`);
+  if (!/^\d+ archived$/.test((await text(".ap-head .k-meta")).trim())) throw new Error(`the Archived view's count says "${await text(".ap-head .k-meta")}"`);
+  if (!/Archived/.test(await card(target).locator(".ap-last").innerText())) throw new Error("the archived card doesn't say when it was archived");
+  await card(target).locator("h2 a").click();
+  const banner = q(".ed-archived");
+  await banner.waitFor({ timeout: 10000 });
+  await banner.getByRole("button", { name: "Restore" }).click();
+  await until("the banner to go", async () => (await count(".ed-archived")) === 0, 5000);
+  await go("#/workflows");
+  await until(`${target} back in the list`, async () => (await card(target).count()) === 1, 10000);
 });
 
 await libCheck("Node types lists the engine's catalogue, flow types included", async () => {

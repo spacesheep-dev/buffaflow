@@ -76,3 +76,7 @@
   .st-form { padding: 18px 16px; }
 }
 .st-form button.k-btn { font: 600 var(--step-0)/1.2 var(--font-body); }
+/* a workflow's last line and its Archive / Restore: above the card's whole-card link */
+.ap-wf-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ap-wf-act { position: relative; z-index: 1; min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.ed-archived { justify-content: space-between; margin: 0 28px 12px; border: 1px solid var(--warn-border); border-radius: var(--radius); }

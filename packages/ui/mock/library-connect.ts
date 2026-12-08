@@ -5,7 +5,7 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createContextKey, createContextValues, type ServiceImpl } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { LibraryService } from "@buffaflow/proto";
-import { GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphProblemSeverity, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema, SaveWorkflowResponseSchema } from "@buffaflow/proto";
+import { ArchiveWorkflowResponseSchema, GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphProblemSeverity, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema, SaveWorkflowResponseSchema } from "@buffaflow/proto";
 import type { RunIndexRow } from "../../core/src/contract.ts";
 import { checkGraph } from "../../core/src/check.ts";
 import { graphFromProto, graphToProto, nodeTypeToProto, runStatusToProto, timeToProto } from "../../core/src/wire.ts";
@@ -23,11 +23,12 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       const flags = gate(ctx.values.get(FLAGS), "fail-list");
       return create(ListAllNodeTypesResponseSchema, { types: flags.has("empty") ? [] : nodeTypes.map(nodeTypeToProto) });
     },
-    listWorkflows: (_, ctx) => {
+    listWorkflows: (req, ctx) => {
       const flags = gate(ctx.values.get(FLAGS), "fail-list");
       if (flags.has("empty")) return create(ListWorkflowsResponseSchema, {});
+      // archived ones only when asked, as `buffaflow dev` lists them
       return create(ListWorkflowsResponseSchema, {
-        workflows: library.map((w) => {
+        workflows: library.filter((w) => req.includeArchived || !w.archivedAt).map((w) => {
           const last = newestRun(w.id);
           return {
             id: w.id,
@@ -35,6 +36,7 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
             nodes: w.graph.nodes.length,
             updatedAt: timeToProto(w.updatedAt),
             runsAs: w.runsAs ?? "",
+            ...(w.archivedAt ? { archivedAt: timeToProto(w.archivedAt) } : {}),
             ...(last ? { lastRun: { run: last.run, status: runStatusToProto(last.status), startedAt: timeToProto(last.startedAt) } } : {}),
           };
         }),
@@ -45,7 +47,17 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       const w = flags.has("empty") ? undefined : library.find((x) => x.id === req.id);
       if (!w) throw new ConnectError(`no workflow ${req.id}`, Code.NotFound);
       if (flags.has("fail-run")) throw new ConnectError(`reading ${req.id}.json: unexpected end of JSON (mock)`, Code.Internal);
-      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt), runsAs: w.runsAs ?? "", name: w.name ?? "" });
+      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt), runsAs: w.runsAs ?? "", name: w.name ?? "", ...(w.archivedAt ? { archivedAt: timeToProto(w.archivedAt) } : {}) });
+    },
+    // as `buffaflow dev`: archiving again keeps the first time; restoring clears it; a save keeps it archived
+    archiveWorkflow: (req, ctx) => {
+      const flags = gate(ctx.values.get(FLAGS));
+      if (flags.has("fail-run")) throw new ConnectError(`writing ${req.workflow}.json: disk full (mock)`, Code.Internal);
+      const w = library.find((x) => x.id === req.workflow);
+      if (!w) throw new ConnectError(`no workflow ${req.workflow}`, Code.NotFound);
+      if (req.archived) w.archivedAt ??= Date.now();
+      else delete w.archivedAt;
+      return create(ArchiveWorkflowResponseSchema, { id: w.id, ...(w.archivedAt ? { archivedAt: timeToProto(w.archivedAt) } : {}) });
     },
     saveWorkflow: (req, ctx) => {
       const flags = gate(ctx.values.get(FLAGS));

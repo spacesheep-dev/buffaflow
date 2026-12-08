@@ -274,6 +274,43 @@ describe("saveWorkflow", () => {
   });
 });
 
+describe("archiveWorkflow", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("asks with includeArchived only for the archived list, and moves a workflow between the cached lists at once", async () => {
+    const asked: unknown[] = [];
+    let archivedAt: string | undefined;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
+      const path = new URL(url).pathname;
+      const body = init.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {};
+      if (path.endsWith("/ListWorkflows")) {
+        asked.push(body);
+        const all = [{ id: "a", name: "A", nodes: 1 }, { id: "b", name: "B", nodes: 1, ...(archivedAt ? { archivedAt } : {}) }];
+        return json({ workflows: body.includeArchived ? all : all.filter((w) => !("archivedAt" in w)) });
+      }
+      if (path.endsWith("/ArchiveWorkflow")) {
+        archivedAt = body.archived ? "2026-12-08T13:00:00Z" : undefined;
+        return json({ id: body.workflow, ...(archivedAt ? { archivedAt } : {}) });
+      }
+      return json({});
+    });
+    const c = new Client("http://e");
+    await c.listWorkflows();
+    await c.listWorkflows(true);
+    expect(asked).toEqual([{}, { includeArchived: true }]);
+    const ids = (k: string) => c.cached<Array<{ id: string; archivedAt?: number }>>(k)!.data.map((w) => `${w.id}${w.archivedAt ? "*" : ""}`);
+
+    const r = await c.archiveWorkflow("b", true);
+    expect(r).toEqual({ id: "b", archivedAt: Date.parse("2026-12-08T13:00:00Z") });
+    expect(ids("workflows")).toEqual(["a"]);
+    expect(ids("workflows:all")).toEqual(["a", "b*"]);
+
+    expect(await c.archiveWorkflow("b", false)).toEqual({ id: "b" });
+    expect(ids("workflows").sort()).toEqual(["a", "b"]);
+    expect(ids("workflows:all")).toEqual(["a", "b"]);
+  });
+});
+
 describe("hasLibrary", () => {
   afterEach(() => vi.unstubAllGlobals());
   const answer = (status: number, body: unknown) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));

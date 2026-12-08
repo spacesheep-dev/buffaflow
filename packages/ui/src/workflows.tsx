@@ -158,6 +158,22 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
     return Object.fromEntries(all.filter((w): w is WorkflowDetail => !!w).map((w) => [w.id, w.graph]));
   }, 60_000);
   const types = client.cached<NodeTypeInfo[]>("node-types")?.data ?? p.types?.data ?? [];
+  // the archived ones: their own list (ListWorkflows with includeArchived), for the Archived filter and its count
+  const [shelf, setShelf] = useState<"live" | "archived">("live");
+  const every = useLoad(client, "workflows:all", () => client.listWorkflows(true), shelf === "archived" ? 15_000 : 60_000);
+  const archived = useMemo(() => (every.data ?? []).filter((w) => w.archivedAt), [every.data]);
+  const [moving, setMoving] = useState<string | undefined>();
+  const archive = (w: WorkflowSummary, on: boolean) => {
+    setMoving(w.id);
+    client.archiveWorkflow(w.id, on).then(
+      () => {
+        p.say(on ? `Archived “${nameOf(w)}”` : `Restored “${nameOf(w)}”`);
+        list.reload();
+        every.reload();
+      },
+      (e: Error) => p.say(e.message, true),
+    ).finally(() => setMoving(undefined));
+  };
   const [q, setQ] = useState("");
   const [making, setMaking] = useState(false);
   // inside a host the list is where workflows are made (standalone they're JSON files in the workflows folder); not on
@@ -167,33 +183,53 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
       New workflow
     </button>
   );
+  const source = shelf === "archived" ? (every.data ? archived : undefined) : list.data;
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
-    return [...(list.data ?? [])]
+    return [...(source ?? [])]
       .filter((w) => !words || `${w.name ?? ""} ${w.id}`.toLowerCase().includes(words))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [list.data, q]);
+      .sort((a, b) => (shelf === "archived" ? (b.archivedAt ?? 0) - (a.archivedAt ?? 0) : b.updatedAt - a.updatedAt));
+  }, [source, q, shelf]);
 
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Workflows" }]} loads={[list as Loaded<unknown>]} keys={[["⇥", "workflows"], ["⏎", "open"]]}>
       <div class="ap-head">
         <ScreenTitle section>Workflows</ScreenTitle>
-        {list.data && (
-          <p class="k-meta">
-            {list.data.length} {list.data.length === 1 ? "workflow" : "workflows"}
-          </p>
-        )}
+        {/* the count follows the view: the live list's, or how many are archived */}
+        {source && <p class="k-meta">{shelf === "archived" ? `${source.length} archived` : `${source.length} ${source.length === 1 ? "workflow" : "workflows"}`}</p>}
         {newButton}
       </div>
-      {(list.data?.length ?? 0) > 3 && (
+      {((list.data?.length ?? 0) > 3 || archived.length > 0 || shelf === "archived") && (
         <div class="ap-tools">
-          <input class="ap-search" type="search" value={q} placeholder="Find a workflow" aria-label="Find a workflow" onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+          {(archived.length > 0 || shelf === "archived") && (
+            <ul class="k-chips" aria-label="Show">
+              <li>
+                <button type="button" class="k-chip" aria-pressed={shelf === "live"} onClick={() => setShelf("live")}>
+                  Workflows<span class="ap-n">{list.data?.length ?? ""}</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" class="k-chip" aria-pressed={shelf === "archived"} onClick={() => setShelf("archived")}>
+                  Archived<span class="ap-n">{archived.length}</span>
+                </button>
+              </li>
+            </ul>
+          )}
+          {(source?.length ?? 0) > 3 && <input class="ap-search" type="search" value={q} placeholder="Find a workflow" aria-label="Find a workflow" onInput={(e) => setQ((e.target as HTMLInputElement).value)} />}
         </div>
       )}
-      <Stale load={list} />
-      <Pending load={list} what="workflows" skeleton={<SkelRows cols={3} />} />
-      {list.data &&
-        (shown.length === 0 ? (
+      <Stale load={shelf === "archived" ? every : list} />
+      <Pending load={shelf === "archived" ? every : list} what="workflows" skeleton={<SkelRows cols={3} />} />
+      {source &&
+        (shown.length === 0 && shelf === "archived" && !q ? (
+          <div class="k-empty">
+            <h2>Nothing is archived</h2>
+            <p>Archive a workflow to take it out of the list. Its runs stay, and Restore brings it back.</p>
+            <button class="k-btn line" onClick={() => setShelf("live")}>
+              Show workflows
+            </button>
+          </div>
+        ) : shown.length === 0 ? (
           <div class="k-empty">
             <h2>{q ? "No workflows match" : "No workflows yet"}</h2>
             <p>
@@ -211,9 +247,9 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
             )}
           </div>
         ) : (
-          <ol class="ap-wfs" aria-label="Workflows">
+          <ol class="ap-wfs" aria-label={shelf === "archived" ? "Archived workflows" : "Workflows"}>
             {shown.map((w) => (
-              <WorkflowCard key={w.id} w={w} graph={graphs.data?.[w.id]} types={types} now={now} />
+              <WorkflowCard key={w.id} w={w} graph={graphs.data?.[w.id]} types={types} now={now} busy={moving === w.id} onArchive={(on) => archive(w, on)} />
             ))}
           </ol>
         ))}
@@ -231,7 +267,7 @@ export function WorkflowsPage(p: PageProps & { types?: Loaded<NodeTypeInfo[]>; h
   );
 }
 
-function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Graph; types: NodeTypeInfo[]; now: number }) {
+function WorkflowCard({ w, graph, types, now, busy, onArchive }: { w: WorkflowSummary; graph?: Graph; types: NodeTypeInfo[]; now: number; busy?: boolean; onArchive?: (archived: boolean) => void }) {
   const order = useMemo(() => (graph ? stepOrder(graph, types) : undefined), [graph, types]);
   const MAX = 7;
   const strip = order?.steps.slice(0, order.steps.length > MAX ? MAX - 1 : MAX) ?? [];
@@ -261,15 +297,24 @@ function WorkflowCard({ w, graph, types, now }: { w: WorkflowSummary; graph?: Gr
         {graph && hasVer(graph.version) && <> · {verName(graph.version)}</>} · updated {fmtWhen(w.updatedAt, now)}
         {w.runsAs && <> · runs as {w.runsAs}</>}
       </p>
-      <p class="k-meta ap-last">
-        {w.lastRun ? (
-          <>
-            Last run {fmtWhen(w.lastRun.startedAt, now)} <span class={`pill ${PILL[w.lastRun.status][0]}`}>{PILL[w.lastRun.status][1]}</span>
-          </>
-        ) : (
-          "Never run"
+      <div class="ap-wf-foot">
+        <p class="k-meta ap-last">
+          {w.archivedAt ? (
+            <>Archived {fmtWhen(w.archivedAt, now)}</>
+          ) : w.lastRun ? (
+            <>
+              Last run {fmtWhen(w.lastRun.startedAt, now)} <span class={`pill ${PILL[w.lastRun.status][0]}`}>{PILL[w.lastRun.status][1]}</span>
+            </>
+          ) : (
+            "Never run"
+          )}
+        </p>
+        {onArchive && (
+          <button type="button" class="k-btn line ap-wf-act" disabled={busy} aria-label={`${w.archivedAt ? "Restore" : "Archive"} ${nameOf(w)}`} onClick={() => onArchive(!w.archivedAt)}>
+            {busy ? (w.archivedAt ? "Restoring…" : "Archiving…") : w.archivedAt ? "Restore" : "Archive"}
+          </button>
         )}
-      </p>
+      </div>
     </li>
   );
 }
@@ -293,6 +338,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   const { client, id } = p;
   const now = useNow(30_000);
   const wf = useLoad(client, `workflow:${id}`, () => client.getWorkflow(id), 30_000);
+  const [restoring, setRestoring] = useState(false);
   const runs = useLoad(client, `workflow-runs:${id}`, () => client.listRunsOf(id), 15_000);
   // the newest run's outputs: the {{ list offers the keys they had where a port's type names no fields
   const last = runs.data?.reduce<RunIndexRow | undefined>((a, r) => (!a || r.startedAt > a.startedAt ? r : a), undefined)?.run;
@@ -414,6 +460,27 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
               </p>
             </div>
           </div>
+          {wf.data?.archivedAt && (
+            <div class="banner ed-archived" role="note">
+              <span>
+                <b>Archived {fmtWhen(wf.data.archivedAt, now)}.</b> It's left out of the workflow list; its runs stay.
+              </span>
+              <button
+                type="button"
+                class="k-btn line"
+                disabled={restoring}
+                onClick={() => {
+                  setRestoring(true);
+                  client.archiveWorkflow(id, false).then(
+                    () => (p.say(`Restored “${name}”`), wf.reload()),
+                    (e: Error) => p.say(e.message, true),
+                  ).finally(() => setRestoring(false));
+                }}
+              >
+                {restoring ? "Restoring…" : "Restore"}
+              </button>
+            </div>
+          )}
           <Stale load={wf} />
           <div class={`ed${p.phone ? " ed-phone" : ""}`}>
             <div class="ed-left">

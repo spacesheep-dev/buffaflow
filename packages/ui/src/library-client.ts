@@ -7,7 +7,10 @@ import { ApiError, type WorkflowDetail } from "./api.ts";
 import { callAs, transportTo } from "./connect-base.ts";
 
 export interface LibraryCalls {
-  listWorkflows(): Promise<WorkflowSummary[]>;
+  /** The live workflows; with includeArchived, the archived ones too (each with its archivedAt). */
+  listWorkflows(includeArchived?: boolean): Promise<WorkflowSummary[]>;
+  /** Archive (true) or restore (false). Archiving again keeps the first time; restoring one that isn't archived is fine. */
+  archiveWorkflow(id: string, archived: boolean): Promise<{ id: string; archivedAt?: number }>;
   getWorkflow(id: string): Promise<WorkflowDetail>;
   /** Saved even with problems: they come back with it. No name (or an empty one) keeps the name it has. */
   saveWorkflow(id: string, graph: Graph, name?: string): Promise<{ updatedAt: number; problems: GraphProblem[] }>;
@@ -30,11 +33,12 @@ export function libraryOverConnect(base: string): LibraryCalls {
   };
 
   return {
-    listWorkflows: () =>
+    listWorkflows: (includeArchived = false) =>
       call("ListWorkflows", async () =>
-        (await lib.listWorkflows({})).workflows.map((w) => {
+        (await lib.listWorkflows({ includeArchived })).workflows.map((w) => {
           const s: WorkflowSummary = { id: w.id, nodes: w.nodes, updatedAt: w.updatedAt ? timeFromProto(w.updatedAt) : 0 };
           if (w.name) s.name = w.name;
+          if (w.archivedAt) s.archivedAt = timeFromProto(w.archivedAt);
           if (w.runsAs) s.runsAs = w.runsAs;
           if (w.lastRun) s.lastRun = { run: w.lastRun.run, status: runStatusFromProto(w.lastRun.status), startedAt: w.lastRun.startedAt ? timeFromProto(w.lastRun.startedAt) : 0 };
           return s;
@@ -43,7 +47,12 @@ export function libraryOverConnect(base: string): LibraryCalls {
     getWorkflow: (id) =>
       call("GetWorkflow", async () => {
         const r = await lib.getWorkflow({ id });
-        return { id: r.id, ...(r.name ? { name: r.name } : {}), graph: graphFromProto(r.graph), updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : 0, ...(r.runsAs ? { runsAs: r.runsAs } : {}) };
+        return { id: r.id, ...(r.name ? { name: r.name } : {}), graph: graphFromProto(r.graph), updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : 0, ...(r.runsAs ? { runsAs: r.runsAs } : {}), ...(r.archivedAt ? { archivedAt: timeFromProto(r.archivedAt) } : {}) };
+      }),
+    archiveWorkflow: (id, archived) =>
+      call("ArchiveWorkflow", async () => {
+        const r = await lib.archiveWorkflow({ workflow: id, archived });
+        return { id: r.id, ...(r.archivedAt ? { archivedAt: timeFromProto(r.archivedAt) } : {}) };
       }),
     saveWorkflow: (id, graph, name) =>
       call("SaveWorkflow", async () => {

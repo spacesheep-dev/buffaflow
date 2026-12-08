@@ -87,6 +87,8 @@ export interface WorkflowDetail {
   updatedAt: number;
   /** Who its runs run as: a display name. Unset: not said. */
   runsAs?: string;
+  /** When it was archived. Unset: it isn't. */
+  archivedAt?: number;
 }
 
 export class Client {
@@ -157,10 +159,41 @@ export class Client {
     }
   }
 
-  async listWorkflows(): Promise<WorkflowSummary[]> {
-    const list = await this.library.listWorkflows();
-    this.cache.set("workflows", list);
+  /** The live workflows ("workflows" in the cache); with includeArchived, every one ("workflows:all"). */
+  async listWorkflows(includeArchived = false): Promise<WorkflowSummary[]> {
+    const list = await this.library.listWorkflows(includeArchived);
+    if (includeArchived) {
+      this.cache.set("workflows:all", list);
+      this.cache.set("workflows", list.filter((w) => !w.archivedAt));
+    } else this.cache.set("workflows", list);
     return list;
+  }
+
+  /**
+   * Archive (true) or restore (false) a workflow. The cached lists and the workflow follow at once, so the list it
+   * left (or came back to) shows that without waiting for the next load.
+   */
+  async archiveWorkflow(id: string, archived: boolean): Promise<{ id: string; archivedAt?: number }> {
+    const r = await this.library.archiveWorkflow(id, archived);
+    const at = r.archivedAt;
+    const mark = <T extends { id: string; archivedAt?: number }>(w: T): T => {
+      if (w.id !== id) return w;
+      const { archivedAt: _, ...rest } = w;
+      return (at ? { ...rest, archivedAt: at } : rest) as T;
+    };
+    const all = this.cache.get<WorkflowSummary[]>("workflows:all")?.data;
+    if (all) this.cache.set("workflows:all", all.map(mark));
+    const live = this.cache.get<WorkflowSummary[]>("workflows")?.data;
+    if (live) {
+      if (at) this.cache.set("workflows", live.filter((w) => w.id !== id));
+      else {
+        const back = (all ?? []).find((w) => w.id === id);
+        if (back && !live.some((w) => w.id === id)) this.cache.set("workflows", [mark(back), ...live]);
+      }
+    }
+    const one = this.cache.get<WorkflowDetail>(`workflow:${id}`)?.data;
+    if (one) this.cache.set(`workflow:${id}`, mark(one));
+    return r;
   }
 
   async getWorkflow(id: string): Promise<WorkflowDetail> {
