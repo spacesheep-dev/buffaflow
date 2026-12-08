@@ -238,12 +238,17 @@ function firstDiff(expected: JournalEntry[], got: JournalEntry[]): number | unde
 }
 
 export async function cmdReplay(args: Parsed, io: Io): Promise<number> {
-  const path = need(args, 0, "the journal: graph-engine replay <run.jsonl>");
+  const remote = flag(args, "remote");
+  const path = need(args, 0, remote === undefined ? "the journal: graph-engine replay <run.jsonl>" : "the run: graph-engine replay <run> --remote <url>");
   let text: string;
-  try {
-    text = path === "-" ? readFileSync(0, "utf8") : readFileSync(path, "utf8");
-  } catch {
-    throw new UsageError(`can't read ${path}`);
+  if (remote !== undefined) {
+    text = await (await import("./remote.ts")).exportJournal(remote, path);
+  } else {
+    try {
+      text = path === "-" ? readFileSync(0, "utf8") : readFileSync(path, "utf8");
+    } catch {
+      throw new UsageError(`can't read ${path}`);
+    }
   }
   const opts: ReplayOptions = {};
   const hostFile = flag(args, "host");

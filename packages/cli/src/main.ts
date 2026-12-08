@@ -1,7 +1,7 @@
 // `graph-engine`: run graphs on a laptop, on a SQLite file, with stand-in nodes.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Graph, Json, RunId, RunStatus, RunView, Signal } from "@graph-engine/core";
+import type { Graph, Json, RunId, RunStatus, RunView, Signal, StartRequest } from "@graph-engine/core";
 import { dbPath, fileExists, NotReadyError, openEnv, type Env, type EnvOptions } from "./env.ts";
 import type { Fixtures } from "./host.ts";
 import { defaultFixtures, hostSpec } from "./hosts.ts";
@@ -23,6 +23,7 @@ const defaultIo = (): Io => ({
 export const USAGE = `graph-engine: run graph workflows on this machine
 
   run <graph.json> [--input x.json] [--host fixtures.json | --host http://…]   run until it ends or waits
+  run <graph.json> --remote <url>    run it on an engine there (Connect), and follow it
   resume <run>                       carry on a run (after a crash, or a wait that's due)
   signal <run> <name> [payload]      send an event or an answer, then carry on
   cancel <run> [--reason text]       stop a run
@@ -31,6 +32,7 @@ export const USAGE = `graph-engine: run graph workflows on this machine
   history <run>                      its journal, one line per entry
   export <run> > run.jsonl           its journal as a file
   replay <run.jsonl>                 rebuild a run from a journal and check it matches
+  replay <run> --remote <url>        the same, with the journal read from an engine there
   new <name>                         scaffold a graph, its fixtures and an input
   dev [--port 7420]                  the HTTP API and runs UI, waking runs when they're due
 
@@ -221,6 +223,19 @@ async function cmdRun(args: Parsed, io: Io): Promise<number> {
   const graphPath = need(args, 0, "the graph: graph-engine run <graph.json>");
   const graph = readJsonFile<Graph>(graphPath, "graph");
   if (!Array.isArray(graph.nodes) || !Array.isArray(graph.wires)) throw new UsageError(`${graphPath} isn't a graph: it needs nodes and wires`);
+  const remote = flag(args, "remote");
+  if (remote !== undefined) {
+    // The engine there runs the steps with its own host: no fixtures, no runs file here.
+    if (flag(args, "host") !== undefined) throw new UsageError("--host is for a run on this machine: with --remote, the engine there runs the steps");
+    const inputFlag = flag(args, "input");
+    const start: StartRequest = { scope: flag(args, "scope") ?? "local", graph, input: inputFlag === undefined ? {} : jsonArg(inputFlag, "input") };
+    const workflow = flag(args, "workflow");
+    if (workflow) start.workflow = workflow;
+    const startKey = flag(args, "start-key");
+    if (startKey) start.startKey = startKey;
+    const { runRemote } = await import("./remote.ts");
+    return runRemote(remote, start, { maxWait: waitFlag(args), json: !!args.flags.json, quiet: !!args.flags.json || !!args.flags.quiet }, io);
+  }
   const spec = hostSpec(flag(args, "host") ?? defaultFixtures(graphPath, fileExists));
   // A fixtures file may carry the run's scope, workflow, input and start key (a test graph's host.json does).
   const fixtures: Fixtures = spec && !/^https?:/.test(spec) ? readJsonFile<Fixtures>(spec, "fixtures") : {};
