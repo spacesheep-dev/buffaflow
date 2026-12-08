@@ -1,8 +1,8 @@
 // The engine's calls, one behaviour per test, on the memory backend with a fake clock.
 import { describe, expect, it } from "vitest";
 import {
-  ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, replay, runFixture, testNodeTypes, withoutChoices,
-  type Graph, type HostFile, type JournalEntry, type Limits, type RunStore, type StepRequest, type StepResult,
+  ConflictError, EngineError, FakeClock, REMOVED, STORE_INLINE_LIMIT, cannedHost, createEngine, createMemoryBackend, isBlobRef, refsIn, replay, routeMatches, runFixture, testNodeTypes, withoutChoices,
+  type Graph, type HostFile, type JournalEntry, type Json, type Limits, type RunStore, type StepRequest, type StepResult,
 } from "../src/index.ts";
 
 type N = { id: string; type?: string; values?: Record<string, unknown>; [k: string]: unknown };
@@ -506,6 +506,26 @@ describe("names Object.prototype has: own keys only", () => {
     expect(await line(t, run, "step_started", "a")).toContain('"input":{"__proto__":{"x":1}}');
     expect(await line(t, run, "step_done", "a")).toContain('"outputs":{"__proto__":{"x":1}}');
     expect(await line(t, run, "run_ended")).toContain('"outputs":{"__proto__":{"x":1}}');
+  });
+
+  it("a node's values are read by own key: one that inherits keys gives the step only its own", async () => {
+    const t = setup({ steps: { a: { echo: true } } });
+    // As the differential runner's mutator makes it (holder["__proto__"] = {...}): JSON can't carry this, so the
+    // Rust core never sees the inherited keys, and the TS core mustn't either.
+    const values = Object.create({ id: "inherited", other: "{{ ev.v }}" }) as Record<string, unknown>;
+    values.own = "kept";
+    const g = graph([EV, { id: "a", values }], chain("ev", "a"));
+    const { run } = await t.engine.start({ scope: "s", input: { v: 1 }, graph: g });
+    await t.engine.settled();
+    expect({ ...t.host.calls[0]!.input }).toEqual({ own: "kept" });
+    expect(await line(t, run, "step_started", "a")).toContain('"input":{"own":"kept"}');
+    expect(refsIn({ id: "a", type: "test.action", values })).toEqual([]);
+  });
+
+  it("a route's when is read by own key", () => {
+    const when = Object.create({ equals: "b" }) as Record<string, Json>;
+    when.path = "x";
+    expect(routeMatches({ x: "a" }, when)).toBe(true);
   });
 
   it("a template reads only the step's own inputs: {{constructor}} is empty, {{toString}} null", async () => {

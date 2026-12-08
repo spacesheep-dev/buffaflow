@@ -40,7 +40,7 @@ export function deepEqual(a: Json | undefined, b: Json | undefined): boolean {
 export function contains(payload: Json | undefined, where: Record<string, Json> | undefined): boolean {
   if (!where) return true;
   let obj: { [key: string]: Json } | undefined;
-  for (const k in where) {
+  for (const k of Object.keys(where)) {
     if (!obj) {
       if (!isObject(payload)) return false;
       obj = payload;
@@ -54,9 +54,7 @@ export function isBlobRef(v: unknown): v is BlobRef {
   if (!isObject(v)) return false;
   const o = v as Record<string, unknown>;
   if (typeof o.blob !== "string" || typeof o.bytes !== "number" || !o.blob.startsWith("sha256:")) return false;
-  let n = 0;
-  for (const _ in o) if (++n > 2) return false;
-  return n === 2;
+  return Object.keys(o).length === 2;
 }
 
 /**
@@ -119,7 +117,7 @@ export function roughChars(v: Json, stop: number): number {
     }
     return n;
   }
-  for (const k in v) {
+  for (const k of Object.keys(v)) {
     n += k.length + 3 + roughChars(v[k]!, stop - n);
     if (n > stop) return n;
   }

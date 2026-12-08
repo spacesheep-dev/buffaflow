@@ -26,7 +26,7 @@ export function parseRef(name: string): Ref | undefined {
 /** The node.port refs in a node's text values (the engine fills only top-level text), each port once, in order. */
 export function refsIn(node: GraphNode): Ref[] {
   const out: Ref[] = [];
-  for (const k in node.values ?? {}) {
+  for (const k of Object.keys(node.values ?? {})) {
     const v = node.values![k];
     if (typeof v !== "string" || !v.includes("{{")) continue;
     for (const m of v.matchAll(TEMPLATE)) {

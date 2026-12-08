@@ -737,7 +737,7 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     const values = plan.node.values;
     let templates: string[] | undefined;
     if (values) {
-      for (const k in values) {
+      for (const k of Object.keys(values)) {
         const v = values[k]!;
         input[k] = v;
         if (typeof v === "string" && v.includes("{{")) (templates ??= []).push(k);
@@ -1633,7 +1633,7 @@ function truthy(v: Json | undefined): boolean {
 export function routeMatches(value: Json | undefined, when: Record<string, Json> | undefined): boolean {
   if (!when) return true;
   const v = dig(value, when.path);
-  for (const op in when) {
+  for (const op of Object.keys(when)) {
     const arg = when[op]!;
     let ok: boolean;
     switch (op) {

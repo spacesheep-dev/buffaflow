@@ -33,10 +33,7 @@ function valuesFromProto(o: { [key: string]: Value }): Record<string, Json> {
   for (const k of Object.keys(o)) out[k] = valueFromProto(o[k]!);
   return out;
 }
-const some = (o: object): boolean => {
-  for (const _ in o) return true;
-  return false;
-};
+const some = (o: object): boolean => Object.keys(o).length > 0;
 
 export const timeToProto = (ms: number): Timestamp => timestampFromMs(ms);
 export const timeFromProto = (t: Timestamp): number => timestampMs(t);
