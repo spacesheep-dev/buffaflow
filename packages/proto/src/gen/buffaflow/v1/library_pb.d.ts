@@ -52,6 +52,13 @@ export declare type ListWorkflowsRequest = Message<"buffaflow.v1.ListWorkflowsRe
    * @generated from field: string scope = 1;
    */
   scope: string;
+
+  /**
+   * Archived workflows too, each with its archived_at. Unset: they're left out.
+   *
+   * @generated from field: bool include_archived = 2;
+   */
+  includeArchived: boolean;
 };
 
 /**
@@ -113,6 +120,13 @@ export declare type WorkflowSummary = Message<"buffaflow.v1.WorkflowSummary"> & 
    * @generated from field: string runs_as = 6;
    */
   runsAs: string;
+
+  /**
+   * When it was archived. Unset: it isn't. Only in a list asked with include_archived.
+   *
+   * @generated from field: google.protobuf.Timestamp archived_at = 7;
+   */
+  archivedAt?: Timestamp | undefined;
 };
 
 /**
@@ -197,6 +211,13 @@ export declare type GetWorkflowResponse = Message<"buffaflow.v1.GetWorkflowRespo
    * @generated from field: string name = 5;
    */
   name: string;
+
+  /**
+   * When it was archived. Unset: it isn't.
+   *
+   * @generated from field: google.protobuf.Timestamp archived_at = 6;
+   */
+  archivedAt?: Timestamp | undefined;
 };
 
 /**
@@ -204,6 +225,54 @@ export declare type GetWorkflowResponse = Message<"buffaflow.v1.GetWorkflowRespo
  * Use `create(GetWorkflowResponseSchema)` to create a new message.
  */
 export declare const GetWorkflowResponseSchema: GenMessage<GetWorkflowResponse>;
+
+/**
+ * @generated from message buffaflow.v1.ArchiveWorkflowRequest
+ */
+export declare type ArchiveWorkflowRequest = Message<"buffaflow.v1.ArchiveWorkflowRequest"> & {
+  /**
+   * The workflow's id.
+   *
+   * @generated from field: string workflow = 1;
+   */
+  workflow: string;
+
+  /**
+   * true archives it; false restores it.
+   *
+   * @generated from field: bool archived = 2;
+   */
+  archived: boolean;
+};
+
+/**
+ * Describes the message buffaflow.v1.ArchiveWorkflowRequest.
+ * Use `create(ArchiveWorkflowRequestSchema)` to create a new message.
+ */
+export declare const ArchiveWorkflowRequestSchema: GenMessage<ArchiveWorkflowRequest>;
+
+/**
+ * @generated from message buffaflow.v1.ArchiveWorkflowResponse
+ */
+export declare type ArchiveWorkflowResponse = Message<"buffaflow.v1.ArchiveWorkflowResponse"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * When it was archived: the first time, when it was archived already. Unset: it isn't archived (restored).
+   *
+   * @generated from field: google.protobuf.Timestamp archived_at = 2;
+   */
+  archivedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message buffaflow.v1.ArchiveWorkflowResponse.
+ * Use `create(ArchiveWorkflowResponseSchema)` to create a new message.
+ */
+export declare const ArchiveWorkflowResponseSchema: GenMessage<ArchiveWorkflowResponse>;
 
 /**
  * @generated from message buffaflow.v1.SaveWorkflowRequest
@@ -476,6 +545,18 @@ export declare const LibraryService: GenService<{
     methodKind: "unary";
     input: typeof SaveWorkflowRequestSchema;
     output: typeof SaveWorkflowResponseSchema;
+  },
+  /**
+   * Archive a workflow, or restore it: one call, `archived` says which. Nothing is deleted: its graph, runs and
+   * journals are kept, and GetWorkflow still answers. An archived workflow's trigger rule is paused (the host's
+   * part), and restoring doesn't turn the rule back on by itself. Asked twice, the second changes nothing.
+   *
+   * @generated from rpc buffaflow.v1.LibraryService.ArchiveWorkflow
+   */
+  archiveWorkflow: {
+    methodKind: "unary";
+    input: typeof ArchiveWorkflowRequestSchema;
+    output: typeof ArchiveWorkflowResponseSchema;
   },
   /**
    * Every problem, not only the first.

@@ -99,6 +99,27 @@ describe("workflow routes on buffaflow dev", () => {
     expect((await call("PUT", "/v1/workflows/weekly-digest", { graph, name: 7 })).status).toBe(400);
   });
 
+  it("archives and restores over HTTP: POST /v1/workflows/:id/archive, and includeArchived on the list", async () => {
+    const { call, wf } = await start();
+    const graph = scaffold("hello").graph;
+    const put = await call("PUT", "/v1/workflows/old", { graph, name: "Old" });
+    await call("PUT", "/v1/workflows/live", { graph });
+    const ids = async (q = "") => (await call("GET", `/v1/workflows${q}`)).json.workflows.map((w: { id: string }) => w.id);
+    const done = await call("POST", "/v1/workflows/old/archive", { archived: true });
+    expect(done.status).toBe(200);
+    expect(done.json).toEqual({ id: "old", archivedAt: expect.any(Number) });
+    expect(await ids()).toEqual(["live"]);
+    expect(await ids("?includeArchived=1")).toEqual(["live", "old"]);
+    expect((await call("GET", "/v1/workflows?includeArchived=1")).json.workflows[1]).toMatchObject({ id: "old", name: "Old", archivedAt: done.json.archivedAt });
+    expect((await call("GET", "/v1/workflows/old")).json).toEqual({ id: "old", name: "Old", graph, updatedAt: put.json.updatedAt, archivedAt: done.json.archivedAt });
+    expect((await call("POST", "/v1/workflows/old/archive", { archived: false })).json).toEqual({ id: "old" });
+    expect(await ids()).toEqual(["live", "old"]);
+    expect(JSON.parse(readFileSync(join(wf, "old.json"), "utf8"))).toEqual({ name: "Old", ...graph });
+    expect((await call("POST", "/v1/workflows/old/archive", {})).status).toBe(400);
+    expect((await call("POST", "/v1/workflows/old/archive", { archived: "yes" })).status).toBe(400);
+    expect((await call("POST", "/v1/workflows/nope/archive", { archived: true })).status).toBe(404);
+  });
+
   it("takes a name of 200 characters after trimming, and refuses a longer one whole, keeping the old name", async () => {
     const { call } = await start();
     const { graph } = scaffold("hello");

@@ -8,10 +8,10 @@ import {
   type EngineApi, type Graph, type GraphProblem, type SettingsView,
 } from "@buffaflow/core";
 import {
-  CheckGraphResponseSchema, GraphProblemSeverity, GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphSchema, LibraryService, ListAllNodeTypesResponseSchema,
+  ArchiveWorkflowResponseSchema, CheckGraphResponseSchema, GraphProblemSeverity, GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphSchema, LibraryService, ListAllNodeTypesResponseSchema,
   ListWorkflowsResponseSchema, SaveWorkflowResponseSchema, type Graph as ProtoGraph,
 } from "@buffaflow/proto";
-import { saveWorkflow, workflowId, workflowName, workflowSummaries, type Library } from "./server.ts";
+import { archiveWorkflow, saveWorkflow, workflowId, workflowName, workflowSummaries, type Library } from "./server.ts";
 
 /** A saved graph as the proto message. One the mapping can't read (a timeout of "soon") is a bad file, not a bad call. */
 function savedGraph(graph: Graph, where: string): ProtoGraph {
@@ -52,13 +52,14 @@ export function libraryRoutes(s: LibraryServing) {
   const impl: ServiceImpl<typeof LibraryService> = {
       listAllNodeTypes: () => create(ListAllNodeTypesResponseSchema, { types: lib(s).nodeTypes().map(nodeTypeToProto) }),
       listWorkflows: async (req) => {
-        const list = await workflowSummaries(s.engine, lib(s), req.scope || undefined);
+        const list = await workflowSummaries(s.engine, lib(s), req.scope || undefined, req.includeArchived);
         return create(ListWorkflowsResponseSchema, {
           workflows: list.map((w) => ({
             id: w.id,
             name: w.name ?? "",
             nodes: w.nodes,
             updatedAt: timeToProto(w.updatedAt),
+            ...(w.archivedAt ? { archivedAt: timeToProto(w.archivedAt) } : {}),
             ...(w.lastRun ? { lastRun: { run: w.lastRun.run, status: runStatusToProto(w.lastRun.status), startedAt: timeToProto(w.lastRun.startedAt) } } : {}),
           })),
         });
@@ -67,7 +68,11 @@ export function libraryRoutes(s: LibraryServing) {
         const id = workflowId(req.id);
         const w = lib(s).workflows.read(id);
         if (!w) throw new ConnectError(`no workflow ${id}`, Code.NotFound);
-        return create(GetWorkflowResponseSchema, { id, graph: savedGraph(w.graph, `workflows/${id}.json`), updatedAt: timeToProto(w.updatedAt), name: w.name ?? "" });
+        return create(GetWorkflowResponseSchema, { id, graph: savedGraph(w.graph, `workflows/${id}.json`), updatedAt: timeToProto(w.updatedAt), name: w.name ?? "", ...(w.archivedAt ? { archivedAt: timeToProto(w.archivedAt) } : {}) });
+      },
+      archiveWorkflow: (req) => {
+        const r = archiveWorkflow(lib(s), workflowId(req.workflow), req.archived);
+        return create(ArchiveWorkflowResponseSchema, { id: r.id, ...(r.archivedAt ? { archivedAt: timeToProto(r.archivedAt) } : {}) });
       },
       saveWorkflow: (req) => {
         const saved = saveWorkflow(lib(s), workflowId(req.id), graphIn(req.graph), workflowName(req.name));

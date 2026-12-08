@@ -23,6 +23,12 @@ service LibraryService {
   rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse) {
     option idempotency_level = IDEMPOTENT;
   }
+  // Archive a workflow, or restore it: one call, `archived` says which. Nothing is deleted: its graph, runs and
+  // journals are kept, and GetWorkflow still answers. An archived workflow's trigger rule is paused (the host's
+  // part), and restoring doesn't turn the rule back on by itself. Asked twice, the second changes nothing.
+  rpc ArchiveWorkflow(ArchiveWorkflowRequest) returns (ArchiveWorkflowResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Every problem, not only the first.
   rpc CheckGraph(CheckGraphRequest) returns (CheckGraphResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -41,6 +47,8 @@ message ListAllNodeTypesResponse {
 
 message ListWorkflowsRequest {
   string scope = 1;
+  // Archived workflows too, each with its archived_at. Unset: they're left out.
+  bool include_archived = 2;
 }
 
 message ListWorkflowsResponse {
@@ -56,6 +64,8 @@ message WorkflowSummary {
   LastRun last_run = 5;
   // Who its runs run as: a display name, never an email address. Empty: not said.
   string runs_as = 6;
+  // When it was archived. Unset: it isn't. Only in a list asked with include_archived.
+  google.protobuf.Timestamp archived_at = 7;
 }
 
 message LastRun {
@@ -77,6 +87,21 @@ message GetWorkflowResponse {
   string runs_as = 4;
   // Its display name ("Weekly digest"), as the person typed it. Empty: not said. The id stays the key.
   string name = 5;
+  // When it was archived. Unset: it isn't.
+  google.protobuf.Timestamp archived_at = 6;
+}
+
+message ArchiveWorkflowRequest {
+  // The workflow's id.
+  string workflow = 1;
+  // true archives it; false restores it.
+  bool archived = 2;
+}
+
+message ArchiveWorkflowResponse {
+  string id = 1;
+  // When it was archived: the first time, when it was archived already. Unset: it isn't archived (restored).
+  google.protobuf.Timestamp archived_at = 2;
 }
 
 message SaveWorkflowRequest {

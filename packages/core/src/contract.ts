@@ -483,9 +483,12 @@ export interface EngineApi {
  * Workflows and node types, for the library's full UI. Served by the dev server (graphs kept as JSON
  * files in a folder) and by any host that keeps graphs; the Worker answers 404, as Spacesheep owns graphs there.
  *   GET  /v1/node-types                    -> {types: NodeTypeInfo[]}
- *   GET  /v1/workflows?scope               -> {workflows: WorkflowSummary[]}
- *   GET  /v1/workflows/:id                 -> {id, graph, updatedAt}
+ *   GET  /v1/workflows?scope&includeArchived=1 -> {workflows: WorkflowSummary[]}  (archived ones only when asked)
+ *   GET  /v1/workflows/:id                 -> {id, graph, updatedAt, archivedAt?}
  *   PUT  /v1/workflows/:id                 {graph}   -> {id, updatedAt, problems: GraphProblem[]}  (saved even with problems)
+ *   POST /v1/workflows/:id/archive         {archived: boolean}  -> {id, archivedAt?}  (true archives, false restores;
+ *                                          nothing is deleted; the host pauses its trigger rule, and a restore
+ *                                          doesn't turn the rule back on)
  *   POST /v1/graphs/check                  {graph}   -> {problems: GraphProblem[]}
  *   GET  /v1/settings                      -> SettingsView (404: the host does not say)
  */
@@ -505,6 +508,8 @@ export interface WorkflowSummary {
   lastRun?: { run: RunId; status: RunStatus; startedAt: number };
   /** Who its runs run as: a display name, never an email address. Unset: not said (the engine and the dev library). */
   runsAs?: string;
+  /** When it was archived. Unset: it isn't. Archived ones are listed only when asked for (includeArchived). */
+  archivedAt?: number;
 }
 
 /** Limits by node type ("*" for every type), per scope. The same shape the stores and the Worker's LIMITS use. */

@@ -1,5 +1,5 @@
 // The library's graphs for `buffaflow dev`: one JSON file per workflow in a folder, node types, checks, settings.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { FLOW_NODE_TYPES, type Graph, type LimitConfig, type NodeTypeInfo, type SettingsView } from "@buffaflow/core";
@@ -13,6 +13,8 @@ export interface StoredWorkflow {
   name?: string;
   graph: Graph;
   updatedAt: number;
+  /** When it was archived: the file's top-level "archivedAt". Unset: it isn't. */
+  archivedAt?: number;
 }
 
 /** A folder of `<id>.json` graphs. A missing folder is an empty library; saving makes it. */
@@ -57,27 +59,48 @@ export class WorkflowFolder {
     } catch (e) {
       throw new Error(`${file} isn't JSON: ${(e as Error).message}`);
     }
-    const { graph, name } = splitName(json);
-    return { id, ...(name ? { name } : {}), graph, updatedAt };
+    const { graph, name, archivedAt } = splitName(json);
+    return { id, ...(name ? { name } : {}), graph, updatedAt, ...(archivedAt ? { archivedAt } : {}) };
   }
 
   /**
    * Save the graph: written to a temp file beside it, then renamed over it, so a reader never sees half a file. The
-   * name goes in the file too; no name (or an empty one) keeps the name the file has.
+   * name goes in the file too; no name (or an empty one) keeps the name the file has. A save keeps an archived
+   * workflow archived.
    */
   write(id: string, graph: Graph, name?: string): number {
-    const file = this.file(id);
-    if (!name) {
-      try {
-        name = this.read(id)?.name;
-      } catch {
-        // the file there isn't JSON: it's replaced, and had no name we can keep
-      }
+    let was: StoredWorkflow | undefined;
+    try {
+      was = this.read(id);
+    } catch {
+      // the file there isn't JSON: it's replaced, and had no name we can keep
     }
+    return this.put(id, graph, name || was?.name, was?.archivedAt);
+  }
+
+  /**
+   * Archive the workflow (`archived` true, at `now`) or restore it. The file's time stays: archiving isn't an edit.
+   * One archived already keeps the time it was first archived. undefined: no such workflow.
+   */
+  archive(id: string, archived: boolean, now: number = Date.now()): StoredWorkflow | undefined {
+    const was = this.read(id);
+    if (!was) return undefined;
+    const archivedAt = archived ? (was.archivedAt ?? now) : undefined;
+    if (archivedAt === was.archivedAt) return was;
+    const file = this.file(id);
+    this.put(id, was.graph, was.name, archivedAt);
+    // to the millisecond updatedAt is read at
+    utimesSync(file, new Date(), new Date(was.updatedAt));
+    const { archivedAt: _, ...rest } = was;
+    return { ...rest, ...(archivedAt ? { archivedAt } : {}) };
+  }
+
+  private put(id: string, graph: Graph, name: string | undefined, archivedAt: number | undefined): number {
+    const file = this.file(id);
     mkdirSync(this.dir, { recursive: true });
     const temp = join(this.dir, `.${id}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
     try {
-      writeFileSync(temp, JSON.stringify({ ...(name ? { name } : {}), ...splitName(graph).graph }, null, 2) + "\n");
+      writeFileSync(temp, JSON.stringify({ ...(name ? { name } : {}), ...(archivedAt ? { archivedAt } : {}), ...splitName(graph).graph }, null, 2) + "\n");
       renameSync(temp, file);
     } catch (e) {
       try {
@@ -94,11 +117,15 @@ export class WorkflowFolder {
   }
 }
 
-/** A workflow file's JSON as its graph and its name (a top-level string "name"), apart. */
-function splitName(json: unknown): { graph: Graph; name?: string } {
-  if (json === null || typeof json !== "object" || Array.isArray(json) || !("name" in json)) return { graph: json as Graph };
-  const { name, ...graph } = json as Record<string, unknown>;
-  return { graph: graph as unknown as Graph, ...(typeof name === "string" && name ? { name } : {}) };
+/** A workflow file's JSON as its graph, its name (a top-level string "name") and when it was archived (a top-level number "archivedAt"), apart. */
+function splitName(json: unknown): { graph: Graph; name?: string; archivedAt?: number } {
+  if (json === null || typeof json !== "object" || Array.isArray(json) || !("name" in json || "archivedAt" in json)) return { graph: json as Graph };
+  const { name, archivedAt, ...graph } = json as Record<string, unknown>;
+  return {
+    graph: graph as unknown as Graph,
+    ...(typeof name === "string" && name ? { name } : {}),
+    ...(typeof archivedAt === "number" && archivedAt > 0 ? { archivedAt } : {}),
+  };
 }
 
 /** Node types for the palette: the core's flow types, then each named type the host knows, sorted by name. */

@@ -7,7 +7,7 @@ import { Code, ConnectError, createClient, type Client } from "@connectrpc/conne
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Graph } from "@buffaflow/core";
-import { GetWorkflowResponseSchema, GraphProblemSeverity, GraphSchema, LibraryService, NodeKind, RunStatus, SaveWorkflowRequestSchema } from "@buffaflow/proto";
+import { ArchiveWorkflowRequestSchema, ArchiveWorkflowResponseSchema, GetWorkflowResponseSchema, GraphProblemSeverity, GraphSchema, LibraryService, ListWorkflowsRequestSchema, NodeKind, RunStatus, SaveWorkflowRequestSchema, WorkflowSummarySchema } from "@buffaflow/proto";
 import { startDev, type DevServer } from "../src/dev.ts";
 import { scaffold } from "../src/scaffold.ts";
 import { parseArgs } from "../src/util.ts";
@@ -103,6 +103,70 @@ describe("LibraryService on buffaflow dev", () => {
     expect(err?.code).toBe(Code.InvalidArgument);
     expect(err?.rawMessage).toBe("name: is 201 characters long; the most is 200");
     expect((await lib.getWorkflow({ id: "weekly-digest" })).name).toBe(most);
+  });
+
+  it("archives a workflow and restores it: out of the list unless asked, nothing deleted", async () => {
+    // The fields themselves, through the wire both ways, at their numbers: archive and restore, asked for and not.
+    for (const archived of [true, false]) {
+      const req = create(ArchiveWorkflowRequestSchema, { workflow: "weekly-digest", archived });
+      expect(fromBinary(ArchiveWorkflowRequestSchema, toBinary(ArchiveWorkflowRequestSchema, req))).toEqual(req);
+      const list = create(ListWorkflowsRequestSchema, { scope: "s", includeArchived: archived });
+      expect(fromBinary(ListWorkflowsRequestSchema, toBinary(ListWorkflowsRequestSchema, list))).toEqual(list);
+    }
+    expect(toBinary(ArchiveWorkflowRequestSchema, create(ArchiveWorkflowRequestSchema, { workflow: "a", archived: true }))).toEqual(new Uint8Array([0x0a, 1, 0x61, 0x10, 1]));
+    expect(toBinary(ListWorkflowsRequestSchema, create(ListWorkflowsRequestSchema, { includeArchived: true }))).toEqual(new Uint8Array([0x10, 1]));
+    expect(toJson(ArchiveWorkflowRequestSchema, create(ArchiveWorkflowRequestSchema, { workflow: "a", archived: true }))).toEqual({ workflow: "a", archived: true });
+    expect(toJson(ListWorkflowsRequestSchema, create(ListWorkflowsRequestSchema, { includeArchived: true }))).toEqual({ includeArchived: true });
+    const at = { seconds: 1_800_000_000n, nanos: 0 };
+    for (const [schema, field] of [[ArchiveWorkflowResponseSchema, 2], [WorkflowSummarySchema, 7], [GetWorkflowResponseSchema, 6]] as const) {
+      const bytes = toBinary(schema, create(schema, { archivedAt: at }));
+      expect(bytes[0]).toBe((field << 3) | 2);
+      expect(timestampMs(fromBinary(schema, bytes).archivedAt!)).toBe(1_800_000_000_000);
+      // Not archived: the field is left out, never a zero time.
+      expect(fromBinary(schema, toBinary(schema, create(schema, { id: "a" }))).archivedAt).toBeUndefined();
+    }
+
+    const { lib, wf } = await start();
+    const graph = fromJson(GraphSchema, scaffold("hello").graph as never);
+    await lib.saveWorkflow({ id: "keep", graph });
+    const saved = await lib.saveWorkflow({ id: "e2e-1", graph, name: "E2E one" });
+    const ids = async (includeArchived?: boolean) => (await lib.listWorkflows(includeArchived === undefined ? {} : { includeArchived })).workflows.map((w) => w.id);
+
+    const before = Date.now();
+    const done = await lib.archiveWorkflow({ workflow: "e2e-1", archived: true });
+    expect(done.id).toBe("e2e-1");
+    const when = timestampMs(done.archivedAt!);
+    expect(when).toBeGreaterThanOrEqual(before);
+    // Left out of the list unless asked, and then it says when.
+    expect(await ids()).toEqual(["keep"]);
+    expect(await ids(false)).toEqual(["keep"]);
+    const all = (await lib.listWorkflows({ includeArchived: true })).workflows;
+    expect(all.map((w) => [w.id, w.archivedAt ? timestampMs(w.archivedAt) : undefined])).toEqual([["e2e-1", when], ["keep", undefined]]);
+    // Nothing is deleted: the graph, its name and its time are as they were.
+    const got = await lib.getWorkflow({ id: "e2e-1" });
+    expect(timestampMs(got.archivedAt!)).toBe(when);
+    expect(got.name).toBe("E2E one");
+    expect(toJson(GraphSchema, got.graph!)).toEqual(toJson(GraphSchema, graph));
+    expect(timestampMs(got.updatedAt!)).toBe(timestampMs(saved.updatedAt!));
+    expect(JSON.parse(readFileSync(join(wf, "e2e-1.json"), "utf8")).archivedAt).toBe(when);
+
+    // Asked again: the same answer, the first time kept. A save keeps it archived.
+    expect(timestampMs((await lib.archiveWorkflow({ workflow: "e2e-1", archived: true })).archivedAt!)).toBe(when);
+    await lib.saveWorkflow({ id: "e2e-1", graph });
+    expect(await ids()).toEqual(["keep"]);
+    expect(timestampMs((await lib.getWorkflow({ id: "e2e-1" })).archivedAt!)).toBe(when);
+
+    // Restore: back in the list, no time left, in the answer or the file; a second restore changes nothing.
+    for (let i = 0; i < 2; i++) expect((await lib.archiveWorkflow({ workflow: "e2e-1", archived: false })).archivedAt).toBeUndefined();
+    expect(await ids()).toEqual(["e2e-1", "keep"]);
+    expect((await lib.getWorkflow({ id: "e2e-1" })).archivedAt).toBeUndefined();
+    expect((await lib.getWorkflow({ id: "e2e-1" })).name).toBe("E2E one");
+    expect("archivedAt" in JSON.parse(readFileSync(join(wf, "e2e-1.json"), "utf8"))).toBe(false);
+
+    // One that isn't there, and an id that can't be one.
+    expect(await code(lib.archiveWorkflow({ workflow: "nope", archived: true }))).toBe(Code.NotFound);
+    expect(await code(lib.archiveWorkflow({ workflow: "No Such", archived: true }))).toBe(Code.InvalidArgument);
+    expect(await code(lib.archiveWorkflow({ workflow: "", archived: false }))).toBe(Code.InvalidArgument);
   });
 
   it("gives a workflow's newest run as an enum and a Timestamp", async () => {

@@ -259,7 +259,9 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
     case "GET /node-types":
       return sendJson(res, 200, { types: library(opts, route).nodeTypes() });
     case "GET /workflows":
-      return sendJson(res, 200, { workflows: await workflowSummaries(engine, library(opts, route), q.get("scope") ?? undefined) });
+      return sendJson(res, 200, {
+        workflows: await workflowSummaries(engine, library(opts, route), q.get("scope") ?? undefined, q.get("includeArchived") === "1" || q.get("includeArchived") === "true"),
+      });
     case "GET /workflows/:id": {
       const w = library(opts, route).workflows.read(workflowId(run));
       if (!w) throw new HttpError(404, "not_found", `no workflow ${run}`);
@@ -270,6 +272,13 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
       const id = workflowId(run);
       const body = await readBody(req, BODY_MAX.graph);
       return sendJson(res, 200, saveWorkflow(lib, id, graphIn(body), workflowName(body.name)));
+    }
+    case "POST /workflows/:id/archive": {
+      const lib = library(opts, route);
+      const id = workflowId(run);
+      const body = await readBody(req, BODY_MAX.change);
+      if (typeof body.archived !== "boolean") throw new HttpError(400, "invalid", "archived: must be true or false");
+      return sendJson(res, 200, archiveWorkflow(lib, id, body.archived));
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);
@@ -386,8 +395,11 @@ async function changing(opts: ServeOptions, run: string): Promise<void> {
   await opts.beforeChange?.(run);
 }
 
-/** Every workflow in the folder, with its newest run. A file that isn't JSON is left out: GET /workflows/:id says why. */
-export async function workflowSummaries(engine: EngineApi, lib: Library, scope?: string): Promise<WorkflowSummary[]> {
+/**
+ * Every workflow in the folder, with its newest run; archived ones only when asked. A file that isn't JSON is left
+ * out: GET /workflows/:id says why.
+ */
+export async function workflowSummaries(engine: EngineApi, lib: Library, scope?: string, includeArchived = false): Promise<WorkflowSummary[]> {
   const list: WorkflowSummary[] = [];
   for (const id of lib.workflows.ids()) {
     let summary: WorkflowSummary;
@@ -396,6 +408,10 @@ export async function workflowSummaries(engine: EngineApi, lib: Library, scope?:
       if (!w) continue; // gone since the folder was listed
       summary = { id, nodes: Array.isArray(w.graph?.nodes) ? w.graph.nodes.length : 0, updatedAt: w.updatedAt };
       if (w.name) summary.name = w.name;
+      if (w.archivedAt) {
+        if (!includeArchived) continue;
+        summary.archivedAt = w.archivedAt;
+      }
     } catch {
       continue;
     }
@@ -411,6 +427,13 @@ export async function workflowSummaries(engine: EngineApi, lib: Library, scope?:
 export function saveWorkflow(lib: Library, id: string, graph: Graph, name?: string): { id: string; updatedAt: number; problems: GraphProblem[] } {
   const updatedAt = lib.workflows.write(id, graph, name);
   return { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph, id)) };
+}
+
+/** Archive a workflow or restore it. The dev library has no trigger rules, so there is nothing to pause. */
+export function archiveWorkflow(lib: Library, id: string, archived: boolean): { id: string; archivedAt?: number } {
+  const w = lib.workflows.archive(id, archived);
+  if (!w) throw new HttpError(404, "not_found", `no workflow ${id}`);
+  return { id, ...(w.archivedAt ? { archivedAt: w.archivedAt } : {}) };
 }
 
 export function library(opts: ServeOptions, route: string): Library {
