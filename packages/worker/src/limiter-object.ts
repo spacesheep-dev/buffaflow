@@ -51,6 +51,8 @@ export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
  */
 export type Acquired = { ok: true; lease: string; keepUntil?: number; contended?: true; free?: true } | { ok: false; retryAt: number };
 /** `count` slots asked at once: the first `granted` were given, in order (their leases), then one was refused. */
+/** The Engine's slot for a run's first step, taken while the run object is made, and handed to it (RunObject.start). */
+export type Grant = { type: string; lease: string; keepUntil?: number; contended?: true };
 export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; contended?: true; free?: true };
 
 /**
@@ -185,6 +187,17 @@ export class LimiterObject extends DurableObject<Env> {
       contended ||= !!got.contended;
     }
     return { granted: count, leases, ...more() };
+  }
+
+  /**
+   * A slot taken without its hold time (the Engine's grant for a run's first step, Engine.start: holdMs 0, so it lasts
+   * only graceMs) now lasts `holdMs` plus graceMs from `now`, or leaseMs without a hold time, never less than it had.
+   * False when it's gone: it ran out or was given back.
+   */
+  extend(lease: string, now = Date.now(), holdMs?: number): boolean {
+    const limits = this.testLimits() ?? this.limits;
+    const expires = now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs);
+    return this.sql.exec("UPDATE leases SET expires = max(expires, ?) WHERE id = ? AND expires > ?", expires, lease, now).rowsWritten > 0;
   }
 
   /** Test only (ALLOW_TEST_CLOCK = "1"): this scope's limits in place of LIMITS, and a clean slate. */

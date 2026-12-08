@@ -102,6 +102,29 @@ describe("LimiterObject", () => {
     expect((await l.acquire("test.limited")).ok).toBe(true);
   });
 
+  it("extend gives a slot taken without a hold time (the Engine's grant) its hold time; one that ran out stays gone", async () => {
+    const l = limiter("lim_extend");
+    await l.testSetLimits(JSON.stringify({ t: { concurrent: 1 }, graceMs: 300 }));
+    const t0 = 1_000_000;
+    // holdMs 0: the slot lasts the grace alone, so at t0 + 1 s it has run out and the next ask gets in
+    const a = await l.acquire("t", t0, undefined, 0, "run_a");
+    expect((await l.acquire("t", t0 + 1000)).ok).toBe(true);
+    // extended at once to a 10 s hold: still held at t0 + 1 s, gone at t0 + 10.3 s
+    await l.testSetLimits(JSON.stringify({ t: { concurrent: 1 }, graceMs: 300 }));
+    const b = await l.acquire("t", t0, undefined, 0, "run_b");
+    if (!b.ok) throw new Error("refused");
+    expect(await l.extend(b.lease, t0, 10_000)).toBe(true);
+    expect((await l.acquire("t", t0 + 1000)).ok).toBe(false);
+    expect((await l.acquire("t", t0 + 10_300)).ok).toBe(true);
+    // too late: the lease ran out before the extend came, and isn't brought back
+    await l.testSetLimits(JSON.stringify({ t: { concurrent: 1 }, graceMs: 300 }));
+    const c = await l.acquire("t", t0, undefined, 0, "run_c");
+    if (!c.ok) throw new Error("refused");
+    expect(await l.extend(c.lease, t0 + 500, 10_000)).toBe(false);
+    expect(a.ok).toBe(true);
+    await l.testSetLimits(null);
+  });
+
   it("keeps scopes apart", async () => {
     expect((await limiter("one").acquire("test.limited")).ok).toBe(true);
     expect((await limiter("two").acquire("test.limited")).ok).toBe(true);
