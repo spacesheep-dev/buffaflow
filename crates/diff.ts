@@ -4,7 +4,9 @@
 //   fixtures   every graph in testdata/graphs with its canned host: TS, Rust and the golden file
 //   variants   the same fixtures with their host file changed at random (answers, inputs, scripts)
 //   fuzz       generated graphs from the property tests, driven with and without noise; and the saved seeds
-//   broken     fixture graphs changed at random: the checker's problems, and the run a start makes of them
+//   broken     fixture graphs changed: the checker's problems, and the run a start makes of them. Seven in eight keep
+//              a graph's shape (nodes, wires, values, timeouts, retries, state changed), so the engines answer; one in
+//              eight is changed blindly, and mostly stops at the door
 //
 // Left out (and counted): what TS refuses at the door (graphShape) or throws on, and the few inputs the two languages
 // can't both hold; each has its reason where it is skipped.
@@ -166,13 +168,134 @@ for (const file of readdirSync(root + "testdata/fuzz").filter((f) => f.endsWith(
 
 // ---------- broken graphs: the checker, and the run a start makes ----------
 
+/** Every node type some fixture uses, and one nobody knows. */
+const TYPES = [...new Set(fixtures.flatMap((f) => f.graph.nodes.map((n) => n.type))), "test.nobody.knows"];
+const TIMES = ["0s", "1ms", "250ms", "1s", "90s", "5m", "1h", "2d", "604800s", "1.5s", "soon", "", "-1s", "1 h", "1y"];
+const NUMBERS = [0, 1, 2, 3, 5, 1.5, -1, 100, 1e9];
+const VALUES: Json[] = [null, true, false, 0, 1, -2.5, "", "text", "{{ input.x }}", "{{ nobody.port }}", "{{ state.n }}", "a {{ input.x }} b", "{{", [], [1, "two", null], {}, { a: { b: [1, 2] } }, { deep: "{{ input.x }}", list: ["{{ input.y }}"] }];
+
+/**
+ * A copy of the graph with one to four changes that keep its shape (graphShape takes it), so the checker and the
+ * engines are what answer: nodes dropped, doubled, renamed and retyped; wires dropped, doubled, turned round and
+ * moved to another node or port; values, timeouts, retries, state fields and the version changed.
+ */
+function reshaped(rand: () => number, fx: (typeof fixtures)[number]): Graph {
+  const g = JSON.parse(JSON.stringify(fx.graph)) as Graph;
+  const int = (n: number) => Math.floor(rand() * n);
+  const pick = <T>(list: readonly T[]): T => list[int(list.length)]!;
+  const info = core.testNodeTypes(fx.host.nodeTypes);
+  const nodeId = (): string => (g.nodes.length && rand() < 0.9 ? pick(g.nodes).id : pick(["nobody", "", "input", "state"]));
+  /** A port: one the node's type has, one some wire names, or one nobody has. */
+  const port = (node: string, out: boolean): string => {
+    const t = info(g.nodes.find((n) => n.id === node)?.type ?? "");
+    const own = (out ? t?.outputs : t?.inputs)?.map((p) => p.name) ?? [];
+    const seen = g.wires.map((w) => (out ? w.from.port : w.to.port));
+    const r = rand();
+    if (own.length && r < 0.6) return pick(own);
+    if (seen.length && r < 0.9) return pick(seen);
+    return pick(["then", "run", "failed", "timeout", "value", "items", "nope", ""]);
+  };
+  const value = (): Json => (rand() < 0.25 && g.nodes.length ? `{{ ${nodeId()}.${port(nodeId(), true)} }}` : (JSON.parse(JSON.stringify(pick(VALUES))) as Json));
+  for (let n = 1 + int(4); n > 0; n--) {
+    const node = g.nodes.length ? pick(g.nodes) : undefined;
+    const wire = g.wires.length ? pick(g.wires) : undefined;
+    switch (int(20)) {
+      case 0:
+        if (node) g.nodes.splice(g.nodes.indexOf(node), 1);
+        break;
+      case 1:
+        if (node) g.nodes.push({ ...(JSON.parse(JSON.stringify(node)) as typeof node), ...(rand() < 0.5 ? { id: `${node.id}_2` } : {}) });
+        break;
+      case 2:
+        if (node) node.id = rand() < 0.5 ? nodeId() : `${node.id}x`;
+        break;
+      case 3:
+      case 4:
+        if (node) node.type = pick(TYPES);
+        break;
+      case 5:
+        g.nodes.push({ id: `new${int(3)}`, type: pick(TYPES) });
+        break;
+      case 6:
+      case 7:
+        if (wire) g.wires.splice(g.wires.indexOf(wire), 1);
+        break;
+      case 8:
+        if (wire) g.wires.push(JSON.parse(JSON.stringify(wire)) as typeof wire);
+        break;
+      case 9:
+        if (wire) [wire.from, wire.to] = [wire.to, wire.from];
+        break;
+      case 10:
+      case 11:
+        if (wire) {
+          const end = rand() < 0.5 ? wire.from : wire.to;
+          if (rand() < 0.5) end.node = nodeId();
+          else end.port = port(end.node, end === wire.from);
+        }
+        break;
+      case 12:
+      case 13: {
+        const from = nodeId();
+        const to = nodeId();
+        g.wires.push({ from: { node: from, port: port(from, true) }, to: { node: to, port: port(to, false) }, ...(rand() < 0.2 ? { side: rand() < 0.5 } : {}) });
+        break;
+      }
+      case 14:
+        if (wire) {
+          if (wire.side === undefined) wire.side = rand() < 0.7;
+          else delete wire.side;
+        }
+        break;
+      case 15:
+      case 16:
+        if (node) {
+          const values = (node.values ??= {});
+          const keys = [...Object.keys(values), ...(info(node.type)?.inputs.filter((p) => !p.execution).map((p) => p.name) ?? []), "extra"];
+          const key = pick(keys);
+          if (rand() < 0.25) delete values[key];
+          else values[key] = value();
+        }
+        break;
+      case 17:
+        if (node) {
+          if (rand() < 0.2) delete node.timeout;
+          else node.timeout = pick(TIMES);
+        }
+        break;
+      case 18:
+        if (node) {
+          if (rand() < 0.2) delete node.retry;
+          else node.retry = { maxAttempts: pick(NUMBERS), ...(rand() < 0.5 ? { backoff: pick(NUMBERS) } : {}), ...(rand() < 0.5 ? { initialInterval: pick(TIMES) } : {}), ...(rand() < 0.3 ? { maxInterval: pick(TIMES) } : {}) };
+        }
+        break;
+      default: {
+        const state = (g.state ??= []);
+        const r = rand();
+        if (r < 0.2) g.version = pick(["1", "2", "", "x"]);
+        else if (r < 0.4 && state.length) state.splice(int(state.length), 1);
+        else if (r < 0.6 && state.length) Object.assign(pick(state), rand() < 0.5 ? { type: pick(["number", "string", "list", "object", "boolean", "nope", ""]) } : { scope: pick(["run", "workflow", "nope", ""]) });
+        else state.push({ name: pick(["n", "seen", "total", "", ...state.map((f) => f.name)]), type: pick(["number", "string", "list", "object", "boolean", "nope"]), ...(rand() < 0.4 ? { scope: pick(["run", "workflow", "nope"]) } : {}) } as (typeof state)[number]);
+        if (!state.length) delete g.state;
+      }
+    }
+  }
+  return g;
+}
+
+/** One broken graph in eight is changed blindly, as before: most of those stop at the door, and the door is worth knocking on. */
+const BLIND = 8;
+const reasons: Record<string, number> = {};
+/** How much of "broken" reached an engine: graphs with no error from the checker, runs that started, and their journal entries. */
+const started = { clean: 0, runs: 0, entries: 0 };
 for (let i = 0; i < CASES; i++) {
   const fx = fixtures[i % fixtures.length]!;
-  const graph = i < fixtures.length ? fx.graph : (core.mutated(rand, fx.graph) as Graph);
+  const graph = i < fixtures.length ? fx.graph : i % BLIND === 0 ? (core.mutated(rand, fx.graph) as Graph) : reshaped(rand, fx);
   try {
     core.graphShape(graph);
   } catch {
     skip("broken");
+    reasons["refused at the door"] = (reasons["refused at the door"] ?? 0) + 1;
     continue; // the HTTP layer refuses it before the engine sees it
   }
   const b = core.createMemoryBackend();
@@ -183,13 +306,24 @@ for (let i = 0; i < CASES; i++) {
     const problems = core.checkGraph(graph, (name) => ((trace.nodeTypes[name] = core.testNodeTypes(fx.host.nodeTypes)(name) ?? null), core.testNodeTypes(fx.host.nodeTypes)(name)));
     await engine.start({ scope: "space_test", workflow: fx.name, graph, input: fx.host.input ?? {} }).catch(() => {});
     // Quiet, not counting the calls a canned host never answers (the trace has no answer for them either).
+    let turns = 0;
     do await new Promise((r) => setTimeout(r, 0));
-    while (engine.busy() > canned.hung.length);
+    while (engine.busy() > canned.hung.length && ++turns < 20_000);
+    if (engine.busy() > canned.hung.length) {
+      skip("broken"); // never quiet: nothing to compare a journal with
+      reasons["never quiet"] = (reasons["never quiet"] ?? 0) + 1;
+      continue;
+    }
     const expect = await traced(trace, engine);
+    const journal = (expect as { journals: (string | null)[] }).journals[0];
+    if (journal) (started.runs++, (started.entries += journal.trimEnd().split("\n").length - 1));
+    if (!problems.some((p) => p.severity === "error")) started.clean++;
     jobs.push({ group: "broken: check", name: `${fx.name}#${i}`, job: { kind: "check", graph, nodeTypes: trace.nodeTypes }, expect: { problems } });
     jobs.push({ group: "broken: run", name: `${fx.name}#${i}`, job: trace as unknown as Record<string, unknown>, expect });
-  } catch {
+  } catch (e) {
     skip("broken"); // the TypeScript core itself threw on it
+    const why = `TS threw: ${String((e as Error)?.message ?? e).slice(0, 80)}`;
+    reasons[why] = (reasons[why] ?? 0) + 1;
   }
 }
 
@@ -219,5 +353,7 @@ jobs.forEach((j, i) => {
 });
 console.log(`goldens: ${fixtures.length - goldenDiffers.length}/${fixtures.length} TS journals equal their golden file${goldenDiffers.length ? ` (not: ${goldenDiffers.join(", ")})` : ""}`);
 for (const [group, c] of Object.entries(counts)) console.log(`${group}: ${c.same}/${c.same + c.differ} the same${skipped[group.split(":")[0]!] ? ` (${skipped[group.split(":")[0]!]} left out)` : ""}`);
+console.log(`broken: ${started.clean} graphs had no error from the checker, ${started.runs} started a run, ${started.entries} journal entries in all`);
+if (Object.keys(reasons).length) console.log(`broken, left out: ${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${n} ${why}`).join("; ")}`);
 if (shown.length) console.log("\n" + shown.join("\n\n"));
 process.exit(Object.values(counts).some((c) => c.differ) ? 1 : 0);
