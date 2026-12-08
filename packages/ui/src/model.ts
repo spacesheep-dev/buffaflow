@@ -115,12 +115,12 @@ export interface ListFilter {
   query: string;
 }
 
-/** Failed first, then newest first: the list's order. */
-export function sortRuns(rows: RunIndexRow[]): RunIndexRow[] {
-  return [...rows].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed") || b.startedAt - a.startedAt);
-}
-
 const needsLook = (r: RunIndexRow) => r.status === "failed" || r.status === "waiting";
+
+/** The ones that need you (failed or waiting) first, then newest first: the list's order. */
+export function sortRuns(rows: RunIndexRow[]): RunIndexRow[] {
+  return [...rows].sort((a, b) => Number(needsLook(b)) - Number(needsLook(a)) || b.startedAt - a.startedAt);
+}
 
 export function filterRuns(rows: RunIndexRow[], f: ListFilter): RunIndexRow[] {
   const q = f.query.trim().toLowerCase();
@@ -160,6 +160,33 @@ export function prettySummary(summary: string): string {
   const i = itemIndex(step);
   const name = node.charAt(0).toUpperCase() + node.slice(1);
   return `${name}${i !== undefined ? ` ${i + 1}` : ""}: ${m[2]}`;
+}
+
+/** A run's status pill: one meaning, one look (focus.css's .pill-*). */
+export function runPill(status: RunStatus): { cls: string; label: string } {
+  const cls = { failed: "pill-bad", waiting: "pill-wait", running: "pill-run", done: "pill-done", cancelled: "pill-cancel" }[status];
+  return { cls: `pill ${cls}`, label: status === "waiting" ? "Waiting" : STATUS_LABEL[status] };
+}
+
+/** The table's Started column: "00:27:04" today, "yesterday 23:58", "Mon 10:45" this week, "3 Dec" before. */
+export function fmtStarted(t: number, now: number): string {
+  const d = new Date(t);
+  const n = new Date(now);
+  if (d.toDateString() === n.toDateString()) return fmtClockS(t);
+  const y = new Date(now - D);
+  if (d.toDateString() === y.toDateString()) return `yesterday ${fmtClock(t)}`;
+  return fmtWhen(t, now);
+}
+
+/** How long a run took, or has taken so far. */
+export const runTook = (r: RunIndexRow, now: number) => fmtDur((r.endedAt ?? now) - r.startedAt);
+
+/** The table's Now at column: what failed or what it waits on, else where it got to. */
+export function nowAt(r: RunIndexRow): string {
+  if (r.summary) return prettySummary(r.summary);
+  if (r.status === "done") return `Done · ${r.steps} step${r.steps === 1 ? "" : "s"}`;
+  if (r.status === "cancelled") return "Cancelled";
+  return `${r.steps} step${r.steps === 1 ? "" : "s"} done`;
 }
 
 /** A short form of a run id for headers: the last 6 characters. */

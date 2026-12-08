@@ -4,7 +4,7 @@ import type { GraphNode, Json, NodeTypeInfo, RunView, StepView } from "@buffaflo
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, type Client } from "./api.ts";
 import { Page, Pending, SkelRows, Stale, useLoad, useNow, type Loaded } from "./library.tsx";
-import { fmtDur, isAsking, shortRun, stepTitle } from "./model.ts";
+import { fmtClock, fmtDur, isAsking, shortRun, stepTitle } from "./model.ts";
 import type { PageProps } from "./workflows.tsx";
 
 export interface Waiting {
@@ -19,6 +19,8 @@ export interface Choice {
 }
 
 const KIND: Record<string, string> = { answer: "Ask", event: "Event", job: "Job", time: "Timer" };
+/** The chips' words, in the design's voice. */
+const KINDS: Record<string, string> = { answer: "Questions", event: "Events", job: "Jobs", time: "Sleeping" };
 
 /** Every waiting step: asks first (they need a person), then events and jobs, timers last; soonest deadline first in each. */
 export function waitingSteps(views: RunView[]): Waiting[] {
@@ -67,33 +69,51 @@ export function WaitingPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) {
   const shown = items.filter((w) => filter === "all" || w.step.waitingOn?.on === filter);
   const counts = (k: string) => items.filter((w) => w.step.waitingOn?.on === k).length;
 
+  const timers = items.filter((w) => w.step.waitingOn?.on === "time").length;
   return (
     <Page theme={p.theme} phone={p.phone} crumbs={[{ label: "Waiting on you" }]} loads={[load as Loaded<unknown>]} keys={[["⇥", "next"]]}>
-      <div class="sheet">
-        <div class="sheet-head">
+      <div class="fw">
+        <div class="ap-head">
           <h1>Waiting on you</h1>
-          {load.data && <span class="count">{items.length}</span>}
-          <div class="chips">
-            {(["all", "answer", "event", "job", "time"] as const).map((k) => (
-              <button key={k} class={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>
-                {k === "all" ? "All" : `${KIND[k]}s`} {load.data && <b>{k === "all" ? items.length : counts(k)}</b>}
-              </button>
-            ))}
-          </div>
+          {load.data && items.length > 0 && (
+            <p class="k-meta">
+              {items.length} waiting, {counts("answer") ? "questions first, " : ""}soonest deadline first
+            </p>
+          )}
         </div>
+        {load.data && items.length > 0 && (
+          <div class="ap-tools">
+            <ul class="k-chips" aria-label="Show">
+              {(["all", "answer", "event", "job", "time"] as const)
+                .filter((k) => k === "all" || counts(k) > 0 || filter === k)
+                .map((k) => (
+                  <li key={k}>
+                    <button type="button" class="k-chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
+                      {k === "all" ? "All" : KINDS[k]}
+                      <span class="ap-n">{k === "all" ? items.length : counts(k)}</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
         <Stale load={load} />
         <Pending load={load} what="waiting steps" skeleton={<SkelRows n={4} cols={3} />} />
         {load.data &&
           (shown.length === 0 ? (
-            <div class="state">
-              <h3>{filter === "all" ? "Nothing is waiting" : `No ${KIND[filter]!.toLowerCase()}s waiting`}</h3>
-              <p>{filter === "all" ? "When a run asks a question, waits for an event or sleeps on a timer, it shows here." : "Other kinds of waits are under All."}</p>
+            <div class="k-empty">
+              <h2>{filter === "all" ? "Nothing is waiting on you" : `No ${KINDS[filter]!.toLowerCase()} waiting`}</h2>
+              <p>{filter === "all" ? "When a run asks you something, waits for an event or sleeps on a timer, it shows here." : "Other kinds of waits are under All."}</p>
+              <a class="k-btn" href="#/runs">
+                See all runs
+              </a>
             </div>
           ) : (
-            <div class="cards">
+            <div class="ap-asks">
               {shown.map((w) => (
                 <WaitCard key={`${w.view.index.run}/${w.step.step}`} client={client} w={w} types={p.types.data ?? []} now={now} say={p.say} onDone={load.reload} />
               ))}
+              {filter === "all" && timers > 0 && timers < items.length && <p class="ap-note">Runs sleeping on a timer are last: they wake on their own.</p>}
             </div>
           ))}
       </div>
@@ -115,7 +135,7 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
   };
   const closeForm = () => {
     setOpen(false);
-    requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : article.current?.querySelector<HTMLElement>(".choices .btn"))?.focus());
+    requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : article.current?.querySelector<HTMLElement>(".choices .k-btn"))?.focus());
   };
   const article = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -165,46 +185,56 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
           ? "Timed out: wakes on its next check"
           : `Times out in ${fmtDur(left)}`;
 
+  const pill = on === "answer" ? "pill pill-wait" : on === "time" ? "pill pill-run" : "pill pill-part";
+  const soon = left !== undefined && left < 3600e3 && on !== "time";
+  const asked = w.step.startedAt ? new Date(w.step.startedAt) : undefined;
+  const askedAt = asked ? (now - asked.getTime() < 20 * 3600e3 ? fmtClock(asked.getTime()) : asked.toLocaleDateString("en-GB", { day: "numeric", month: "short" })) : undefined;
+
   return (
-    <article ref={article} class="card" aria-label={`${title}, ${KIND[on]}`}>
-      <div class="card-head">
-        <span class={`kind k-${on}`}>{KIND[on]}</span>
-        <h2>{title}</h2>
-        <a class="btn ghost open" href={`#/runs/${encodeURIComponent(run)}`}>
-          Open run ›
-        </a>
-      </div>
-      <div class="card-meta">
-        <b>{w.view.index.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span> · waiting {fmtDur(now - (w.step.startedAt ?? now))}
-        <span class={`timer${left !== undefined && left < 3600e3 && on !== "time" ? " soon" : ""}`}>{when}</span>
-      </div>
+    <article ref={article} class="ink ap-ask" aria-label={`${title}, ${KIND[on]}`}>
+      <p class="ap-src">
+        <a class="ap-link" href={`#/runs/${encodeURIComponent(run)}`}>
+          <b>{w.view.index.workflow || "(no workflow)"}</b> · <span class="mono">{shortRun(run)}</span>
+        </a>{" "}
+        · <span class={`${pill} fr-kind`}>{on === "answer" ? "Waiting on you" : on === "time" ? "Sleeping" : `Waiting on ${on === "job" ? "a job" : "an event"}`}</span>
+      </p>
+      <h2>{title}</h2>
       {on === "job" && wait?.job && (
-        <p class="subtle">
+        <p>
           Handed off as job <span class="mono">{wait.job}</span>. It wakes when the job reports back, or send its result here.
         </p>
       )}
       {on === "event" && wait?.match && (
-        <p class="subtle">
+        <p>
           Wakes on an event named <span class="mono">{wait.match.name}</span>
           {wait.match.where && Object.keys(wait.match.where).length > 0 && " whose payload has the values below"}.
         </p>
       )}
-      {isAsking(w.step) && <p class="subtle">The step's last try may or may not have worked. Retry it, skip it, or fail the run.</p>}
+      {isAsking(w.step) && <p>The step's last try may or may not have worked. Retry it, skip it, or fail the run.</p>}
+      <p class="k-meta">
+        {askedAt ? `${on === "answer" ? "Asked" : "Since"} ${askedAt} · ` : ""}waiting {fmtDur(now - (w.step.startedAt ?? now))} · <span class={`timer${soon ? " soon" : ""}`}>{when}</span>
+      </p>
       {choices.length > 0 && (
-        <div class="choices">
-          {choices.map((c) => (
-            <button key={c.label} class={`btn${c.label === "Fail" ? " danger" : c === choices[0] ? " primary" : ""}`} disabled={busy} onClick={() => send("answer", c.payload, `Answered “${c.label}” on ${title}`)}>
+        <div class="btn-row choices">
+          {choices.map((c, i) => (
+            <button
+              key={c.label}
+              type="button"
+              class={`k-btn${/^(fail|reject|decline)$/i.test(c.label) ? " danger" : i === 0 ? " primary" : " line"}`}
+              disabled={busy}
+              onClick={() => send("answer", c.payload, `Answered “${c.label}” on ${title}`)}
+            >
               {c.label}
             </button>
           ))}
-          <button class="btn ghost" onClick={(e) => (open ? closeForm() : openForm(e))} aria-expanded={open}>
+          <button type="button" class="k-btn quiet" onClick={(e) => (open ? closeForm() : openForm(e))} aria-expanded={open}>
             {open ? "Hide JSON" : "Send JSON…"}
           </button>
         </div>
       )}
       {choices.length === 0 && !open && (
-        <div class="choices">
-          <button class="btn" onClick={openForm}>
+        <div class="btn-row choices">
+          <button type="button" class="k-btn line" onClick={openForm}>
             {on === "job" ? "Send its result…" : on === "event" ? "Send the event…" : on === "answer" ? "Answer with JSON…" : "Send a signal…"}
           </button>
         </div>
@@ -227,17 +257,21 @@ function WaitCard({ client, w, types, now, say, onDone }: { client: Client; w: W
             Payload (JSON)
             <textarea ref={form} value={payload} onInput={(e) => setPayload((e.target as HTMLTextAreaElement).value)} />
           </label>
-          <div>
-            <button class="btn primary" disabled={busy} onClick={sendJson}>
+          <div class="btn-row">
+            <button type="button" class="k-btn" disabled={busy} onClick={sendJson}>
               {busy ? "Sending…" : "Send"}
-            </button>{" "}
-            <button class="btn" onClick={closeForm}>
+            </button>
+            <button type="button" class="k-btn line" onClick={closeForm}>
               Cancel
             </button>
           </div>
         </div>
       )}
-      {bad && <div class="errbox">{bad}</div>}
+      {bad && (
+        <p class="said fr-bad" role="alert">
+          {bad}
+        </p>
+      )}
     </article>
   );
 }

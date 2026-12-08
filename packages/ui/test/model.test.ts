@@ -63,11 +63,12 @@ describe("the engine's words", () => {
 
 describe("the runs list", () => {
   const rows: RunIndexRow[] = runs.map((r) => deriveView(r).index);
-  it("puts failed runs first, then newest first", () => {
+  it("puts the runs that need you (failed, waiting) first, then newest first", () => {
     const sorted = sortRuns(rows);
-    const firstNotFailed = sorted.findIndex((r) => r.status !== "failed");
-    expect(sorted.slice(0, firstNotFailed).every((r) => r.status === "failed")).toBe(true);
-    expect(sorted.slice(firstNotFailed).some((r) => r.status === "failed")).toBe(false);
+    const needs = (r: (typeof rows)[number]) => r.status === "failed" || r.status === "waiting";
+    const firstNotFailed = sorted.findIndex((r) => !needs(r));
+    expect(sorted.slice(0, firstNotFailed).every(needs)).toBe(true);
+    expect(sorted.slice(firstNotFailed).some(needs)).toBe(false);
     const rest = sorted.slice(firstNotFailed);
     expect(rest.every((r, i) => i === 0 || rest[i - 1]!.startedAt >= r.startedAt)).toBe(true);
   });
