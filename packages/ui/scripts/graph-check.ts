@@ -300,7 +300,8 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.keyboard.press("Escape");
   await page.locator('.gn[data-node="flag"] .gn-h').click();
   const channel = page.locator(".gc-side label", { hasText: "channel" }).locator("input");
-  check("panel: a typed value shows", (await channel.inputValue()) === "#reviews");
+  // channel offers choices in the demo: the field shows the picked one's label, with its detail under it
+  check("panel: a typed value shows (a picked one by its label)", (await channel.inputValue()) === "reviews" && /38 members/.test(await page.locator(".gc-side .gc-pick-is").first().innerText()), await channel.inputValue());
   await channel.fill("");
   await channel.blur();
   await page.waitForTimeout(60);
@@ -379,6 +380,44 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("save: ⌘S hands over the graph as it is, once per press", saved[0] === 2 && saved[1] && (await page.locator(".gc-bar .note").innerText()) === "Saved", String(saved));
   check("save: every node it saved has a place", (await page.evaluate(() => window.geDemo.saved.at(-1)!.nodes.every((n) => n.at && Number.isInteger(n.at.x)))) === true);
   check("edit: no errors in the page", errors.length === 0, errors.join(" | "));
+  await ctx.close();
+}
+
+// ---------- the {{ list and a port's picker ----------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await open(page, "graph=demo&mode=edit&theme=light");
+  await page.locator('.gn[data-node="ok"] .gn-h').click();
+  const field = (port: string) => page.locator(".gc-side label", { hasText: port }).locator("input");
+  const drawn = () => page.locator(".gc-refs li mark").evaluateAll((ms) => ms.every((m) => m.getClientRects().length > 0) && ms.length > 0);
+  const ok = async () => (await page.evaluate(() => window.geDemo.graph))?.nodes.find((n) => n.id === "ok");
+
+  const q = field("question");
+  await q.click();
+  await q.press("End");
+  await q.pressSequentially(" {{auth");
+  const refs = await page.locator(".gc-refs li .ref").allInnerTexts();
+  check("refs: {{ lists what the node reads, narrowed as typed, each row drawn whole with its match in bold", refs[0] === "merged.author" && refs.every((r) => r.includes("auth")) && (await drawn()), refs.join(", "));
+  await q.press("Enter");
+  check("refs: Enter puts the ref in with its }}, its ref input and wire, keeping every quick key", (await q.inputValue()) === "Post these notes? {{ merged.author }}" && !!(await ok())?.refInputs?.some((r) => r.name === "merged.author"), await q.inputValue());
+
+  const s = field("reply_in");
+  await s.click();
+  await s.pressSequentially("lou");
+  const rows = await page.locator(".gc-refs li b").allInnerTexts();
+  check("picker: a filtered row shows its whole label, the match drawn in bold", rows[0] === "loupe" && (await drawn()), rows.join(", "));
+  await s.press("Enter");
+  await page.waitForTimeout(50);
+  check("picker: a pick shows the label and keeps the value", (await s.inputValue()) === "loupe" && (await ok())?.values?.reply_in === "ses_01J8Y1", `${await s.inputValue()} ${(await ok())?.values?.reply_in}`);
+  await s.fill("ses_01J8Z4");
+  await s.press("Escape");
+  await s.press("Enter");
+  await page.waitForTimeout(50);
+  check("picker: a session port doesn't take a typed id", (await s.inputValue()) === "loupe" && (await ok())?.values?.reply_in === "ses_01J8Y1", `${await s.inputValue()} ${(await ok())?.values?.reply_in}`);
+  check("refs and picker: no errors in the page", errors.length === 0, errors.join(" | "));
   await ctx.close();
 }
 

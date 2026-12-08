@@ -187,7 +187,7 @@
 .gc-refs li em.seen{font-family:inherit;font-size:10.5px;padding:0 5px;border:1px solid var(--border);border-radius:4px}
 .gc-refs li.pick{align-items:center}
 .gc-refs li .lbl{display:flex;flex-direction:column;gap:1px;min-width:0}
-.gc-refs li .lbl b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gc-refs li .lbl b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gc-refs li .lbl small{font-size:11px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gc-refs li.pick.is b::after{content:" ✓";color:var(--text-faint)}
 .gc-pick-is{display:block;margin-top:4px;font-size:11px;color:var(--text-faint)}

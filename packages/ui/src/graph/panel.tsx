@@ -1,7 +1,7 @@
 // Edit mode's side panel: the selected node's settings and input values, or the selected wire's ends.
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
 import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice } from "@buffaflow/core";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
 import { ago, choicesFor, insertRef, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
@@ -58,10 +58,11 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
   const el = useRef<HTMLInputElement>(null);
   // The text is the field's own while it's typed in (a controlled value would be put back between two quick keys):
   // the graph's value is written into it only when that changes.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (el.current && el.current.value !== label(value)) el.current.value = label(value);
     setText(label(value));
-  }, [value, picks]);
+    // (on the value and the labels on offer, not the list itself: a new list each render would put the text back as you type)
+  }, [value, picks?.map((c) => `${c.value}\u0000${c.label}`).join("\u0001")]);
   const refs = open ? matchRefs(choices(), open.query) : [];
   const offers = !open && listing && picks?.length ? matchChoices(picks, text) : [];
   const count = refs.length || offers.length;
@@ -120,7 +121,6 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
         ref={el}
         type="text"
         class={picks?.length && !isRef(text) ? undefined : "mono"}
-        defaultValue={label(value)}
         placeholder={only && value && !known && !isRef(value) ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
         role="combobox"
         aria-autocomplete="list"
@@ -167,7 +167,9 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
           {refs.map((c, n) => (
             <li key={c.ref} {...row(n)} class={`${typeClass(c.type)}${n === on ? " on" : ""}`} title={c.seen ? `${c.from}: seen in the last run's output` : c.from}>
               <i />
-              <span class="ref">{hl(c.ref, open!.query)}</span>
+              <span class="ref" key={open!.query}>
+                {hl(c.ref, open!.query)}
+              </span>
               {c.seen && <em class="seen">last run</em>}
               <em class="type">{c.type ?? ""}</em>
             </li>
@@ -175,7 +177,8 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
           {offers.map((c, n) => (
             <li key={c.value} {...row(n)} class={`pick${n === on ? " on" : ""}${c.value === value ? " is" : ""}`} title={c.value}>
               <span class="lbl">
-                <b>{hl(c.label, text.trim() === label(value) ? "" : text.trim())}</b>
+                {/* a fresh <b> per query: Chrome kept the old layout of a nowrap label whose text Preact split, and drew no <mark> */}
+                <b key={text}>{hl(c.label, text.trim() === label(value) ? "" : text.trim())}</b>
                 {c.detail && <small>{c.detail}</small>}
               </span>
               {c.at !== undefined && <em>{ago(c.at, now)}</em>}
@@ -190,11 +193,12 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
 /** The text with the part that matches the query in bold. */
 function hl(text: string, query: string) {
   const [a, m, b] = marked(text, query);
+  // no empty text nodes: Chrome drops the <mark> after one inside a nowrap, ellipsis box
   return m ? (
     <>
-      {a}
+      {a || null}
       <mark>{m}</mark>
-      {b}
+      {b || null}
     </>
   ) : (
     text
