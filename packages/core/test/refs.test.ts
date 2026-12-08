@@ -24,6 +24,21 @@ describe("refsIn", () => {
   });
 });
 
+describe("refs with a path", () => {
+  it("make the port's ref input once, however many paths read it", () => {
+    const node: GraphNode = { id: "b", type: "t", values: { text: "{{ a.out.title }} by {{ a.out.who.name }}", whole: "{{ a.out }}" } };
+    expect(refsIn(node)).toEqual([{ name: "a.out", node: "a", port: "out" }]);
+    const g = syncRefInputs(graph({ values: { text: "{{ a.out.title }}", more: "{{ a.out.who }}" } }));
+    expect(b(g).refInputs).toEqual([{ name: "a.out" }]);
+    expect(refWires(g)).toEqual([{ from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } }]);
+    expect(checkGraph(g, testNodeTypes())).toEqual([]);
+  });
+  it("aren't a ref input's name: that is node.port only", () => {
+    const g = graph({ refInputs: [{ name: "a.out.title" }] });
+    expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toContain('b: ref input "a.out.title" must be node.port');
+  });
+});
+
 describe("syncRefInputs", () => {
   it("gives a ref a ref input and a data wire from its source", () => {
     const g = syncRefInputs(graph({ values: { text: "Moved {{ a.out }}", whole: "{{ ev.who }}" } }));

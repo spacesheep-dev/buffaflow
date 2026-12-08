@@ -3,7 +3,7 @@
 // The warnings are what `compile` lets through but a person should see: nodes nothing reaches, required inputs with
 // no value, ports a type doesn't have, data types that don't match. Pure, like `compile`.
 import type { Graph, GraphNode, GraphProblem, GraphWire, Json, NodeKind, NodeTypeInfo, PortSpec } from "./contract.ts";
-import { DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE, type FlowKind } from "./plan.ts";
+import { DEFAULT_TIMEOUT, MAX_ITEMS, runsBefore, STATE_NODE, type FlowKind } from "./plan.ts";
 import { refProblems, refsIn, type RefSources } from "./refs.ts";
 import { isObject, parseDuration } from "./util.ts";
 
@@ -377,24 +377,13 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
   }
 
   // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
-  const upstream = (from: N, to: N): boolean => {
-    const seenUp = new Set<N>([from]);
-    const todo = [from];
-    while (todo.length) {
-      for (const t of todo.pop()!.allExec) {
-        if (t.node === to) return true;
-        if (!seenUp.has(t.node)) seenUp.add(t.node), todo.push(t.node);
-      }
-    }
-    return false;
-  };
   for (const p of nodes.values()) {
     const sources: RefSources = {
       wired: (to, from, port) => !!p.dataIn.get(to)?.some((w) => w.from === from && w.port === port),
       field: (name) => fields.has(name),
       before: (id) => {
         const src = nodes.get(id);
-        return src && (src.kind === "value" || upstream(src, p));
+        return src && (src.kind === "value" || runsBefore(src, p));
       },
     };
     for (const r of refProblems(p.node, sources)) err(r.message, { node: p.id, port: r.port });

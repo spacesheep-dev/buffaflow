@@ -89,6 +89,8 @@ A step's `input` holds every port in the node's `values` and every port a data w
    becomes the value itself, type kept. A `{{ node.port }}` reads another node's output: the node has a ref input
    called `node.port` (`refInputs`) and a data wire from `node.port` into it, which fills it by rule 1. A ref input
    whose source isn't in the graph, isn't wired in, or doesn't run before the node is an error (`compile` and check).
+   A ref may go on with a path, `{{ node.port.a.b }}`: the first dot after the node ends the port, and the rest is dug
+   out of that input's value as `where` paths are (missing: nothing). Refs to one port share its ref input and wire.
 4. A `required` input of the node type that is missing or null: the step fails without a host call
    (`step_failed {attempt: 0, message: "missing input <port>"}`), not retried.
 

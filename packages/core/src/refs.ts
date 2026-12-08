@@ -6,7 +6,7 @@ import type { Graph, GraphNode, GraphWire, PortSpec } from "./contract.ts";
 import { STATE_NODE } from "./plan.ts";
 
 export interface Ref {
-  /** "find.record": the ref input's name, and what the text says between the braces. */
+  /** "find.record": the ref input's name. A ref in text may go on with a path into its value: {{ find.record.title }}. */
   name: string;
   node: string;
   port: string;
@@ -14,23 +14,25 @@ export interface Ref {
 
 /** The engine's own pattern (engine.ts template): what's between {{ and }}, trimmed. */
 const TEMPLATE = /\{\{\s*([^{}]+?)\s*\}\}/g;
-const NODE_PORT = /^([a-z][a-z0-9_]{0,31})\.(\S+)$/;
+/** node.port, then a path: the first dot after the node ends the port (a port name has no dot). */
+const NODE_PORT_PATH = /^([a-z][a-z0-9_]{0,31})\.([^.\s]+)(?:\.(\S+))?$/;
 
-/** A ref input's name split into node and port; undefined when it isn't node.port. */
+/** A ref input's name split into node and port; undefined when it isn't node.port (no path: that stays in the text). */
 export function parseRef(name: string): Ref | undefined {
-  const m = NODE_PORT.exec(name);
-  return m ? { name, node: m[1]!, port: m[2]! } : undefined;
+  const m = NODE_PORT_PATH.exec(name);
+  return m && m[3] === undefined ? { name, node: m[1]!, port: m[2]! } : undefined;
 }
 
-/** The node.port refs in a node's text values (the engine fills only top-level text), each once, in order. */
+/** The node.port refs in a node's text values (the engine fills only top-level text), each port once, in order. */
 export function refsIn(node: GraphNode): Ref[] {
   const out: Ref[] = [];
   for (const k in node.values ?? {}) {
     const v = node.values![k];
     if (typeof v !== "string" || !v.includes("{{")) continue;
     for (const m of v.matchAll(TEMPLATE)) {
-      const r = parseRef(m[1]!);
-      if (r && !out.some((o) => o.name === r.name)) out.push(r);
+      const p = NODE_PORT_PATH.exec(m[1]!);
+      const name = p && `${p[1]}.${p[2]}`;
+      if (p && !out.some((o) => o.name === name)) out.push({ name: name!, node: p[1]!, port: p[2]! });
     }
   }
   return out;

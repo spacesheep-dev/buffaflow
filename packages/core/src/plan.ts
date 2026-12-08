@@ -427,9 +427,9 @@ function where(chain: string[]): string {
   return chain.length ? `in ${chain.join(" > ")}` : "outside";
 }
 
-/** `to` can be reached from `from` over execution wires: `from` has run by the time `to` starts. */
-function runsBefore(from: NodePlan, to: NodePlan): boolean {
-  const seen = new Set<NodePlan>([from]);
+/** `to` can be reached from `from` over execution wires: `from` has run by the time `to` starts. compile and checkGraph both use it. */
+export function runsBefore<T extends { allExec: { node: T }[] }>(from: T, to: T): boolean {
+  const seen = new Set<T>([from]);
   const todo = [from];
   while (todo.length) {
     for (const t of todo.pop()!.allExec) {

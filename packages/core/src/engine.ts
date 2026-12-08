@@ -1587,14 +1587,25 @@ function template(text: string, input: Record<string, Json>, self: string): Json
   const whole = /^\{\{\s*([^{}]+?)\s*\}\}$/.exec(text);
   if (whole) {
     const name = whole[1]!;
-    return name === self ? text : (input[name] ?? null);
+    return name === self ? text : (read(input, name) ?? null);
   }
   return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (all, name: string) => {
     if (name === self) return all;
-    const v = input[name];
+    const v = read(input, name);
     if (v === undefined || v === null) return "";
     return typeof v === "string" ? v : JSON.stringify(v);
   });
+}
+
+/**
+ * A template's {{ name }}: the input of that name; else, for node.port.path, the path dug out of the ref input
+ * node.port (the first dot after the node ends the port). Nothing when either isn't there.
+ */
+function read(input: Record<string, Json>, name: string): Json | undefined {
+  const v = input[name];
+  if (v !== undefined) return v;
+  const m = /^([^.]+\.[^.]+)\.(.+)$/.exec(name);
+  return m ? dig(input[m[1]!], m[2]!) : undefined;
 }
 
 function dig(value: Json | undefined, path: Json | undefined): Json | undefined {
