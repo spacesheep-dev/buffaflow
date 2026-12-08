@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { axe, describeFindings } from "./axe.ts";
+import { readFileSync } from "node:fs";
+import type { Graph } from "@graph-engine/core";
 import { engineAt, type Json } from "./engine.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -87,10 +89,27 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 15000): Prom
   throw new Error(`timed out waiting for ${what}`);
 }
 const go = async (hash: string, theme = "light") => {
-  await page.goto(`${base}/?theme=${theme}${hash}`);
+  const url = `${base}/?theme=${theme}${hash}`;
+  // the same URL again would be no navigation at all, leaving focus where the last check put it: start the page afresh
+  if (page.url() === url) await page.reload();
+  else await page.goto(url);
   await until("the page", async () => (await count(".shell-main > *")) > 0 && (await count(".progress")) === 0);
 };
 const eng = engineAt(base);
+/** Whether this host keeps a library. The Worker doesn't: its checks then check the library's sections are hidden. */
+const LIB = await eng.hasLibrary();
+if (!LIB) console.log("no library here (LibraryService unimplemented): the library's checks are skipped, and its sections must be hidden");
+let skipped = 0;
+/** A check of the library's sections: run only where there is a library. */
+async function libCheck(name: string, fn: () => Promise<void>): Promise<void> {
+  if (LIB) return check(name, fn);
+  if (only && !only.split(",").some((o) => name.includes(o))) return;
+  skipped++;
+  console.log(`- ${name}: skipped, no library`);
+}
+/** The approval workflow's graph: from the library, or the seed's file where there is none. */
+const approvalGraph = async (): Promise<Graph | undefined> =>
+  LIB ? (await eng.workflow("approval"))?.graph : (JSON.parse(readFileSync(join(here, "real", "approval.json"), "utf8")) as Graph);
 /** Whether what has focus (inside the app's shadow root) matches `sel`, and if `inside` is given, sits in a match of it. */
 const focusIs = (sel: string, inside?: string, hasText?: string) =>
   page.evaluate(
@@ -126,12 +145,20 @@ await check("axe finds nothing on any page, light and dark, wide and phone", asy
           }],
         ] as Array<[string, string, () => Promise<void>]>)
       : []),
-    ["workflows", "#/workflows", async () => {}],
-    ["workflow", `#/workflows/${encodeURIComponent(wf)}`, async () => void (await until("the graph", async () => (await count(".gn")) > 0))],
-    ["start", `#/workflows/${encodeURIComponent(wf)}/start`, async () => void (await until("the form", async () => (await count(".dialog")) > 0))],
+    ...(LIB
+      ? ([
+          ["workflows", "#/workflows", async () => {}],
+          ["workflow", `#/workflows/${encodeURIComponent(wf)}`, async () => void (await until("the graph", async () => (await count(".gn")) > 0))],
+          ["start", `#/workflows/${encodeURIComponent(wf)}/start`, async () => void (await until("the form", async () => (await count(".dialog")) > 0))],
+        ] as Array<[string, string, () => Promise<void>]>)
+      : []),
     ["waiting", "#/waiting", async () => void (await until("cards", async () => (await count(".card")) > 0))],
-    ["node types", "#/node-types", async () => {}],
-    ["settings", "#/settings", async () => {}],
+    ...(LIB
+      ? ([
+          ["node types", "#/node-types", async () => {}],
+          ["settings", "#/settings", async () => {}],
+        ] as Array<[string, string, () => Promise<void>]>)
+      : []),
   ];
   const found: string[] = [];
   let n = 0;
@@ -194,7 +221,8 @@ async function tabWalk(steps = 60): Promise<Array<{ what: string; ring: boolean;
 
 await check("Tab reaches every control in order, each with a focus ring", async () => {
   const failedRun = (await eng.runs({ status: ["failed"], limit: 1 }))[0]?.run;
-  const pages = ["#/workflows", `#/workflows/${encodeURIComponent(wf)}`, "#/waiting", "#/node-types", "#/settings", ...(failedRun ? [`#/runs/${encodeURIComponent(failedRun)}`] : [])];
+  const library = LIB ? ["#/workflows", `#/workflows/${encodeURIComponent(wf)}`, "#/node-types", "#/settings"] : [];
+  const pages = [...library, "#/waiting", ...(failedRun ? [`#/runs/${encodeURIComponent(failedRun)}`] : [])];
   const bad: string[] = [];
   for (const hash of pages) {
     await go(hash);
@@ -212,14 +240,14 @@ await check("Tab reaches every control in order, each with a focus ring", async 
   }
 });
 
-await check("Workflows lists every workflow the engine has", async () => {
+await libCheck("Workflows lists every workflow the engine has", async () => {
   const want = (await eng.workflows())?.length ?? 0;
   if (!want) throw new Error("the engine has no workflows: copy scripts/real/*.json into its workflows folder");
   await go("#/workflows");
   await until(`${want} rows`, async () => (await count(".wf-tbl a.tr")) === want);
 });
 
-await check("a workflow's page draws every node of its graph", async () => {
+await libCheck("a workflow's page draws every node of its graph", async () => {
   const g = (await eng.workflow(wf))!;
   await go(`#/workflows/${encodeURIComponent(wf)}`);
   await until(`${g.graph.nodes.length} nodes`, async () => (await count(".gn")) === g.graph.nodes.length);
@@ -228,7 +256,7 @@ await check("a workflow's page draws every node of its graph", async () => {
 });
 
 let started = "";
-await check("Start a run, keyboard only: focus stays in the form, Esc closes it, Enter starts the run", async () => {
+await libCheck("Start a run, keyboard only: focus stays in the form, Esc closes it, Enter starts the run", async () => {
   await go(`#/workflows/${encodeURIComponent(wf)}`);
   await tabTo("a.btn.primary", undefined, "Start a run");
   await page.keyboard.press("Enter");
@@ -263,7 +291,7 @@ await check("Start a run, keyboard only: focus stays in the form, Esc closes it,
   await until("its head", async () => (await text(".head h1")).length > 0);
 });
 
-await check("the same start key opens the first run, not a second", async () => {
+await libCheck("the same start key opens the first run, not a second", async () => {
   if (!started) throw new Error("no run started");
   const before = (await eng.runs({ workflow: wf, limit: 500 })).length;
   const key = `smoke-again-${Date.now().toString(36)}`;
@@ -338,9 +366,9 @@ await check("a run's status change is spoken (aria-live)", async () => {
   }
   if (!target) {
     // an earlier pass woke the seed's: start another approval run, which asks again
-    const wfr = await eng.workflow("approval");
-    if (!wfr) throw new Error("no run waits on an event or an answer");
-    const { run } = await eng.start({ workflow: "approval", graph: wfr.graph, input: { tag: "v2.4.2" } });
+    const graph = await approvalGraph();
+    if (!graph) throw new Error("no run waits on an event or an answer");
+    const { run } = await eng.start({ workflow: "approval", graph, input: { tag: "v2.4.2" } });
     await until("the approval run to ask", async () => ((await eng.run(run)) as unknown as V).steps.some((x) => x.status === "waiting" && x.waitingOn?.on === "answer"));
     const v = (await eng.run(run)) as unknown as V;
     const w = v.steps.find((x) => x.status === "waiting")!.waitingOn!.match!;
@@ -367,9 +395,9 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   };
   // An earlier pass answered the seed's ask: start another approval run (the seed's workflow), which asks again.
   if (!(await look())) {
-    const wf = await eng.workflow("approval");
-    if (!wf) throw new Error("no run is waiting on an answer, and there's no approval workflow to start one");
-    await eng.start({ workflow: "approval", graph: wf.graph, input: { tag: "v2.4.1" } });
+    const graph = await approvalGraph();
+    if (!graph) throw new Error("no run is waiting on an answer, and there's no approval workflow to start one");
+    await eng.start({ workflow: "approval", graph, input: { tag: "v2.4.1" } });
     await until("the new run to ask", async () => !!(await look()));
   }
   if (!found) throw new Error("no run is waiting on an answer");
@@ -391,14 +419,14 @@ await check("an ask's choice, with the keyboard, answers it with {choice}, and t
   }
 });
 
-await check("Node types lists the engine's catalogue, flow types included", async () => {
+await libCheck("Node types lists the engine's catalogue, flow types included", async () => {
   const types = (await eng.nodeTypes()) ?? [];
   await go("#/node-types");
   await until(`${types.length} rows`, async () => (await count(".nt-tbl .tr:not(.th)")) === types.length);
   if (!(await text(".nt-tbl")).includes("flow.for_each")) throw new Error("no flow.for_each");
 });
 
-await check("Settings shows the limits and telemetry, and no secret", async () => {
+await libCheck("Settings shows the limits and telemetry, and no secret", async () => {
   await go("#/settings");
   await until("the sections", async () => (await count(".panel-sec")) >= 2);
   const all = await text(".pbody");
@@ -406,15 +434,30 @@ await check("Settings shows the limits and telemetry, and no secret", async () =
 });
 
 await check("1 to 5 move between sections", async () => {
-  await go("#/workflows");
-  await page.keyboard.press("4");
-  await until("Node types", async () => page.url().endsWith("#/node-types"));
+  await go(LIB ? "#/workflows" : "#/runs");
+  await page.keyboard.press(LIB ? "4" : "3");
+  await until(LIB ? "Node types" : "Waiting", async () => page.url().endsWith(LIB ? "#/node-types" : "#/waiting"));
   await page.keyboard.press("1");
   await until("Runs", async () => /#\/runs/.test(page.url()));
 });
 
+if (!LIB) {
+  await check("with no library, Workflows, Node types and Settings leave the nav, and their links open Runs", async () => {
+    await go("#/runs");
+    const items = await page.evaluate(() => [...document.querySelector("graph-engine-app")!.shadowRoot!.querySelectorAll(".nav-i .nl")].map((e) => e.textContent));
+    if (items.join(",") !== "Runs,Waiting on you") throw new Error(`the nav shows ${items.join(", ")}`);
+    for (const hash of ["#/workflows", `#/workflows/${encodeURIComponent(wf)}/start`, "#/node-types", "#/settings"]) {
+      await page.goto(`${base}/?theme=light${hash}`);
+      await until(`${hash} to open Runs`, async () => /#\/runs(\/|$)/.test(page.url()));
+    }
+    await page.keyboard.press("2");
+    await page.waitForTimeout(300);
+    if (!/#\/runs(\/|$)/.test(page.url())) throw new Error(`2 opened ${page.url()}`);
+  });
+}
+
 await check("every call goes over Connect (EngineService, LibraryService), never the HTTP routes", async () => {
-  const want = { library: ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"], engine: ["ListRuns", "GetRun", "ListRunEvents", "WatchRun"] };
+  const want = { library: LIB ? ["ListWorkflows", "GetWorkflow", "ListAllNodeTypes", "GetSettings"] : ["ListWorkflows"], engine: ["ListRuns", "GetRun", "ListRunEvents", "WatchRun"] };
   const missing = [...want.library.filter((m) => !calls.library.has(m)), ...want.engine.filter((m) => !calls.engine.has(m))];
   if (missing.length) throw new Error(`no ${missing.join(", ")} call`);
   if (calls.http.size) throw new Error(`HTTP calls: ${[...calls.http].slice(0, 3).join(", ")}`);
@@ -423,6 +466,6 @@ await check("every call goes over Connect (EngineService, LibraryService), never
 if (traceFile) await page.context().tracing.stop(failures.length ? { path: traceFile } : undefined);
 await browser.close();
 mock?.kill();
-console.log(`\n${passed} of ${passed + failures.length} passed${failures.length ? `; failed: ${failures.join(", ")}` : ""}`);
+console.log(`\n${passed} of ${passed + failures.length} passed${skipped ? ` (${skipped} skipped: no library)` : ""}${failures.length ? `; failed: ${failures.join(", ")}` : ""}`);
 if (errors.length) console.log("page errors:\n" + errors.join("\n"));
 process.exit(failures.length ? 1 : 0);

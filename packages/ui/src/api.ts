@@ -138,6 +138,21 @@ export class Client {
 
   // ---------- the library: workflows, node types, settings ----------
 
+  /**
+   * Whether the host keeps a library (LibraryService answers): `graph-engine dev` does; the Worker, behind Spacesheep,
+   * doesn't, as Spacesheep keeps the workflows. Only "unimplemented" means no: any other failure throws, so the last
+   * answer (cached) stands while offline.
+   */
+  async hasLibrary(): Promise<boolean> {
+    try {
+      this.cache.set("workflows", await this.library.listWorkflows());
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "Unimplemented") return false;
+      throw e;
+    }
+  }
+
   async listWorkflows(): Promise<WorkflowSummary[]> {
     const list = await this.library.listWorkflows();
     this.cache.set("workflows", list);

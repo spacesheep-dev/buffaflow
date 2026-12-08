@@ -97,7 +97,8 @@ await page.goto(`${base}/runs.html?theme=light#/runs/${await runOf(W.release, "f
 await until(page, ".lane.sel .lbl", "Summarise 7");
 await check("R retries the failed step and the run goes on, live", async () => {
   await page.keyboard.press("r");
-  await until(page, ".toast", "Retrying Summarise · 7 of 12");
+  // "of N" is the items started so far until the view carries the loop's item count: 11 on the Worker, 12 on dev
+  await until(page, ".toast", /Retrying Summarise · 7 of \d+/);
   await until(page, ".head .pill", "Waiting", 20000); // the step, the loop, Join and Draft run, then Ask James waits
 });
 await check("E sends the event the waiting step wants, and the run finishes", async () => {
