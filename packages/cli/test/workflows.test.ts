@@ -88,6 +88,17 @@ describe("workflow routes on buffaflow dev", () => {
     expect(list.json).toEqual({ workflows: [{ id: "hello", nodes: graph.nodes.length, updatedAt: put.json.updatedAt }] });
   });
 
+  it("saves a workflow's name in its file, and a save without one keeps it", async () => {
+    const { call, wf } = await start();
+    const { graph } = scaffold("hello");
+    await call("PUT", "/v1/workflows/weekly-digest", { graph, name: "Weekly digest" });
+    expect(JSON.parse(readFileSync(join(wf, "weekly-digest.json"), "utf8"))).toEqual({ name: "Weekly digest", ...graph });
+    const put = await call("PUT", "/v1/workflows/weekly-digest", { graph });
+    expect((await call("GET", "/v1/workflows/weekly-digest")).json).toEqual({ id: "weekly-digest", name: "Weekly digest", graph, updatedAt: put.json.updatedAt });
+    expect((await call("GET", "/v1/workflows")).json.workflows[0]).toMatchObject({ id: "weekly-digest", name: "Weekly digest" });
+    expect((await call("PUT", "/v1/workflows/weekly-digest", { graph, name: 7 })).status).toBe(400);
+  });
+
   it("shows the newest run started with the workflow's id as its lastRun", async () => {
     const { call } = await start();
     const { graph } = scaffold("hello");

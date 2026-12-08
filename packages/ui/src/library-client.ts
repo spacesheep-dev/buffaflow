@@ -9,8 +9,8 @@ import { callAs, transportTo } from "./connect-base.ts";
 export interface LibraryCalls {
   listWorkflows(): Promise<WorkflowSummary[]>;
   getWorkflow(id: string): Promise<WorkflowDetail>;
-  /** Saved even with problems: they come back with it. */
-  saveWorkflow(id: string, graph: Graph): Promise<{ updatedAt: number; problems: GraphProblem[] }>;
+  /** Saved even with problems: they come back with it. No name (or an empty one) keeps the name it has. */
+  saveWorkflow(id: string, graph: Graph, name?: string): Promise<{ updatedAt: number; problems: GraphProblem[] }>;
   /** undefined: the host keeps no library (the Worker), so the graph is drawn from its wires alone. */
   nodeTypes(): Promise<NodeTypeInfo[] | undefined>;
   /** undefined: the host has no settings to show. */
@@ -43,11 +43,11 @@ export function libraryOverConnect(base: string): LibraryCalls {
     getWorkflow: (id) =>
       call("GetWorkflow", async () => {
         const r = await lib.getWorkflow({ id });
-        return { id: r.id, graph: graphFromProto(r.graph), updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : 0, ...(r.runsAs ? { runsAs: r.runsAs } : {}) };
+        return { id: r.id, ...(r.name ? { name: r.name } : {}), graph: graphFromProto(r.graph), updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : 0, ...(r.runsAs ? { runsAs: r.runsAs } : {}) };
       }),
-    saveWorkflow: (id, graph) =>
+    saveWorkflow: (id, graph, name) =>
       call("SaveWorkflow", async () => {
-        const r = await lib.saveWorkflow({ id, graph: graphToProto(graph) });
+        const r = await lib.saveWorkflow({ id, graph: graphToProto(graph), name: name ?? "" });
         return { updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : Date.now(), problems: r.problems.map(problemIn) };
       }),
     nodeTypes: () => absent("ListAllNodeTypes", async () => (await lib.listAllNodeTypes({})).types.map(nodeTypeFromProto)),

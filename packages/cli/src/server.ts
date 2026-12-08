@@ -268,7 +268,9 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
     case "PUT /workflows/:id": {
       const lib = library(opts, route);
       const id = workflowId(run);
-      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(await readBody(req, BODY_MAX.graph))));
+      const body = await readBody(req, BODY_MAX.graph);
+      if (body.name !== undefined && typeof body.name !== "string") throw new HttpError(400, "invalid", "name: must be a string");
+      return sendJson(res, 200, saveWorkflow(lib, id, graphIn(body), body.name as string | undefined));
     }
     case "POST /graphs/check": {
       const lib = library(opts, route);
@@ -394,8 +396,7 @@ export async function workflowSummaries(engine: EngineApi, lib: Library, scope?:
       const w = lib.workflows.read(id);
       if (!w) continue; // gone since the folder was listed
       summary = { id, nodes: Array.isArray(w.graph?.nodes) ? w.graph.nodes.length : 0, updatedAt: w.updatedAt };
-      const name = (w.graph as { name?: unknown } | null)?.name;
-      if (typeof name === "string" && name) summary.name = name;
+      if (w.name) summary.name = w.name;
     } catch {
       continue;
     }
@@ -407,9 +408,9 @@ export async function workflowSummaries(engine: EngineApi, lib: Library, scope?:
   return list;
 }
 
-/** Saved even with problems; the answer lists them. */
-export function saveWorkflow(lib: Library, id: string, graph: Graph): { id: string; updatedAt: number; problems: GraphProblem[] } {
-  const updatedAt = lib.workflows.write(id, graph);
+/** Saved even with problems; the answer lists them. No name (or an empty one) keeps the name the workflow has. */
+export function saveWorkflow(lib: Library, id: string, graph: Graph, name?: string): { id: string; updatedAt: number; problems: GraphProblem[] } {
+  const updatedAt = lib.workflows.write(id, graph, name);
   return { id, updatedAt, problems: checkGraph(graph, lib.typesFor(graph, id)) };
 }
 

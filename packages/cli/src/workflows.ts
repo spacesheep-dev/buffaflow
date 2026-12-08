@@ -9,6 +9,8 @@ export const WORKFLOW_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export interface StoredWorkflow {
   id: string;
+  /** Its display name: the file's top-level "name", beside the graph's keys. Unset: not said. */
+  name?: string;
   graph: Graph;
   updatedAt: number;
 }
@@ -49,20 +51,33 @@ export class WorkflowFolder {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw e;
     }
+    let json: unknown;
     try {
-      return { id, graph: JSON.parse(text) as Graph, updatedAt };
+      json = JSON.parse(text);
     } catch (e) {
       throw new Error(`${file} isn't JSON: ${(e as Error).message}`);
     }
+    const { graph, name } = splitName(json);
+    return { id, ...(name ? { name } : {}), graph, updatedAt };
   }
 
-  /** Save the graph: written to a temp file beside it, then renamed over it, so a reader never sees half a file. */
-  write(id: string, graph: Graph): number {
+  /**
+   * Save the graph: written to a temp file beside it, then renamed over it, so a reader never sees half a file. The
+   * name goes in the file too; no name (or an empty one) keeps the name the file has.
+   */
+  write(id: string, graph: Graph, name?: string): number {
     const file = this.file(id);
+    if (!name) {
+      try {
+        name = this.read(id)?.name;
+      } catch {
+        // the file there isn't JSON: it's replaced, and had no name we can keep
+      }
+    }
     mkdirSync(this.dir, { recursive: true });
     const temp = join(this.dir, `.${id}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
     try {
-      writeFileSync(temp, JSON.stringify(graph, null, 2) + "\n");
+      writeFileSync(temp, JSON.stringify({ ...(name ? { name } : {}), ...splitName(graph).graph }, null, 2) + "\n");
       renameSync(temp, file);
     } catch (e) {
       try {
@@ -77,6 +92,13 @@ export class WorkflowFolder {
     if (!WORKFLOW_ID.test(id)) throw new Error(`bad workflow id ${JSON.stringify(id)}`);
     return join(this.dir, `${id}.json`);
   }
+}
+
+/** A workflow file's JSON as its graph and its name (a top-level string "name"), apart. */
+function splitName(json: unknown): { graph: Graph; name?: string } {
+  if (json === null || typeof json !== "object" || Array.isArray(json) || !("name" in json)) return { graph: json as Graph };
+  const { name, ...graph } = json as Record<string, unknown>;
+  return { graph: graph as unknown as Graph, ...(typeof name === "string" && name ? { name } : {}) };
 }
 
 /** Node types for the palette: the core's flow types, then each named type the host knows, sorted by name. */

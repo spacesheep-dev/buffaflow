@@ -67,10 +67,10 @@ export function libraryRoutes(s: LibraryServing) {
         const id = workflowId(req.id);
         const w = lib(s).workflows.read(id);
         if (!w) throw new ConnectError(`no workflow ${id}`, Code.NotFound);
-        return create(GetWorkflowResponseSchema, { id, graph: savedGraph(w.graph, `workflows/${id}.json`), updatedAt: timeToProto(w.updatedAt) });
+        return create(GetWorkflowResponseSchema, { id, graph: savedGraph(w.graph, `workflows/${id}.json`), updatedAt: timeToProto(w.updatedAt), name: w.name ?? "" });
       },
       saveWorkflow: (req) => {
-        const saved = saveWorkflow(lib(s), workflowId(req.id), graphIn(req.graph));
+        const saved = saveWorkflow(lib(s), workflowId(req.id), graphIn(req.graph), req.name || undefined);
         return create(SaveWorkflowResponseSchema, { id: saved.id, updatedAt: timeToProto(saved.updatedAt), problems: saved.problems.map(problemToProto) });
       },
       checkGraph: (req) => {

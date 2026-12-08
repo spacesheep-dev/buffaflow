@@ -325,7 +325,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
       return send(res, 200, {
         workflows: library.map((w) => {
           const last = all.filter((r) => r.workflow === w.id).sort((a, b) => b.startedAt - a.startedAt)[0];
-          return { id: w.id, nodes: w.graph.nodes.length, updatedAt: w.updatedAt, ...(w.runsAs ? { runsAs: w.runsAs } : {}), ...(last ? { lastRun: { run: last.run, status: last.status, startedAt: last.startedAt } } : {}) };
+          return { id: w.id, ...(w.name ? { name: w.name } : {}), nodes: w.graph.nodes.length, updatedAt: w.updatedAt, ...(w.runsAs ? { runsAs: w.runsAs } : {}), ...(last ? { lastRun: { run: last.run, status: last.status, startedAt: last.startedAt } } : {}) };
         }),
       });
     }
@@ -333,7 +333,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
     const w = library.find((x) => x.id === wid);
     if (!w) return fail(res, 404, "not_found", `no workflow ${parts[2]}`);
     if (flags.has("fail-run")) return fail(res, 500, "internal", `reading ${parts[2]}.json: unexpected end of JSON (mock)`);
-    return send(res, 200, { id: w.id, graph: w.graph, updatedAt: w.updatedAt, ...(w.runsAs ? { runsAs: w.runsAs } : {}) });
+    return send(res, 200, { id: w.id, ...(w.name ? { name: w.name } : {}), graph: w.graph, updatedAt: w.updatedAt, ...(w.runsAs ? { runsAs: w.runsAs } : {}) });
   }
 
   if (parts.length === 2 && method === "GET") {

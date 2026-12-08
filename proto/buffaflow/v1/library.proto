@@ -75,11 +75,15 @@ message GetWorkflowResponse {
   google.protobuf.Timestamp updated_at = 3;
   // Who its runs run as: a display name, never an email address. Empty: not said.
   string runs_as = 4;
+  // Its display name ("Weekly digest"), as the person typed it. Empty: not said. The id stays the key.
+  string name = 5;
 }
 
 message SaveWorkflowRequest {
   string id = 1;
   Graph graph = 2;
+  // Its display name. Empty: not said, so the name it has is kept, not erased. The id stays the key.
+  string name = 3;
 }
 
 message SaveWorkflowResponse {

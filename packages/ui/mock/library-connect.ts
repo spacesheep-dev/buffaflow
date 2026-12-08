@@ -31,6 +31,7 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
           const last = newestRun(w.id);
           return {
             id: w.id,
+            name: w.name ?? "",
             nodes: w.graph.nodes.length,
             updatedAt: timeToProto(w.updatedAt),
             runsAs: w.runsAs ?? "",
@@ -44,7 +45,7 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       const w = flags.has("empty") ? undefined : library.find((x) => x.id === req.id);
       if (!w) throw new ConnectError(`no workflow ${req.id}`, Code.NotFound);
       if (flags.has("fail-run")) throw new ConnectError(`reading ${req.id}.json: unexpected end of JSON (mock)`, Code.Internal);
-      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt), runsAs: w.runsAs ?? "" });
+      return create(GetWorkflowResponseSchema, { id: w.id, graph: graphToProto(w.graph), updatedAt: timeToProto(w.updatedAt), runsAs: w.runsAs ?? "", name: w.name ?? "" });
     },
     saveWorkflow: (req, ctx) => {
       const flags = gate(ctx.values.get(FLAGS));
@@ -52,8 +53,9 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       const graph = graphFromProto(req.graph);
       const updatedAt = Date.now();
       const w = library.find((x) => x.id === req.id);
-      if (w) Object.assign(w, { graph, updatedAt });
-      else library.push({ id: req.id, graph, updatedAt });
+      // no name keeps the one it has
+      if (w) Object.assign(w, { graph, updatedAt, ...(req.name ? { name: req.name } : {}) });
+      else library.push({ id: req.id, ...(req.name ? { name: req.name } : {}), graph, updatedAt });
       const problems = checkGraph(graph, (n) => nodeTypes.find((t) => t.name === n)).map((p) => ({ node: p.node ?? "", port: p.port ?? "", wire: p.wire ?? "", message: p.message, severity: p.severity === "error" ? GraphProblemSeverity.ERROR : GraphProblemSeverity.WARNING }));
       return create(SaveWorkflowResponseSchema, { id: req.id, updatedAt: timeToProto(updatedAt), problems });
     },
