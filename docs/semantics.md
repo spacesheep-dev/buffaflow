@@ -86,7 +86,9 @@ A step's `input` holds every port in the node's `values` and every port a data w
 2. No wire has a value: the first wire's `default` that is set; else the typed value (rule 3); else the port is left out.
 3. **Typed** (`values[port]`), when no wire ends at the port. In a text value, `{{ port }}` is replaced by that input's
    resolved value (text as is, anything else as JSON, missing as nothing). A text that is exactly one `{{ port }}`
-   becomes the value itself, type kept.
+   becomes the value itself, type kept. A `{{ node.port }}` reads another node's output: the node has a ref input
+   called `node.port` (`refInputs`) and a data wire from `node.port` into it, which fills it by rule 1. A ref input
+   whose source isn't in the graph, isn't wired in, or doesn't run before the node is an error (`compile` and check).
 4. A `required` input of the node type that is missing or null: the step fails without a host call
    (`step_failed {attempt: 0, message: "missing input <port>"}`), not retried.
 

@@ -2,7 +2,7 @@
 // Nodes are Focus cards with their ports, execution wires thick and ink, value wires thinner in the accent (graph.css).
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
-import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
+import { checkGraph, FLOW_NODE_TYPES, syncRefInputs, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { memo } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { stateClass } from "../model.ts";
@@ -606,7 +606,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
 
   const save = async () => {
     if (!edit || !p.onSave || saving === "saving") return;
-    const g = histRef.current.now;
+    // A graph from before refs were wired (or edited elsewhere) gets its ref inputs and their wires as it's saved.
+    const g = syncRefInputs(histRef.current.now);
+    if (g !== histRef.current.now) change(g);
     setSaving("saving");
     try {
       await p.onSave(g);

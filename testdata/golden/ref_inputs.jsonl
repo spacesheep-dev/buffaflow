@@ -1,0 +1,9 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"ref_inputs","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"a","type":"test.action"},{"id":"b","type":"test.action","values":{"text":"Moved {{ a.out }} by {{ a.who }}","whole":"{{ a.out }}"},"refInputs":[{"name":"a.out"},{"name":"a.who"}]}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"a","port":"run"}},{"from":{"node":"a","port":"then"},"to":{"node":"b","port":"run"}},{"from":{"node":"a","port":"out"},"to":{"node":"b","port":"a.out"}},{"from":{"node":"a","port":"who"},"to":{"node":"b","port":"a.who"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["a"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"a","node":"a","input":{},"key":"run_00000000000000000000000001/a","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_done","step":"a","outputs":{"out":{"id":"rec_7","title":"Ship it"},"who":"ada"},"port":"then","next":["b"]}
+{"seq":6,"at":1767225600000,"type":"step_started","step":"b","node":"b","input":{"text":"Moved {\"id\":\"rec_7\",\"title\":\"Ship it\"} by ada","whole":{"id":"rec_7","title":"Ship it"},"a.out":{"id":"rec_7","title":"Ship it"},"a.who":"ada"},"key":"run_00000000000000000000000001/b","attempt":1}
+{"seq":7,"at":1767225600000,"type":"step_done","step":"b","outputs":{"text":"Moved {\"id\":\"rec_7\",\"title\":\"Ship it\"} by ada","whole":{"id":"rec_7","title":"Ship it"},"a.out":{"id":"rec_7","title":"Ship it"},"a.who":"ada"},"port":"then","next":[]}
+{"seq":8,"at":1767225600000,"type":"run_ended","status":"done"}

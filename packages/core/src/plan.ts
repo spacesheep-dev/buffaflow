@@ -2,6 +2,7 @@
 // what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
 import type { Graph, GraphNode, Json, NodeKind, NodeTypeInfo } from "./contract.ts";
 import { isObject, parseDuration, setOwn } from "./util.ts";
+import { refProblems } from "./refs.ts";
 
 export type FlowKind = "router" | "parallel" | "for_each" | "collect" | "join" | "wait";
 
@@ -338,6 +339,21 @@ export function compile(graph: Graph, nodeType: (name: string) => NodeTypeInfo |
   for (const p of plan.nodes.values()) if (p.kind === "value") valueChain(p);
   if (valueError) return fail(valueError);
 
+  // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
+  for (const p of plan.nodes.values()) {
+    if (!p.node.refInputs?.length) continue;
+    const ports = dataIn.get(p);
+    const ref = refProblems(p.node, {
+      wired: (to, from, port) => !!ports?.get(to)?.some((w) => w.from === from && w.port === port),
+      field: (name) => plan.fields.has(name),
+      before: (id) => {
+        const src = plan.nodes.get(id);
+        return src && (src.kind === "value" || runsBefore(src, p));
+      },
+    })[0];
+    if (ref) return fail(ref.message);
+  }
+
   // ---- data wires, with how deep each source is ----
   for (const [to, ports] of dataIn) {
     for (const [port, list] of ports) {
@@ -409,4 +425,17 @@ function isPrefix(a: string[], b: string[]): boolean {
 }
 function where(chain: string[]): string {
   return chain.length ? `in ${chain.join(" > ")}` : "outside";
+}
+
+/** `to` can be reached from `from` over execution wires: `from` has run by the time `to` starts. */
+function runsBefore(from: NodePlan, to: NodePlan): boolean {
+  const seen = new Set<NodePlan>([from]);
+  const todo = [from];
+  while (todo.length) {
+    for (const t of todo.pop()!.allExec) {
+      if (t.node === to) return true;
+      if (!seen.has(t.node)) seen.add(t.node), todo.push(t.node);
+    }
+  }
+  return false;
 }

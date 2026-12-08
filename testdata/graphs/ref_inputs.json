@@ -1,0 +1,71 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "a",
+   "type": "test.action"
+  },
+  {
+   "id": "b",
+   "type": "test.action",
+   "values": {
+    "text": "Moved {{ a.out }} by {{ a.who }}",
+    "whole": "{{ a.out }}"
+   },
+   "refInputs": [
+    {
+     "name": "a.out"
+    },
+    {
+     "name": "a.who"
+    }
+   ]
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "then"
+   },
+   "to": {
+    "node": "b",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "out"
+   },
+   "to": {
+    "node": "b",
+    "port": "a.out"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "who"
+   },
+   "to": {
+    "node": "b",
+    "port": "a.who"
+   }
+  }
+ ],
+ "version": "1"
+}

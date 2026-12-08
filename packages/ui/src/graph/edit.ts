@@ -1,6 +1,6 @@
 // What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
 // graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
-import { FLOW_PORTS, typesFit, type Graph, type GraphNode, type GraphWire, type Json, type NodeTypeInfo } from "@buffaflow/core";
+import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type Json, type NodeTypeInfo } from "@buffaflow/core";
 import { STATE, type Point, type View, type VNode, type VPort } from "./model.ts";
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
@@ -42,14 +42,17 @@ export function patchNode(graph: Graph, id: string, patch: Partial<GraphNode>): 
   };
 }
 
-/** Set a typed-in input; undefined takes it away. */
+/**
+ * Set a typed-in input; undefined takes it away. A {{ node.port }} typed into text gives the node a ref input and a
+ * wire from node.port; taking the ref out takes them away (syncRefInputs).
+ */
 export function setValue(graph: Graph, id: string, port: string, value: Json | undefined): Graph {
   const node = graph.nodes.find((n) => n.id === id);
   if (!node) return graph;
   const values = { ...(node.values ?? {}) };
   if (value === undefined) delete values[port];
   else values[port] = value;
-  return patchNode(graph, id, { values: Object.keys(values).length ? values : undefined });
+  return syncRefInputs(patchNode(graph, id, { values: Object.keys(values).length ? values : undefined }));
 }
 
 export function patchWire(graph: Graph, index: number, patch: Partial<GraphWire>): Graph {

@@ -89,7 +89,12 @@ const BAD: [string, Graph][] = [
       [w("ev.then", "p.run"), w("p.a", "f1.run"), w("p.b", "f2.run"), w("f1.item", "v.a"), w("f2.item", "v.b")],
     ),
   ],
-  ["state set inside a For each", g([ev, n("f", "flow.for_each"), n("a")], [w("ev.then", "f.run"), w("f.each", "a.run"), w("a.out", "state.set count")], count)],
+  ["state set inside a For each", g([ev, n("f", "flow.for_each"), n("a")], [w("ev.then", "f.run"), w("f.each", "a.run"), w("a.out", "state.set count")], count)],  // refs: {{ node.port }} in a text value, read through the node's ref input and its wire (refs.ts)
+  ["a ref input that isn't node.port", g([ev, n("a", "test.action", { refInputs: [{ name: "nodot" }] })], [w("ev.then", "a.run")])],
+  ["a ref to a node that isn't there", g([ev, n("a", "test.action", { refInputs: [{ name: "gone.out" }] })], [w("ev.then", "a.run")])],
+  ["a ref to a state field that isn't there", g([ev, n("a", "test.action", { refInputs: [{ name: "state.nope" }] })], [w("ev.then", "a.run")], count)],
+  ["a ref with no wire", g([ev, n("a"), n("b", "test.action", { refInputs: [{ name: "a.out" }] })], [w("ev.then", "a.run"), w("a.then", "b.run")])],
+  ["a ref to a node that runs after", g([ev, n("a"), n("b", "test.action", { refInputs: [{ name: "a.out" }] })], [w("ev.then", "b.run"), w("b.then", "a.run"), w("a.out", "b.a.out")])],
 ];
 
 describe("every way compile fails is a problem", () => {
@@ -167,6 +172,32 @@ describe("warnings: what compile lets through", () => {
   it("a For each over more than it takes", () => {
     const graph = g([ev, n("f", "flow.for_each", { values: { items: Array.from({ length: 10_001 }, () => 0) } })], [w("ev.then", "f.run")]);
     expect(checkGraph(graph, types).map((p) => p.message)).toEqual(["f: items has 10001, and a For each takes at most 10000"]);
+  });
+});
+
+describe("refs: a {{ node.port }} in a text value", () => {
+  const text = (refs: string[]) => ({ values: { text: refs.map((r) => `{{ ${r} }}`).join(" and ") }, refInputs: refs.map((name) => ({ name })) });
+  it("checks clean when its source runs before it and is wired in", () => {
+    const graph = g([ev, n("a"), n("v", "test.value"), n("b", "test.action", text(["a.out", "v.out", "state.count"]))], [
+      w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "b.a.out"), w("v.out", "b.v.out"), w("state.count", "b.state.count"),
+    ], count);
+    expect(checkGraph(graph, types)).toEqual([]);
+    expect(compile(graph, types).error).toBeUndefined();
+  });
+  it("is an error, at the reader's node and port, when its source doesn't run before it", () => {
+    // b runs first and a after it: a.out has no value when b fills in its text
+    const graph = g([ev, n("a"), n("b", "test.action", text(["a.out"]))], [w("ev.then", "b.run"), w("b.then", "a.run"), w("a.out", "b.a.out")]);
+    expect(checkGraph(graph, types)).toEqual([{ node: "b", port: "a.out", severity: "error", message: "b: {{ a.out }} reads a, which doesn't run before b" }]);
+    expect(compile(graph, types).error).toBe("b: {{ a.out }} reads a, which doesn't run before b");
+  });
+  it("side by side isn't before either", () => {
+    const graph = g([ev, n("p", "flow.parallel"), n("a"), n("b", "test.action", text(["a.out"]))], [w("ev.then", "p.run"), w("p.one", "a.run"), w("p.two", "b.run"), w("a.out", "b.a.out")]);
+    expect(errors(graph, types).map((p) => p.message)).toEqual(["b: {{ a.out }} reads a, which doesn't run before b"]);
+  });
+  it("a ref with no ref input warns that it fills in empty", () => {
+    const graph = g([ev, n("a"), n("b", "test.action", { values: { text: "Hi {{ a.out }}" } })], [w("ev.then", "a.run"), w("a.then", "b.run")]);
+    expect(checkGraph(graph, types)).toEqual([{ node: "b", port: "a.out", severity: "warning", message: "b: {{ a.out }} has no wire, so it fills in empty" }]);
+    expect(compile(graph, types).error).toBeUndefined();
   });
 });
 

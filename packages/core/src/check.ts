@@ -4,6 +4,7 @@
 // no value, ports a type doesn't have, data types that don't match. Pure, like `compile`.
 import type { Graph, GraphNode, GraphProblem, GraphWire, Json, NodeKind, NodeTypeInfo, PortSpec } from "./contract.ts";
 import { DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE, type FlowKind } from "./plan.ts";
+import { refProblems, refsIn, type RefSources } from "./refs.ts";
 import { isObject, parseDuration } from "./util.ts";
 
 interface FlowPorts {
@@ -212,7 +213,8 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
   /** A data wire's end at a node: does the type have that input, and does the value fit it? */
   const dataEnd = (to: N, port: string, fromType: string | undefined, said: string, wire: string): void => {
     if (!to.known) return;
-    const spec = to.type.inputs?.find((i) => i.name === port);
+    // A ref input ({{ node.port }} in a text value) is one of the node's inputs too.
+    const spec = to.type.inputs?.find((i) => i.name === port) ?? refInputOf(to.node, port);
     if (spec?.execution) warn(`${said} is a value, but ${to.id}.${port} starts the node: use an execution output`, { node: to.id, port, wire });
     else if (!spec && to.flow === "join") warn(`${said} is a value, and a Join takes only execution wires`, { node: to.id, port, wire });
     else if (!spec && declares(to.type.inputs, false)) warn(`${to.id} has no input called ${port}`, { node: to.id, port, wire });
@@ -374,6 +376,34 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
     if (depth > 0) err(`state field ${p.stateSets[0]} is set inside a For each (${p.id}): set it from a Collect`, { node: p.id });
   }
 
+  // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
+  const upstream = (from: N, to: N): boolean => {
+    const seenUp = new Set<N>([from]);
+    const todo = [from];
+    while (todo.length) {
+      for (const t of todo.pop()!.allExec) {
+        if (t.node === to) return true;
+        if (!seenUp.has(t.node)) seenUp.add(t.node), todo.push(t.node);
+      }
+    }
+    return false;
+  };
+  for (const p of nodes.values()) {
+    const sources: RefSources = {
+      wired: (to, from, port) => !!p.dataIn.get(to)?.some((w) => w.from === from && w.port === port),
+      field: (name) => fields.has(name),
+      before: (id) => {
+        const src = nodes.get(id);
+        return src && (src.kind === "value" || upstream(src, p));
+      },
+    };
+    for (const r of refProblems(p.node, sources)) err(r.message, { node: p.id, port: r.port });
+    // A ref with no wire into it is never filled in: the engine gives it nothing.
+    for (const ref of refsIn(p.node)) {
+      if (!p.dataIn.has(ref.name)) warn(`${p.id}: {{ ${ref.name} }} has no wire, so it fills in empty`, { node: p.id, port: ref.name });
+    }
+  }
+
   // ---- what compile lets through ----
   for (const p of nodes.values()) {
     if (p.kind === "value") {
@@ -391,6 +421,9 @@ export function checkGraph(graph: Graph, nodeType: (name: string) => NodeTypeInf
   return problems;
 }
 
+function refInputOf(node: GraphNode, port: string): PortSpec | undefined {
+  return Array.isArray(node.refInputs) ? node.refInputs.find((p) => p?.name === port) : undefined;
+}
 function sameChain(a: string[], b: string[]): boolean {
   return a.length === b.length && isPrefix(a, b);
 }

@@ -1,0 +1,70 @@
+// {{ node.port }} refs: what refsIn reads from a node's text, and syncRefInputs keeping ref inputs and their wires
+// in step with it.
+import { describe, expect, it } from "vitest";
+import { checkGraph, refsIn, syncRefInputs, testNodeTypes, type Graph, type GraphNode } from "../src/index.ts";
+
+const ev: GraphNode = { id: "ev", type: "test.event" };
+const graph = (b: Partial<GraphNode>, more: Partial<Graph> = {}): Graph => ({
+  version: "1",
+  nodes: [ev, { id: "a", type: "test.action" }, { id: "b", type: "test.action", ...b }],
+  wires: [
+    { from: { node: "ev", port: "then" }, to: { node: "a", port: "run" } },
+    { from: { node: "a", port: "then" }, to: { node: "b", port: "run" } },
+  ],
+  ...more,
+});
+const refWires = (g: Graph) => g.wires.filter((w) => w.to.port.includes("."));
+const b = (g: Graph) => g.nodes.find((n) => n.id === "b")!;
+
+describe("refsIn", () => {
+  it("reads node.port refs from text values, each once, and leaves a node's own {{ port }} alone", () => {
+    const node: GraphNode = { id: "b", type: "t", values: { text: "{{ a.out }} {{a.out}} {{ name }} {{ ev.who }}", n: 3, deep: { t: "{{ a.x }}" } } };
+    expect(refsIn(node).map((r) => r.name)).toEqual(["a.out", "ev.who"]);
+    expect(refsIn(node)[0]).toEqual({ name: "a.out", node: "a", port: "out" });
+  });
+});
+
+describe("syncRefInputs", () => {
+  it("gives a ref a ref input and a data wire from its source", () => {
+    const g = syncRefInputs(graph({ values: { text: "Moved {{ a.out }}", whole: "{{ ev.who }}" } }));
+    expect(b(g).refInputs).toEqual([{ name: "a.out" }, { name: "ev.who" }]);
+    expect(refWires(g)).toEqual([
+      { from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } },
+      { from: { node: "ev", port: "who" }, to: { node: "b", port: "ev.who" } },
+    ]);
+    expect(checkGraph(g, testNodeTypes())).toEqual([]);
+  });
+
+  it("takes them away when the text no longer has the ref, and keeps other wires", () => {
+    const g1 = syncRefInputs(graph({ values: { text: "{{ a.out }} {{ ev.who }}" } }));
+    const g2 = syncRefInputs({ ...g1, nodes: g1.nodes.map((n) => (n.id === "b" ? { ...n, values: { text: "{{ ev.who }}" } } : n)) });
+    expect(b(g2).refInputs).toEqual([{ name: "ev.who" }]);
+    expect(refWires(g2).map((w) => w.to.port)).toEqual(["ev.who"]);
+    expect(g2.wires.length).toBe(3);
+    const g3 = syncRefInputs({ ...g2, nodes: g2.nodes.map((n) => (n.id === "b" ? { ...n, values: { text: "plain" } } : n)) });
+    expect(b(g3).refInputs).toBeUndefined();
+    expect(refWires(g3)).toEqual([]);
+  });
+
+  it("gives the same graph back when nothing changes", () => {
+    const g = syncRefInputs(graph({ values: { text: "{{ a.out }}" } }));
+    expect(syncRefInputs(g)).toBe(g);
+    const plain = graph({ values: { text: "no refs" } });
+    expect(syncRefInputs(plain)).toBe(plain);
+  });
+
+  it("wires a state field, and leaves refs to itself or to nodes that aren't there for check to name", () => {
+    const g = syncRefInputs(graph({ values: { text: "{{ state.count }} {{ b.out }} {{ gone.out }} {{ state.nope }}" } }, { state: [{ name: "count", type: "number" }] }));
+    expect(b(g).refInputs).toEqual([{ name: "state.count" }]);
+    expect(refWires(g)).toEqual([{ from: { node: "state", port: "count" }, to: { node: "b", port: "state.count" } }]);
+    expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ b.out }} has no wire, so it fills in empty", "b: {{ gone.out }} has no wire, so it fills in empty", "b: {{ state.nope }} has no wire, so it fills in empty"]);
+  });
+
+  it("keeps a ref input's type and adds no second wire when one is there", () => {
+    const g0 = graph({ values: { text: "{{ a.out }}" }, refInputs: [{ name: "a.out", type: "object" }] });
+    const g = syncRefInputs({ ...g0, wires: [...g0.wires, { from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } }] });
+    expect(g).toBe(syncRefInputs(g));
+    expect(b(g).refInputs).toEqual([{ name: "a.out", type: "object" }]);
+    expect(refWires(g).length).toBe(1);
+  });
+});

@@ -371,6 +371,19 @@ describe("edits and undo", () => {
     g = patchWire(patchWire(g, 1, { default: 5 }), 1, { default: undefined });
     expect("default" in g.wires[1]!).toBe(false);
   });
+  it("a {{ node.port }} typed into text gets a ref input and its wire, shown on the node, until it's taken out", () => {
+    const ok = (g: Graph) => g.nodes.find((n) => n.id === "ok")!;
+    const refWire = (g: Graph) => g.wires.filter((w) => w.to.node === "ok" && w.to.port === "merged.author");
+    let g = setValue(demoGraph(), "ok", "question", "Post these notes, {{ merged.author }}?");
+    expect(ok(g).refInputs).toEqual([{ name: "merged.author" }]);
+    expect(refWire(g)).toEqual([{ from: { node: "merged", port: "author" }, to: { node: "ok", port: "merged.author" } }]);
+    expect(viewOf(g, true).nodes.find((n) => n.id === "ok")!.ins.find((p) => p.name === "merged.author")).toMatchObject({ wired: true });
+    expect(checkGraph(g, lookup).filter((p) => p.node === "ok")).toEqual(checkGraph(demoGraph(), lookup).filter((p) => p.node === "ok"));
+    g = setValue(g, "ok", "question", "Post these notes?");
+    expect("refInputs" in ok(g)).toBe(false);
+    expect(refWire(g)).toEqual([]);
+    expect(g.wires).toEqual(demoGraph().wires);
+  });
   it("reads a typed value as JSON when it is, else as text, and shows it back the same", () => {
     expect(["5", "true", "[1]", '{"a":1}', "hello", '"5"', ""].map((t) => parseValue(t))).toEqual([5, true, [1], { a: 1 }, "hello", "5", undefined]);
     expect(parseValue("5", "string")).toBe("5");
