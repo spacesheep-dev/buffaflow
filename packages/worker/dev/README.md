@@ -19,3 +19,17 @@ curl -s localhost:8787/v1/runs/$R/journal                   # the same entries a
 ```
 
 The journal matches the golden except for the run id and the times (`at`, `deadline`): this is the wall clock.
+
+## The runs UI on the engine
+
+`pnpm dev:ui` runs the same engine behind a different stand-in (`dev/ui/`): it serves the built UI (`ui/dist`, so
+`pnpm --filter @graph-engine/ui build` first) and proxies the UI's Connect calls to the engine, pinning ListRuns and
+StartRun to one scope as Spacesheep pins a page's runs to its space. Its `GraphSteps` answers from the UI's seed
+workflows (`ui/scripts/real`), as `graph-engine dev` does. No LibraryService here: Workflows, Node types, Settings and
+Start a run have nothing to show.
+
+```sh
+pnpm dev:ui                                               # http://localhost:8787 (add --port, --persist-to as needed)
+node ../ui/scripts/real/seed-worker.ts                    # the smoke tests' five runs
+node ../ui/scripts/smoke.ts --base http://localhost:8787
+```
