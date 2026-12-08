@@ -6,7 +6,7 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import focusCss from "../focus.css?inline";
 import styles from "../styles.css?inline";
-import { demoGraph, demoStates, demoTypes, gridGraph } from "./fixtures.ts";
+import { demoGraph, demoStates, demoTypes, gridGraph, longNamesGraph } from "./fixtures.ts";
 import { GraphCanvas, graphCss, putWorkflow, type GraphMode } from "./index.ts";
 
 const q = new URLSearchParams(location.search);
@@ -26,6 +26,7 @@ interface Loaded {
 function local(): Loaded {
   if (name === "big") return { graph: gridGraph(Number(q.get("n") ?? 500)), types: demoTypes };
   if (name === "demo") return { graph: demoGraph(q.get("placed") === "1"), types: demoTypes, states: demoStates };
+  if (name === "long") return { graph: longNamesGraph(), types: demoTypes, states: demoStates };
   const graph = file(name) as Graph | undefined;
   if (!graph) throw new Error(`no graph called ${name}`);
   const host = (file(`${name}.host`) ?? {}) as { nodeTypes?: Record<string, Partial<NodeTypeInfo>> };

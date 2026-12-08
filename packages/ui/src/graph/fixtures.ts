@@ -65,6 +65,21 @@ export function demoGraph(placed = false): Graph {
   return g;
 }
 
+/** The same graph with names people write (Spacesheep's catalog): some fit once their node grows, one is cut. */
+export function longNamesGraph(): Graph {
+  const g = demoGraph();
+  const names: Record<string, string> = {
+    merged: "A pull request is merged",
+    summary: "Summarise what changed",
+    review: "Comment on the pull request",
+    flag: "Send the digest to the team",
+    ok: "Ask the author whether the release notes can go to the whole team",
+    post: "Post the notes?",
+  };
+  g.nodes.forEach((node) => names[node.id] && (node.label = names[node.id]));
+  return g;
+}
+
 export const demoStates: Record<string, StepView["status"]> = {
   merged: "done", summary: "done", files: "done", review: "done", risky: "done", flag: "failed", notes: "done", draft: "done", ok: "waiting", post: "not_run", owner: "not_run",
 };

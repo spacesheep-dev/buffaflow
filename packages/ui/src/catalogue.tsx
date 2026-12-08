@@ -192,9 +192,8 @@ export function NodeTypesPage(p: PageProps & { types: Loaded<NodeTypeInfo[]> }) 
                       return (
                         <tr key={t.name}>
                           <td>
-                            <span class="mono" title={t.title}>
-                              {t.name}
-                            </span>
+                            {t.title && <span class="ty-tt">{t.title}</span>}
+                            <span class={t.title ? "mono ty-n" : "mono"}>{t.name}</span>
                             {t.version && <span class="ty-v mono"> v{t.version}</span>}
                           </td>
                           <td data-label="Kind">{t.kind}</td>

@@ -64,7 +64,7 @@ const opened = (page: Page) =>
     const r = document.querySelector(".gc")!.getBoundingClientRect();
     const label = document.querySelector(".gp span")!.getBoundingClientRect().height / 1.45; // line-height
     const e = (document.querySelector(".gn.k-event") ?? document.querySelector(".gn"))!.getBoundingClientRect();
-    const font = parseFloat(getComputedStyle(document.querySelector(".gp")!).fontSize) * (document.querySelector(".gn")!.getBoundingClientRect().width / 188);
+    const font = parseFloat(getComputedStyle(document.querySelector(".gp")!).fontSize) * (document.querySelector(".gn")!.getBoundingClientRect().width / (document.querySelector(".gn") as HTMLElement).offsetWidth);
     return { label, font: Math.round(font * 10) / 10, start: e.left >= r.left && e.right <= r.right && e.top >= r.top && e.bottom <= r.bottom, zoom: (document.querySelector(".gc-zoom .pct") as HTMLElement).innerText };
   });
 const graphNow = (page: Page) => page.evaluate(() => window.geDemo.graph);
@@ -116,6 +116,39 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await open(page, "graph=linear&mode=view&theme=light");
   const small = await opened(page);
   check("open: a small graph is not wrapped and not blown up past 115%", small.font >= 11 && small.font <= 12.5 * 1.15 + 0.1 && (await allInView(page)) && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn")].map((n) => (n as HTMLElement).style.top)).size)) <= 2, JSON.stringify(small));
+  // names people write: a node grows to fit its name up to 280 px, past that it's cut with the name on hover; its
+  // pins move with its edge, so every wire still ends on one
+  for (const mode of ["view", "edit"]) {
+    await open(page, `graph=long&mode=${mode}&theme=light`);
+    const long = await page.evaluate(() => {
+      const pins = [...document.querySelectorAll(".gp .pin")].map((p) => {
+        const b = p.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2] as const;
+      });
+      let off = 0;
+      for (const w of document.querySelectorAll<SVGPathElement>(".gc-world path.gw:not(.temp)")) {
+        const m = w.getScreenCTM()!;
+        for (const at of [0, w.getTotalLength()]) {
+          const p = w.getPointAtLength(at);
+          const x = m.a * p.x + m.c * p.y + m.e;
+          const y = m.b * p.x + m.d * p.y + m.f;
+          off = Math.max(off, Math.min(...pins.map(([px, py]) => Math.hypot(px - x, py - y))));
+        }
+      }
+      const nodes = Object.fromEntries(
+        [...document.querySelectorAll<HTMLElement>(".gn")].map((el) => {
+          const b = el.querySelector<HTMLElement>(".gn-h b")!;
+          return [el.dataset.node!, { w: el.offsetWidth, cut: b.scrollWidth > b.clientWidth + 1, hover: b.title, name: b.textContent }];
+        }),
+      );
+      return { off: Math.round(off * 10) / 10, nodes };
+    });
+    const n = long.nodes;
+    const fits = ["merged", "summary", "review", "flag"].filter((id) => !n[id]?.cut && n[id]!.w > 188 && n[id]!.w <= 280);
+    check(`long names (${mode}): a node grows to fit its name, short ones stay 188 px`, fits.length === 4 && n.files?.w === 188, JSON.stringify(Object.fromEntries(Object.entries(n).map(([k, v]) => [k, `${v.w}${v.cut ? " cut" : ""}`]))));
+    check(`long names (${mode}): past 280 px a name is cut, the whole of it on hover`, n.ok?.w === 280 && n.ok.cut && n.ok.hover === n.ok.name, JSON.stringify(n.ok));
+    check(`long names (${mode}): every wire ends on a pin`, long.off <= 2, `${long.off} px off at worst`);
+  }
   await open(page, "graph=demo&mode=view&theme=light");
   const t0 = await tf(page);
   await page.mouse.move(700, 250);

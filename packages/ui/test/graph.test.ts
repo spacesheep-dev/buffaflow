@@ -6,7 +6,7 @@ import { checkGraph, compile, testNodeTypes, type Graph } from "@buffaflow/core"
 import { addNode, canConnect, commit, connect, freePort, moveNodes, newId, parseValue, patchWire, redo, removeNode, renameNode, setValue, showValue, startHistory, undo, type End } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
-import { boxes, buildView, moveView, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
+import { boxes, buildView, moveView, NODE_W, NODE_W_MAX, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
 
 const root = fileURLToPath(new URL("../../../testdata/graphs/", import.meta.url));
 const names = readdirSync(root).filter((f) => f.endsWith(".json") && !f.endsWith(".host.json")).map((f) => f.slice(0, -5));
@@ -51,6 +51,27 @@ describe("the picture", () => {
     expect(n.ins.map((p) => [p.dx, p.dy])).toEqual([[0, 45], [0, 67], [0, 89]]);
     expect(n.outs.every((p) => p.dx === n.w)).toBe(true);
     expect(n.h).toBe(34 + 3 * 22 + 8);
+  });
+  it("grows a node to fit its name up to NODE_W_MAX, its outputs on the new edge, and names an untitled node by its type's title", () => {
+    const g: Graph = {
+      version: "1",
+      nodes: [
+        { id: "short", type: "test.action", label: "Go" },
+        { id: "mid", type: "test.action", label: "Comment on the issue" },
+        { id: "long", type: "test.action", label: "Send the digest of every merged pull request to the team's channel" },
+        { id: "titled", type: "test.action" },
+      ],
+      wires: [{ from: { node: "short", port: "then" }, to: { node: "long", port: "run" } }],
+    };
+    const t = typeLookup([{ ...testNodeTypes()("test.action")!, title: "When a pull request is merged and checked" }]);
+    const v = buildView(g, t, new Map(), false);
+    const w = (id: string) => v.byId.get(id)!.w;
+    expect(w("short")).toBe(NODE_W);
+    expect(w("mid")).toBeGreaterThan(NODE_W);
+    expect(w("mid")).toBeLessThan(NODE_W_MAX);
+    expect(w("long")).toBe(NODE_W_MAX);
+    expect(v.byId.get("titled")!.title).toBe("When a pull request is merged and checked");
+    for (const n of v.nodes) expect(n.outs.every((p) => p.dx === n.w), n.id).toBe(true);
   });
   it("offers a + only in edit mode: a Join's inputs, a Parallel's outputs, free values on types that list none", () => {
     const g: Graph = { version: "1", nodes: [{ id: "ev", type: "test.event" }, { id: "j", type: "flow.join" }, { id: "p", type: "flow.parallel" }, { id: "a", type: "test.action" }], wires: [] };
@@ -120,7 +141,8 @@ describe("auto-layout", () => {
   });
   it("wraps a graph too wide for its room onto rows, and leaves one that fits alone", () => {
     const g = demoGraph();
-    const b = boxes(g, lookup, false);
+    // every box the same width, so a row's columns line up with the next row's and can be counted by their x
+    const b = boxes(g, lookup, false).map((n) => ({ ...n, w: NODE_W }));
     const rows = (room?: { w: number; h: number }) => {
       const at = autoLayout(g, b, room);
       const xs = new Set([...at].filter(([id]) => id !== "state").map(([, p]) => p.x));

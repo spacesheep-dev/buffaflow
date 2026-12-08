@@ -323,7 +323,7 @@ function Palette({ types }: { types: NodeTypeInfo[] }) {
                   <li key={t.name}>
                     <button
                       type="button"
-                      class="ed-type"
+                      class={t.title ? "ed-type titled" : "ed-type"}
                       draggable
                       title={`${t.name}: drag onto the graph`}
                       onDragStart={(e) => {
@@ -331,10 +331,17 @@ function Palette({ types }: { types: NodeTypeInfo[] }) {
                         e.dataTransfer!.setData("text/plain", t.name);
                         e.dataTransfer!.effectAllowed = "copy";
                       }}
-                      onClick={() => setSaid(`Drag ${t.name} onto the graph to add it, or use + Node on the graph (N)`)}
+                      onClick={() => setSaid(`Drag ${t.title ?? t.name} onto the graph to add it, or use + Node on the graph (N)`)}
                     >
-                      {t.name}
                       <EffectMark t={t} />
+                      {t.title ? (
+                        <>
+                          <span class="ed-tt">{t.title}</span>
+                          <span class="ed-tn">{t.name}</span>
+                        </>
+                      ) : (
+                        t.name
+                      )}
                     </button>
                   </li>
                 ))}
