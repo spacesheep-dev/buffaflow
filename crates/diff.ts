@@ -1,5 +1,5 @@
 // The TS↔Rust differential runner: the same graph and inputs go to both cores, and the journals must be the same
-// bytes. `node crates/diff.ts [--cases 300] [--seed 1]` after `cargo build --release --example diff` (in crates/).
+// bytes. `node crates/diff.ts [--cases 300] [--seed 1] [--store sqlite]` after `cargo build --release --examples` (in crates/).
 //
 //   fixtures   every graph in testdata/graphs with its canned host: TS, Rust and the golden file
 //   variants   the same fixtures with their host file changed at random (answers, inputs, scripts)
@@ -170,10 +170,6 @@ for (let i = 0; i < CASES; i++) {
   const fx = fixtures[i % fixtures.length]!;
   const graph = i < fixtures.length ? fx.graph : (core.mutated(rand, fx.graph) as Graph);
   try {
-    // TS checkGraph reads FLOW_PORTS[type] without asking if the key is its own, so "constructor" passes as a flow type.
-    if (graph.nodes.some((n) => n.type in {})) throw new Error("a type named as an Object.prototype key");
-    // And a wire into a port named "__proto__" sets the input object's prototype in TS: the value is lost. Rust keeps it.
-    if (JSON.stringify(graph).includes('"__proto__"')) throw new Error("a __proto__ key");
     core.graphShape(graph);
   } catch {
     skip("broken");
@@ -199,7 +195,8 @@ for (let i = 0; i < CASES; i++) {
 
 // ---------- the Rust side, and the diff ----------
 
-const bin = `${root}crates/target/release/examples/diff`;
+// --store sqlite: the Rust half keeps its journals in SQLite (crates/buffaflow's store), each run in a database of its own.
+const bin = `${root}crates/target/release/examples/${process.argv[process.argv.indexOf("--store") + 1] === "sqlite" && process.argv.includes("--store") ? "diff-sqlite" : "diff"}`;
 const out = spawnSync(bin, { input: jobs.map((j) => JSON.stringify(j.job)).join("\n") + "\n", maxBuffer: 1 << 30, encoding: "utf8" });
 if (out.status !== 0) throw new Error(`${bin} failed: ${out.stderr || out.error}`);
 const answers = out.stdout.trimEnd().split("\n");

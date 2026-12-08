@@ -343,11 +343,31 @@ fn js_len(s: &str) -> usize {
     }
 }
 
-/// The TypeScript core's `roughChars`, to the letter (texts in UTF-16 units, a number as 1): what is a blob follows it.
+/// The characters JSON writes for a number (`String(v).length` in JS). A serde number is always finite.
+fn num_len(n: &serde_json::Number) -> usize {
+    let digits = |mut u: u64| {
+        let mut d = 1;
+        while u >= 10 {
+            u /= 10;
+            d += 1;
+        }
+        d
+    };
+    if let Some(u) = n.as_u64() {
+        digits(u)
+    } else if let Some(i) = n.as_i64() {
+        1 + digits(i.unsigned_abs())
+    } else {
+        n.as_f64().map_or(4, |f| js_num(f).len())
+    }
+}
+
+/// The TypeScript core's `roughChars`, to the letter (texts in UTF-16 units, a number as the characters JSON writes
+/// for it): what is a blob follows it.
 pub fn rough_chars(v: &Value, stop: usize) -> usize {
     match v {
         Value::Null | Value::Bool(_) => 4,
-        Value::Number(_) => 1,
+        Value::Number(n) => num_len(n),
         Value::String(s) => js_len(s) + 2,
         Value::Array(a) => {
             let mut n = 2;
@@ -374,8 +394,10 @@ pub fn rough_chars(v: &Value, stop: usize) -> usize {
 
 /// Is this value's JSON over `limit` bytes? (As the TypeScript core decides it.)
 pub fn json_over(v: &Value, limit: usize) -> bool {
+    // chars is a lower bound on bytes; 6 × chars an upper bound (a control character or half a surrogate pair is
+    // written as \u0001, 6 bytes for one character; any other character is at most 3 bytes of UTF-8).
     let chars = rough_chars(v, limit + 1);
-    chars > limit || (chars * 3 > limit && to_json(v).len() > limit)
+    chars > limit || (chars * 6 > limit && to_json(v).len() > limit)
 }
 
 /// `a < b` as JS compares texts: by UTF-16 code unit.
