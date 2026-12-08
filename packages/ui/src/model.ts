@@ -7,10 +7,10 @@ const S = 1000;
 const M = 60 * S;
 const H = 60 * M;
 const D = 24 * H;
-/** Joins a number to its unit, so "1 d 23 h" never leaves "h" alone on a line. */
+/** Joins a number to its unit, and a duration's two parts, so "1 d 23 h" stays on one line. */
 const NB = "\u00a0";
 
-/** "180 ms", "9.8 s" (each number joined to its unit by a non-breaking space), "60 s", "3 m 12 s", "2 h 4 m", "3 d 2 h". */
+/** "180 ms", "9.8 s" (non-breaking spaces throughout: one duration never wraps), "60 s", "3 m 12 s", "2 h 4 m", "3 d 2 h". */
 export function fmtDur(ms: number): string {
   ms = Math.max(0, Math.round(ms));
   if (ms < S) return `${ms}${NB}ms`;
@@ -20,7 +20,7 @@ export function fmtDur(ms: number): string {
   const two = (n: number, per: number, big: string, small: string) => {
     const a = Math.floor(n / per);
     const b = n % per;
-    return b ? `${a}${NB}${big} ${b}${NB}${small}` : `${a}${NB}${big}`;
+    return b ? `${a}${NB}${big}${NB}${b}${NB}${small}` : `${a}${NB}${big}`;
   };
   const secs = Math.round(ms / S);
   if (secs < 3600) return two(secs, 60, "m", "s");
@@ -35,7 +35,7 @@ export function fmtOffset(ms: number): string {
   if (ms < H) {
     const m = Math.floor(ms / M);
     const s = Math.round((ms % M) / S);
-    return s ? `${m}${NB}m ${s}` : `${m}${NB}m`;
+    return s ? `${m}${NB}m${NB}${s}` : `${m}${NB}m`;
   }
   return fmtDur(ms);
 }
