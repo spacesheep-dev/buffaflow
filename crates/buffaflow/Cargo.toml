@@ -13,3 +13,5 @@ path = "src/main.rs"
 buffaflow-core = { path = "../buffaflow-core" }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = { version = "0.10", default-features = false }
+# SQLite itself, compiled in (bundled): the binary needs no libsqlite3 where it runs. Pinned; Cargo.lock has the rest.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "cache"] }

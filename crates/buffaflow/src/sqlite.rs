@@ -1,42 +1,12 @@
 //! The engine's store and timer on one SQLite file: the same tables as packages/store-sqlite, so a runs file made
-//! by either CLI opens in the other. SQLite is the system's library, called through its C API (no crate).
+//! by either CLI opens in the other. SQLite is compiled in (rusqlite, bundled): the binary needs no library where it runs.
 use buffaflow_core::state::{permissive, replay};
 use buffaflow_core::*;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::rc::Rc;
-
-#[link(name = "sqlite3")]
-extern "C" {
-    fn sqlite3_open(path: *const c_char, db: *mut *mut c_void) -> c_int;
-    fn sqlite3_close(db: *mut c_void) -> c_int;
-    fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-    fn sqlite3_errmsg(db: *mut c_void) -> *const c_char;
-    fn sqlite3_changes(db: *mut c_void) -> c_int;
-    fn sqlite3_exec(db: *mut c_void, sql: *const c_char, cb: *const c_void, arg: *mut c_void, err: *mut *mut c_char) -> c_int;
-    fn sqlite3_prepare_v2(db: *mut c_void, sql: *const c_char, n: c_int, stmt: *mut *mut c_void, tail: *mut *const c_char) -> c_int;
-    fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-    fn sqlite3_reset(stmt: *mut c_void) -> c_int;
-    fn sqlite3_clear_bindings(stmt: *mut c_void) -> c_int;
-    fn sqlite3_step(stmt: *mut c_void) -> c_int;
-    fn sqlite3_bind_text(stmt: *mut c_void, i: c_int, text: *const c_char, n: c_int, free: isize) -> c_int;
-    fn sqlite3_bind_blob(stmt: *mut c_void, i: c_int, data: *const c_void, n: c_int, free: isize) -> c_int;
-    fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-    fn sqlite3_bind_double(stmt: *mut c_void, i: c_int, v: f64) -> c_int;
-    fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-    fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-    fn sqlite3_column_text(stmt: *mut c_void, i: c_int) -> *const u8;
-    fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-    fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-    fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-    fn sqlite3_column_double(stmt: *mut c_void, i: c_int) -> f64;
-}
-const ROW: c_int = 100;
-const DONE: c_int = 101;
-const NULL: c_int = 5;
 
 /// A value bound to a `?`.
 #[derive(Clone, Copy)]
@@ -46,6 +16,18 @@ pub enum P<'a> {
     I(i64),
     F(f64),
     N,
+}
+impl rusqlite::ToSql for P<'_> {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        use rusqlite::types::{ToSqlOutput, Value as V, ValueRef};
+        Ok(match *self {
+            P::T(t) => ToSqlOutput::Borrowed(ValueRef::Text(t.as_bytes())),
+            P::B(b) => ToSqlOutput::Borrowed(ValueRef::Blob(b)),
+            P::I(n) => ToSqlOutput::Owned(V::Integer(n)),
+            P::F(x) => ToSqlOutput::Owned(V::Real(x)),
+            P::N => ToSqlOutput::Owned(V::Null),
+        })
+    }
 }
 /// A time or a count: whole numbers are stored as integers, as node:sqlite stores a JS number.
 fn num(x: f64) -> P<'static> {
@@ -57,127 +39,66 @@ fn num(x: f64) -> P<'static> {
 }
 
 /// One row of a result, read by column.
-pub struct Row(*mut c_void);
-impl Row {
-    pub fn text(&self, i: c_int) -> &str {
-        // SAFETY: the statement is on a row; SQLite gives UTF-8 text of column_bytes bytes, valid until the next step.
-        unsafe {
-            let p = sqlite3_column_text(self.0, i);
-            if p.is_null() {
-                return "";
-            }
-            std::str::from_utf8(std::slice::from_raw_parts(p, sqlite3_column_bytes(self.0, i) as usize)).unwrap_or("")
+pub struct Row<'a>(&'a rusqlite::Row<'a>);
+impl Row<'_> {
+    fn at(&self, i: usize) -> rusqlite::types::ValueRef<'_> {
+        self.0.get_ref(i).unwrap_or(rusqlite::types::ValueRef::Null)
+    }
+    pub fn text(&self, i: usize) -> &str {
+        self.at(i).as_str().unwrap_or("")
+    }
+    pub fn blob(&self, i: usize) -> Vec<u8> {
+        self.at(i).as_bytes().map(<[u8]>::to_vec).unwrap_or_default()
+    }
+    pub fn int(&self, i: usize) -> i64 {
+        use rusqlite::types::ValueRef;
+        match self.at(i) {
+            ValueRef::Integer(n) => n,
+            ValueRef::Real(x) => x as i64,
+            _ => 0,
         }
     }
-    pub fn blob(&self, i: c_int) -> Vec<u8> {
-        // SAFETY: as text().
-        unsafe {
-            let p = sqlite3_column_blob(self.0, i);
-            if p.is_null() {
-                return Vec::new();
-            }
-            std::slice::from_raw_parts(p, sqlite3_column_bytes(self.0, i) as usize).to_vec()
+    pub fn float(&self, i: usize) -> f64 {
+        use rusqlite::types::ValueRef;
+        match self.at(i) {
+            ValueRef::Integer(n) => n as f64,
+            ValueRef::Real(x) => x,
+            _ => 0.0,
         }
     }
-    pub fn int(&self, i: c_int) -> i64 {
-        unsafe { sqlite3_column_int64(self.0, i) }
-    }
-    pub fn float(&self, i: c_int) -> f64 {
-        unsafe { sqlite3_column_double(self.0, i) }
-    }
-    pub fn is_null(&self, i: c_int) -> bool {
-        unsafe { sqlite3_column_type(self.0, i) == NULL }
+    pub fn is_null(&self, i: usize) -> bool {
+        matches!(self.at(i), rusqlite::types::ValueRef::Null)
     }
 }
 
 /// One connection, with its statements kept prepared by their SQL.
 pub struct Db {
-    raw: *mut c_void,
-    stmts: RefCell<HashMap<String, *mut c_void>>,
+    conn: rusqlite::Connection,
 }
-impl Drop for Db {
-    fn drop(&mut self) {
-        // SAFETY: every statement was prepared on this connection and is finalized once, before it closes.
-        unsafe {
-            for stmt in self.stmts.borrow().values() {
-                sqlite3_finalize(*stmt);
-            }
-            sqlite3_close(self.raw);
-        }
-    }
+fn failed(what: &str, e: rusqlite::Error) -> Error {
+    Error::Store(format!("sqlite: {what}: {e}"))
 }
 impl Db {
     pub fn open(path: &str) -> Result<Db> {
-        let c = CString::new(path).map_err(|_| Error::Store(format!("bad path {path}")))?;
-        let mut raw = std::ptr::null_mut();
-        // SAFETY: `c` is a C string and `raw` a place for the handle; a handle is returned even on failure.
-        let rc = unsafe { sqlite3_open(c.as_ptr(), &mut raw) };
-        let db = Db { raw, stmts: Default::default() };
-        if rc != 0 {
-            return Err(db.error(&format!("can't open {path}")));
-        }
-        unsafe { sqlite3_busy_timeout(db.raw, 10_000) };
-        Ok(db)
-    }
-    fn error(&self, what: &str) -> Error {
-        // SAFETY: errmsg is a C string owned by the connection.
-        let msg = unsafe { CStr::from_ptr(sqlite3_errmsg(self.raw)) }.to_string_lossy().into_owned();
-        Error::Store(format!("sqlite: {what}: {msg}"))
+        let conn = rusqlite::Connection::open(path).map_err(|e| failed(&format!("can't open {path}"), e))?;
+        conn.busy_timeout(std::time::Duration::from_secs(10)).map_err(|e| failed("busy_timeout", e))?;
+        conn.set_prepared_statement_cache_capacity(128);
+        Ok(Db { conn })
     }
     pub fn exec(&self, sql: &str) -> Result<()> {
-        let c = CString::new(sql).map_err(|_| Error::Store("sql with a NUL".into()))?;
-        // SAFETY: a C string, no callback.
-        match unsafe { sqlite3_exec(self.raw, c.as_ptr(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()) } {
-            0 => Ok(()),
-            _ => Err(self.error(sql.split_whitespace().take(3).collect::<Vec<_>>().join(" ").as_str())),
-        }
+        self.conn.execute_batch(sql).map_err(|e| failed(sql.split_whitespace().take(3).collect::<Vec<_>>().join(" ").as_str(), e))
     }
     /// Run one statement; `each` is called per row. Returns how many rows it changed.
     pub fn run(&self, sql: &str, params: &[P], each: &mut dyn FnMut(&Row) -> Result<()>) -> Result<i64> {
-        let known = self.stmts.borrow().get(sql).copied();
-        let stmt = match known {
-            Some(stmt) => stmt,
-            None => {
-                let mut stmt = std::ptr::null_mut();
-                // SAFETY: sql is valid for its length; the statement is kept until the connection drops.
-                if unsafe { sqlite3_prepare_v2(self.raw, sql.as_ptr() as *const c_char, sql.len() as c_int, &mut stmt, std::ptr::null_mut()) } != 0 {
-                    return Err(self.error(sql));
-                }
-                self.stmts.borrow_mut().insert(sql.to_string(), stmt);
-                stmt
-            }
-        };
-        // SAFETY: bound values outlive the steps below (free = 0, static for the call), and the statement is reset
-        // and its bindings cleared before this returns.
-        unsafe {
-            for (i, p) in params.iter().enumerate() {
-                let i = i as c_int + 1;
-                match *p {
-                    P::T(t) => sqlite3_bind_text(stmt, i, t.as_ptr() as *const c_char, t.len() as c_int, 0),
-                    P::B(b) => sqlite3_bind_blob(stmt, i, if b.is_empty() { b"\0".as_ptr() } else { b.as_ptr() } as *const c_void, b.len() as c_int, 0),
-                    P::I(n) => sqlite3_bind_int64(stmt, i, n),
-                    P::F(x) => sqlite3_bind_double(stmt, i, x),
-                    P::N => sqlite3_bind_null(stmt, i),
-                };
-            }
-            let mut out = Ok(());
-            let rc = loop {
-                match sqlite3_step(stmt) {
-                    ROW => {
-                        out = each(&Row(stmt));
-                        if out.is_err() {
-                            break DONE;
-                        }
-                    }
-                    rc => break rc,
-                }
-            };
-            let failed = (rc != DONE).then(|| self.error(sql));
-            sqlite3_reset(stmt);
-            sqlite3_clear_bindings(stmt);
-            out?;
-            failed.map_or(Ok(sqlite3_changes(self.raw) as i64), Err)
+        let mut stmt = self.conn.prepare_cached(sql).map_err(|e| failed(sql, e))?;
+        for (i, p) in params.iter().enumerate() {
+            stmt.raw_bind_parameter(i + 1, p).map_err(|e| failed(sql, e))?;
         }
+        let mut rows = stmt.raw_query();
+        while let Some(row) = rows.next().map_err(|e| failed(sql, e))? {
+            each(&Row(row))?;
+        }
+        Ok(self.conn.changes() as i64)
     }
     pub fn change(&self, sql: &str, params: &[P]) -> Result<i64> {
         self.run(sql, params, &mut |_| Ok(()))
