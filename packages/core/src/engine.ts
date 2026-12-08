@@ -1022,6 +1022,19 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
     return fe.items;
   }
 
+  /**
+   * How many items a For each has, started or not, for the run's view; undefined when its items aren't a list. The
+   * list itself isn't kept for this (a finished loop's can be big): only the count, read from its input once.
+   */
+  async function itemCountOf(run: RunId, fe: Step): Promise<number | undefined> {
+    if (fe.items) return fe.items.length;
+    if (fe.itemCount === undefined) {
+      const items = (await record(run, fe.input)).items;
+      fe.itemCount = Array.isArray(items) ? items.length : -1;
+    }
+    return fe.itemCount < 0 ? undefined : fe.itemCount;
+  }
+
   async function startIteration(ctx: Ctx, fe: Step, i: number, items: Json[]): Promise<void> {
     const { st } = ctx;
     const id = `${fe.id}[${i}]`;
@@ -1416,14 +1429,19 @@ export function createEngine(opts: EngineOptions & CoreOptions): Engine {
           if (!st) return undefined;
           const steps: StepView[] = [];
           const seen = new Set<string>();
-          for (const step of st.order) {
-            steps.push(stepView(st, step));
+          const add = async (step: Step): Promise<void> => {
+            const v = stepView(st, step);
+            // The For each itself, not its iterations ("each[3]"): how many items, the ones not started too.
+            if (step.plan.flow === "for_each" && !step.iter && step.input !== undefined) {
+              const items = await itemCountOf(run, step);
+              if (items !== undefined) v.items = items;
+            }
+            steps.push(v);
             seen.add(step.plan.id);
-          }
+          };
+          for (const step of st.order) await add(step);
           for (const step of st.steps.values()) {
-            if (step.firstSeq !== undefined) continue;
-            steps.push(stepView(st, step));
-            seen.add(step.plan.id);
+            if (step.firstSeq === undefined) await add(step);
           }
           for (const p of st.plan.nodes.values()) {
             if (!seen.has(p.id)) steps.push({ step: p.id, node: p.id, status: "not_run", attempts: 0 });
@@ -1639,4 +1657,67 @@ export function routeMatches(value: Json | undefined, when: Record<string, Json>
     if (!ok) return false;
   }
   return true;
+}
+
+/**
+ * A watch with something to do first (check the run exists, count the reader), for whoever wraps watchRun. Not an
+ * async generator around it: a generator waiting on the watch's next() queues a return() behind that next(), so a
+ * reader that leaves a quiet run would never reach the watch, and its place would be held for good. Here return()
+ * goes straight to the watch. `before` may answer a function to call once when the watch is over, however it ends.
+ */
+export function watchAfter<T>(before: () => Promise<void | (() => void)>, open: () => AsyncIterable<T>): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator]() {
+      let inner: AsyncIterator<T> | undefined;
+      let release: void | (() => void);
+      let opening: Promise<void> | undefined;
+      let left = false;
+      const over = (): void => {
+        const r = release;
+        release = undefined;
+        r?.();
+      };
+      const start = async (): Promise<void> => {
+        release = await before();
+        if (!left) inner = open()[Symbol.asyncIterator]();
+      };
+      const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
+      const leave = async (): Promise<void> => {
+        left = true;
+        try {
+          await opening;
+        } catch {
+          // before() failed: the next() that started it has the error
+        }
+        try {
+          await inner?.return?.();
+        } finally {
+          over();
+        }
+      };
+      return {
+        async next(): Promise<IteratorResult<T, undefined>> {
+          try {
+            await (opening ??= start());
+            if (!inner) return over(), done;
+            const r = await inner.next();
+            if (!r.done) return r;
+            over();
+            return done;
+          } catch (err) {
+            over();
+            throw err;
+          }
+        },
+        async return(): Promise<IteratorResult<T, undefined>> {
+          await leave();
+          return done;
+        },
+        async throw(err?: unknown): Promise<IteratorResult<T, undefined>> {
+          await leave();
+          throw err;
+        },
+      };
+    },
+  };
 }

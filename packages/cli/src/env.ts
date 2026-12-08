@@ -1,7 +1,7 @@
 // The engine, wired for a laptop: a SQLite file (or memory), the CLI's hosts, a real clock.
 import { existsSync } from "node:fs";
 import type { Clock, EngineOptions, Ids, JournalEntry, RunId, Telemetry, Timer } from "@graph-engine/core";
-import { createEngine, type Engine } from "@graph-engine/core";
+import { createEngine, watchAfter, type Engine } from "@graph-engine/core";
 import { openSqlite } from "@graph-engine/store-sqlite";
 import { RoutingHost, sqliteRunHosts, type RunHosts } from "./hosts.ts";
 import { LocalTimer } from "./timer.ts";
@@ -125,10 +125,8 @@ export async function openEnv(opts: EnvOptions): Promise<Env> {
     },
     retryStep: async (run, step, actor) => (await learn(run), core.retryStep(run, step, actor)),
     resetToNode: async (run, node, actor) => (await learn(run), core.resetToNode(run, node, actor)),
-    async *watchRun(run, after) {
-      await learn(run);
-      yield* core.watchRun(run, after);
-    },
+    // Not a generator around it: a reader that leaves a quiet run must reach the engine's watch (watchAfter).
+    watchRun: (run, after) => watchAfter(() => learn(run), () => core.watchRun(run, after)),
   };
 
   const env: Env = {

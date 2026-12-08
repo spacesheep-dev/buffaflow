@@ -1,6 +1,6 @@
 // watchRun and readers that leave: a reader gone from a quiet run must not keep its place among the run's watchers.
 import { describe, expect, it } from "vitest";
-import { createEngine, createMemoryBackend, testNodeTypes, type FakeClock, type Graph, type JournalEntry, type StepRequest, type StepResult } from "../src/index.ts";
+import { createEngine, createMemoryBackend, testNodeTypes, watchAfter, type FakeClock, type Graph, type JournalEntry, type StepRequest, type StepResult } from "../src/index.ts";
 
 const graph = {
   version: "1",
@@ -71,5 +71,55 @@ describe("watchRun", () => {
     await engine.signal(runs[0]!, { id: "s1", name: "go" });
     await engine.settled();
     expect((await engine.getRun(runs[0]!))!.index.status).toBe("done");
+  });
+});
+
+describe("watchAfter: a watch with something to do first", () => {
+  it("a reader that leaves a quiet run reaches the engine's watch, and what `before` took is given back once", async () => {
+    const { engine } = setup(8);
+    const { run } = await engine.start({ scope: "s", graph });
+    await engine.settled();
+    let open = 0;
+    let released = 0;
+    for (let i = 0; i < 50; i++) {
+      const it = watchAfter(async () => (open++, () => void released++), () => engine.watchRun(run))[Symbol.asyncIterator]();
+      const parked = (async () => {
+        for (;;) if ((await it.next()).done) return;
+      })();
+      await new Promise((r) => setTimeout(r, 2)); // read to the end, and waiting for more
+      expect(await soon(it.return!())).toEqual({ done: true, value: undefined });
+      expect(await soon(parked)).toBeUndefined();
+    }
+    expect([open, released]).toEqual([50, 50]);
+  });
+
+  it("gives the watch's entries, ends with it, and passes on an error from `before` without opening the watch", async () => {
+    const { engine } = setup();
+    const { run } = await engine.start({ scope: "s", graph });
+    await engine.settled();
+    let released = 0;
+    const types: string[] = [];
+    const reading = (async () => {
+      for await (const e of watchAfter(async () => () => void released++, () => engine.watchRun(run))) types.push(e.type);
+    })();
+    await engine.signal(run, { id: "s1", name: "go" });
+    expect(await soon(reading)).toBeUndefined();
+    expect([types[0], types.at(-1), released]).toEqual(["run_started", "run_ended", 1]);
+
+    let opened = false;
+    const refused = watchAfter<JournalEntry>(async () => {
+      throw new Error("no such run");
+    }, () => ((opened = true), engine.watchRun(run)))[Symbol.asyncIterator]();
+    await expect(refused.next()).rejects.toThrow("no such run");
+    expect(await refused.return!()).toEqual({ done: true, value: undefined });
+    expect(opened).toBe(false);
+
+    // Left before `before` was done: the watch is never opened, and what it took is given back.
+    let late = 0;
+    const early = watchAfter<JournalEntry>(async () => (await new Promise((r) => setTimeout(r, 10)), () => void late++), () => ((opened = true), engine.watchRun(run)))[Symbol.asyncIterator]();
+    const first = early.next();
+    expect(await early.return!()).toEqual({ done: true, value: undefined });
+    expect(await first).toEqual({ done: true, value: undefined });
+    expect([opened, late]).toEqual([false, 1]);
   });
 });

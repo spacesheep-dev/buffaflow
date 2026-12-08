@@ -112,7 +112,29 @@ describe.skipIf(!hasEngine)("a run end to end", () => {
         throw new Error(`run never got to ${status}`);
       };
       await waitFor("waiting");
-      await post(`/v1/runs/${run}/signal`, { name: "answer", payload: { step: "approve", ok: true } });
+      // Live views that leave the waiting run, more of them than a run may have open at once (32), over Connect and
+      // as Server-Sent Events: each frees its place, so the next one still opens.
+      const watchConnect = async (): Promise<number> => {
+        const stop = new AbortController();
+        const res = await fetch(dev.url + "/graphengine.v1.EngineService/WatchRun", {
+          method: "POST", headers: { "content-type": "application/connect+json", "connect-protocol-version": "1" }, signal: stop.signal,
+          // One enveloped message: flags 0, the length, then the JSON.
+          body: Buffer.concat([Buffer.from([0, 0, 0, 0, Buffer.byteLength(JSON.stringify({ run }))]), Buffer.from(JSON.stringify({ run }))]),
+        });
+        const text = Buffer.from((await res.body!.getReader().read()).value!).toString();
+        stop.abort();
+        return text.includes("resource_exhausted") ? 429 : res.status;
+      };
+      const watchSse = async (): Promise<number> => {
+        const stop = new AbortController();
+        const res = await fetch(`${dev.url}/v1/runs/${run}/watch`, { signal: stop.signal });
+        await res.body!.getReader().read();
+        stop.abort();
+        return res.status;
+      };
+      for (let i = 0; i < 40; i++) expect([i, await watchConnect()]).toEqual([i, 200]);
+      for (let i = 0; i < 40; i++) expect([i, await watchSse()]).toEqual([i, 200]);
+      await post(`/v1/runs/${run}/signal`, { id: "sig_cli_1", name: "answer", payload: { step: "approve", ok: true } });
       // send fails once and retries a second later: the dev timer loop wakes it.
       const done = await waitFor("done");
       expect(done.steps.find((s: { step: string }) => s.step === "send")).toMatchObject({ status: "done", attempts: 2 });

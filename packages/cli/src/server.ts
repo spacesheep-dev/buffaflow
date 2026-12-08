@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import {
   BODY_MAX, HTTP_PREFIX, TooLargeError, TooManyWatchersError, WATCHERS_PER_RUN_MAX, cancelBody, checkGraph, errorAnswer, graphShape, parseBody, pathParts, resetBody,
-  retryBody, signalBody, startRequest, traceContext, wholeNumber,
+  retryBody, signalRequest, startRequest, traceContext, wholeNumber,
   type EngineApi, type Graph, type GraphProblem, type ListRunsQuery, type NodeTypeInfo, type RunStatus, type SettingsView, type Signal, type WorkflowSummary,
 } from "@graph-engine/core";
 import type { ConnectRouter } from "@connectrpc/connect";
@@ -13,7 +13,6 @@ import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { isConnectPath } from "@graph-engine/connect";
 import { libraryRoutes } from "./connect.ts";
 import { devEngineRoutes } from "./engine-connect.ts";
-import { newSignalId } from "./util.ts";
 import { WORKFLOW_ID, type WorkflowFolder } from "./workflows.ts";
 
 export interface ServeOptions {
@@ -233,9 +232,9 @@ async function api(opts: ServeOptions, serving: Serving, req: IncomingMessage, r
     }
     case "POST /runs/:run/signal": {
       // The body first: a body that is too big or malformed is refused before the run is looked at.
-      const body = signalBody(await readBody(req, BODY_MAX.signal));
+      // The sender's id is required, as on the Worker and over Connect: it is what makes a resend safe.
+      const signal: Signal = signalRequest(await readBody(req, BODY_MAX.signal));
       await changing(opts, run);
-      const signal: Signal = { ...body, id: body.id ?? newSignalId() };
       await engine.signal(run, signal);
       return sendJson(res, 200, { ok: true, id: signal.id });
     }

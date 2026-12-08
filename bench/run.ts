@@ -115,6 +115,24 @@ async function journal(r: Rig, run: RunId): Promise<JournalEntry[]> {
 const stepsDone = (j: JournalEntry[]) => j.filter((e) => e.type === "step_done").length;
 const utf8 = (s: string) => Buffer.byteLength(s, "utf8");
 
+/**
+ * The heap once it has stopped shrinking: a few turns of the loop and GCs, until two in a row free nothing. One GC
+ * straight after a rep isn't enough: what the rep before held (its closed store, about 3 MB) is sometimes still
+ * reachable then, and freed in the middle of the next measurement, which then reads as no growth at all.
+ */
+async function quietHeap(): Promise<number> {
+  let last = Infinity;
+  for (let i = 0, quiet = 0; i < 50 && quiet < 2; i++) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    gc();
+    gc();
+    const h = process.memoryUsage().heapUsed;
+    quiet = last - h < 16 * 1024 ? quiet + 1 : 0;
+    last = h;
+  }
+  return last;
+}
+
 // ---------- statistics ----------
 
 interface Stat {
@@ -268,10 +286,7 @@ async function waiting(rows: Row[], createEngine: CreateEngine, t: Target, reps:
     // One run first, so the engine's and store's one-off costs aren't counted per run.
     const first = await runToEnd(r, graph);
     expectStatus(first.row, "waiting", "waiting run");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    gc();
-    gc();
-    const h0 = process.memoryUsage().heapUsed;
+    const h0 = await quietHeap();
     const d0 = env.diskBytes();
     const runs: RunId[] = [];
     for (let k = 0; k < SIZE.waitingRuns; k++) {
@@ -280,11 +295,7 @@ async function waiting(rows: Row[], createEngine: CreateEngine, t: Target, reps:
       runs.push(run);
     }
     // Let the tick end first: a store may hold its last index rows and lock leases until then.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    gc();
-    gc();
-    heap.push((process.memoryUsage().heapUsed - h0) / SIZE.waitingRuns);
+    heap.push(((await quietHeap()) - h0) / SIZE.waitingRuns);
     const d1 = env.diskBytes();
     if (d0 !== undefined && d1 !== undefined) disk.push((d1 - d0) / SIZE.waitingRuns);
     let bytes = 0;

@@ -147,6 +147,7 @@ describe("shapes", () => {
       [`/v1/runs/${run}/signal`, {}, "name: is required"],
       [`/v1/runs/${run}/signal`, { name: 5 }, "name: must be a string, and not empty"],
       [`/v1/runs/${run}/signal`, { name: "go", id: {} }, "id: must be a string, and not empty"],
+      [`/v1/runs/${run}/signal`, { name: "go" }, "id: is required"],
       [`/v1/runs/${run}/cancel`, { reason: 5 }, "reason: must be a string"],
       [`/v1/runs/${run}/retry`, {}, "step: is required"],
       [`/v1/runs/${run}/retry`, { step: 5 }, "step: must be a string, and not empty"],

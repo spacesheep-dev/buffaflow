@@ -80,7 +80,10 @@ message CancelJobRequest {
 
 message CancelJobResponse {}
 
-message ListNodeTypesRequest {}
+message ListNodeTypesRequest {
+  // Only these types; a name the host doesn't have is left out of the answer. Empty: every type.
+  repeated string names = 1;
+}
 
 message ListNodeTypesResponse {
   // Flow types are built into the engine and not listed here.

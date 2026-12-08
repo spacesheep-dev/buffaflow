@@ -33,6 +33,7 @@ export class Ledger extends DurableObject {
       CREATE TABLE IF NOT EXISTS effects (key TEXT PRIMARY KEY, n INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS gates (key TEXT PRIMARY KEY, open INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS cancels (key TEXT PRIMARY KEY, job TEXT);
+      CREATE TABLE IF NOT EXISTS type_asks (n INTEGER PRIMARY KEY AUTOINCREMENT, names TEXT NOT NULL);
     `);
   }
   call(c: Call): void {
@@ -69,6 +70,13 @@ export class Ledger extends DurableObject {
   cancelled(key: string, job: string): void {
     this.sql.exec("INSERT OR REPLACE INTO cancels (key, job) VALUES (?, ?)", key, job);
   }
+  /** The names one ListNodeTypes asked for (none: every type). */
+  typesAsked(names: string[]): void {
+    this.sql.exec("INSERT INTO type_asks (names) VALUES (?)", JSON.stringify(names));
+  }
+  typeAsks(): string[][] {
+    return this.sql.exec<{ names: string }>("SELECT names FROM type_asks ORDER BY n").toArray().map((r) => JSON.parse(r.names) as string[]);
+  }
   cancels(): string[] {
     return this.sql.exec<{ key: string }>("SELECT key FROM cancels").toArray().map((r) => r.key);
   }
@@ -97,14 +105,20 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
   private ledger() {
     return this.env.LEDGER.getByName("ledger") as unknown as {
       call(c: Call): Promise<void>; effect(k: string): Promise<number>; isOpen(k: string): Promise<boolean>;
-      cancelled(k: string, j: string): Promise<void>;
+      cancelled(k: string, j: string): Promise<void>; typesAsked(names: string[]): Promise<void>;
     };
   }
 
   /** The same host as HostService over Connect (host.proto), for an engine set to HOST_PROTOCOL = "connect". */
   override async fetch(req: Request): Promise<Response> {
-    const res = fetchHandler(hostRoutes({ runStep: (r) => this.run(r), cancelJob: (r) => this.cancelJob(r), nodeTypes: () => Object.values(FAKE_TYPES) }))(req);
+    const res = fetchHandler(hostRoutes({ runStep: (r) => this.run(r), cancelJob: (r) => this.cancelJob(r), nodeTypes: (names) => this.listed(names) }))(req);
     return res ?? new Response("not found", { status: 404 });
+  }
+
+  /** ListNodeTypes: the names asked for go in the ledger; no names lists every type. */
+  private async listed(names: string[]): Promise<NodeTypeInfo[]> {
+    await this.ledger().typesAsked(names);
+    return names.length === 0 ? Object.values(FAKE_TYPES) : this.nodeTypes(names);
   }
 
   async nodeTypes(names: string[]): Promise<NodeTypeInfo[]> {

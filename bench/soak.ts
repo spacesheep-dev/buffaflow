@@ -1,7 +1,7 @@
 // Memory under load, behind the dev server: parked runs touched at random through its HTTP API, with the engine's
 // cache of runs (maxCachedRuns) evicting all the while. The heap after a GC should stay flat. See soak-lib.ts.
 //
-//   node --expose-gc bench/soak.ts [--store sqlite] [--minutes 10] [--runs 2000] [--cached 256] [--rate 400] [--no-write]
+//   node --expose-gc bench/soak.ts [--store sqlite] [--api connect] [--minutes 10] [--runs 2000] [--cached 256] [--rate 400] [--no-write]
 //
 // --store sqlite: the journals are in a SQLite file (a temp folder, removed afterwards), with its own lock and timer.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,7 +12,7 @@ import { createEngine, createMemoryBackend, testNodeTypes, type Engine, type Fak
 import { createApiServer } from "../packages/cli/src/server.ts";
 import { newRunId } from "../packages/cli/src/util.ts";
 import { openSqlite } from "../packages/store-sqlite/src/index.ts";
-import { arg, failed, soak, writeReport } from "./soak-lib.ts";
+import { arg, failed, longRun, soak, writeReport } from "./soak-lib.ts";
 
 const MINUTES = arg("minutes", 10);
 const RUNS = arg("runs", 2000);
@@ -21,6 +21,7 @@ const CACHED = arg("cached", 256);
 const RATE = arg("rate", 400);
 const WRITE = !process.argv.includes("--no-write");
 const STORE = process.argv[process.argv.indexOf("--store") + 1] === "sqlite" && process.argv.includes("--store") ? "sqlite" : "memory";
+const CONNECT = process.argv[process.argv.indexOf("--api") + 1] === "connect" && process.argv.includes("--api");
 const gc = (globalThis as { gc?: () => void }).gc;
 if (!gc) throw new Error("run with: node --expose-gc bench/soak.ts");
 
@@ -71,12 +72,18 @@ await engine.settled();
 const waiting = (await engine.listRuns({ scope: "soak", status: ["waiting"], limit: 1 })).runs.length;
 if (waiting !== 1) throw new Error("the runs didn't park");
 
+const start = async (): Promise<string> => ((await (await post("/v1/runs", JSON.stringify({ graph, input: { n: -1 } }))).json()) as { run: string }).run;
+const slow = CONNECT ? { ...(await longRun(base, start)), readers: 4, delayMs: 2 } : undefined;
+await engine.settled();
+
+const api = CONNECT ? "EngineService over Connect" : "HTTP API";
 const result = await soak({
-  target: STORE,
+  target: CONNECT ? `${STORE}-connect` : STORE,
+  ...(CONNECT ? { api: "connect" as const, slow } : {}),
   what:
     STORE === "sqlite"
-      ? `The dev server's HTTP API over the SQLite store (a file, WAL, its lock and timer); the engine keeps ${CACHED} runs in memory and replays the rest from the file when touched.`
-      : `The dev server's HTTP API over the memory store; the engine keeps ${CACHED} runs in memory and replays the rest when touched.`,
+      ? `The dev server's ${api} over the SQLite store (a file, WAL, its lock and timer); the engine keeps ${CACHED} runs in memory and replays the rest from the file when touched.`
+      : `The dev server's ${api} over the memory store; the engine keeps ${CACHED} runs in memory and replays the rest when touched.`,
   notes:
     STORE === "sqlite"
       ? ["Heap is Node's heap after two forced GCs. SQLite's own memory (a 32 MB page cache, the WAL's index) is outside that heap and shows in RSS."]

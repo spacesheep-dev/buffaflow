@@ -1,5 +1,5 @@
 // EngineService over Connect on the dev server: the same engine and the same guards as the /v1 JSON routes.
-import { TooManyWatchersError, WATCHERS_PER_RUN_MAX, EngineError, type EngineApi, type JournalEntry } from "@graph-engine/core";
+import { TooManyWatchersError, WATCHERS_PER_RUN_MAX, EngineError, watchAfter, type EngineApi, type JournalEntry } from "@graph-engine/core";
 import { engineRoutes, type EngineCalls } from "@graph-engine/connect";
 import type { ConnectRouter } from "@connectrpc/connect";
 import type { ServeOptions } from "./server.ts";
@@ -28,20 +28,24 @@ export function devEngineRoutes(opts: ServeOptions, watching: Map<string, number
     getRun: (run) => engine.getRun(run),
     listRunEvents: async (run, afterSeq, limit) => (await mustExist(run), engine.listRunEvents(run, afterSeq, limit)),
     getPayload: async (run, seq) => (await mustExist(run), engine.getPayload(run, seq)),
-    async *watchRun(run, afterSeq): AsyncGenerator<JournalEntry> {
-      await mustExist(run);
-      // Counted with the JSON route's live views: one limit a run, whichever way they came.
-      const open = watching.get(run) ?? 0;
-      if (open >= WATCHERS_PER_RUN_MAX) throw new TooManyWatchersError(run);
-      watching.set(run, open + 1);
-      try {
-        yield* engine.watchRun(run, afterSeq);
-      } finally {
-        const left = (watching.get(run) ?? 1) - 1;
-        if (left > 0) watching.set(run, left);
-        else watching.delete(run);
-      }
-    },
+    // Not a generator around the engine's watch: a reader that leaves a quiet run must reach it, or its place here
+    // and among the run's watchers is held for good (watchAfter).
+    watchRun: (run, afterSeq) =>
+      watchAfter<JournalEntry>(
+        async () => {
+          await mustExist(run);
+          // Counted with the JSON route's live views: one limit a run, whichever way they came.
+          const open = watching.get(run) ?? 0;
+          if (open >= WATCHERS_PER_RUN_MAX) throw new TooManyWatchersError(run);
+          watching.set(run, open + 1);
+          return () => {
+            const left = (watching.get(run) ?? 1) - 1;
+            if (left > 0) watching.set(run, left);
+            else watching.delete(run);
+          };
+        },
+        () => engine.watchRun(run, afterSeq),
+      ),
     async *exportJournalPages(run): AsyncGenerator<string> {
       await mustExist(run);
       yield* engine.exportJournalPages(run);

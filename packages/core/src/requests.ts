@@ -123,7 +123,7 @@ export function startRequest(body: unknown, defaultScope?: string): StartRequest
   return req;
 }
 
-/** POST /runs/:run/signal. `id` may be left out where the host makes one up (the dev server). */
+/** A signal's fields, each checked. Every route needs the id too: signalRequest. */
 export function signalBody(body: Record<string, unknown>): { id?: string; name: string; payload?: Json } {
   const out: { id?: string; name: string; payload?: Json } = { name: name(body.name === undefined ? missing("name") : body.name, "name") };
   if (body.id !== undefined) out.id = name(body.id, "id");

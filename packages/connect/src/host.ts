@@ -5,10 +5,13 @@ import { nodeTypeFromProto, nodeTypeToProto, stepRequestFromProto, stepRequestTo
 import { CancelJobResponseSchema, HostService, ListNodeTypesResponseSchema } from "@graph-engine/proto";
 import { connectError } from "./errors.ts";
 
-/** A Host over Connect. Its registry is asked for with loadNodeTypes(); nodeType() answers from the last answer. */
+/** A Host over Connect. Its registry is asked for with loadNodeTypes(); nodeType() answers from what it has learnt. */
 export interface ConnectHost extends Required<Host> {
-  /** ListNodeTypes: every type the host has. Call it before the engine walks a graph, and again to see new types. */
-  loadNodeTypes(): Promise<NodeTypeInfo[]>;
+  /**
+   * ListNodeTypes: the named types (a graph's), or every type the host has when no names are given. Call it before
+   * the engine walks a graph, and again to see new types. With names, the types learnt before are kept.
+   */
+  loadNodeTypes(names?: string[]): Promise<NodeTypeInfo[]>;
 }
 
 /**
@@ -31,9 +34,9 @@ export function connectHost(transport: Transport): ConnectHost {
       await client.cancelJob(req);
     },
     nodeType: (name) => types.get(name),
-    async loadNodeTypes() {
-      const list = (await client.listNodeTypes({})).types.map(nodeTypeFromProto);
-      types.clear();
+    async loadNodeTypes(names = []) {
+      const list = (await client.listNodeTypes({ names })).types.map(nodeTypeFromProto);
+      if (names.length === 0) types.clear();
       for (const t of list) types.set(t.name, t);
       return list;
     },
@@ -44,7 +47,8 @@ export function connectHost(transport: Transport): ConnectHost {
 export interface HostCalls {
   runStep(req: StepRequest): Promise<StepResult>;
   cancelJob?(req: { run: string; step: string; job: string; key: string }): Promise<void>;
-  nodeTypes(): NodeTypeInfo[] | Promise<NodeTypeInfo[]>;
+  /** The named types, or all of them for no names. Names it doesn't answer for are left out; extra types are dropped. */
+  nodeTypes(names: string[]): NodeTypeInfo[] | Promise<NodeTypeInfo[]>;
 }
 
 /** HostService's routes for a ConnectRouter. */
@@ -62,6 +66,10 @@ export function hostRoutes(host: HostCalls): (router: ConnectRouter) => void {
       await host.cancelJob?.({ run: req.run, step: req.step, job: req.job, key: req.key });
       return create(CancelJobResponseSchema);
     }));
-    router.rpc(HostService.method.listNodeTypes, call(async () => create(ListNodeTypesResponseSchema, { types: (await host.nodeTypes()).map(nodeTypeToProto) })));
+    router.rpc(HostService.method.listNodeTypes, call(async (req) => {
+      const types = await host.nodeTypes(req.names);
+      const asked = req.names.length > 0 ? new Set(req.names) : undefined;
+      return create(ListNodeTypesResponseSchema, { types: (asked ? types.filter((t) => asked.has(t.name)) : types).map(nodeTypeToProto) });
+    }));
   };
 }

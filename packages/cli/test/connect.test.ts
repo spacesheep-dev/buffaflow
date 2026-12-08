@@ -141,6 +141,25 @@ for (const format of ["binary", "json"] as const) {
       expect(tail).toEqual([seen.length - 1, seen.length]);
     });
 
+    it("a WatchRun reader that leaves a waiting run frees its place: more leave than a run may have open", async () => {
+      const c = client();
+      const { run } = await c.startRun(startToProto({ scope, graph: asking }));
+      await untilStatus(run, ["waiting"]);
+      for (let i = 0; i < 40; i++) {
+        const abort = new AbortController();
+        let entries = 0;
+        try {
+          for await (const m of c.watchRun({ run }, { signal: abort.signal })) {
+            if (m.entry && ++entries === 3) abort.abort(); // run_started, the event, the step waiting: then nothing, and the reader goes
+          }
+        } catch (err) {
+          expect([i, ConnectError.from(err).code]).toEqual([i, Code.Canceled]);
+        }
+        expect(entries).toBe(3);
+      }
+      await c.cancelRun({ run, reason: "done watching" });
+    });
+
     it("CancelRun, WakeRun, RetryStep and ResetToNode", async () => {
       const c = client();
       const { run } = await c.startRun(startToProto({ scope, graph: asking }));
