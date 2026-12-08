@@ -3,6 +3,8 @@
 #   BUFFAFLOW_CLOUDFLARE=<token> bench/cloud.sh        (from packages/worker; or through `pointman secrets run`)
 #   bench/cloud.sh split        only step 3 (no cold reps), then again with the limiter off: where a For each's time goes
 #   REPS=<n>                    For each reps per engine in step 3, each half (default 3)
+#   POLL=status                 the For each reps ask for the run's status alone every 50 ms and read the whole view
+#                               once at the end (default view: the whole view every 50 ms, as a runs page would)
 #   LIMITS=default              each cold rep also with the Worker's own LIMITS (wrangler.toml: "*" counted per minute,
 #                               so every step asks the limiter), first, then with the bench's; its rows are added
 #   CLOUDFLARE_ACCOUNT_ID=<id>  only needed when the token sees more than one account.
@@ -37,6 +39,8 @@ case "${LIMITS:-}" in
   default) [ -n "$DEFAULT_LIMITS" ] || { echo "No LIMITS in wrangler.toml"; exit 1; }; COLD_LIMITS="default on" ;;  # on last: step 3 runs on it
   *) echo "LIMITS must be default or unset: $LIMITS"; exit 1 ;;
 esac
+POLL="${POLL:-view}"
+[ "$POLL" = view ] || [ "$POLL" = status ] || { echo "POLL must be view or status: $POLL"; exit 1; }
 [[ "$REPS" =~ ^[1-9][0-9]*$ ]] || { echo "REPS must be a whole number from 1: $REPS"; exit 1; }
 # The vault item BUFFAFLOW_CLOUDFLARE sets CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) itself.
 export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-${BUFFAFLOW_CLOUDFLARE:-}}"
@@ -154,11 +158,11 @@ echo "Deployed: $URL_ts $URL_wasm"
 done
 foreach_reps() { # foreach_reps on|off: a warm-up each, then REPS reps, the engines alternating
   local e rep order
-  for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" >/dev/null 2>>"$LOG" || fail "warm-up $e, limiter $1"; done
+  for e in ts wasm; do node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" --poll "$POLL" >/dev/null 2>>"$LOG" || fail "warm-up $e, limiter $1"; done
   for rep in $(seq "$REPS"); do
     if [ $((rep % 2)) = 1 ]; then order="ts wasm"; else order="wasm ts"; fi
     for e in $order; do
-      node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep, limiter $1"
+      node bench/cloud.ts foreach --base "$(url $e)" --engine $e --limits "$1" --poll "$POLL" 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "for each $e $rep, limiter $1"
       echo "for each $e $rep, limiter $1: $(tail -1 "$RES")"
     done
   done
@@ -177,7 +181,7 @@ if [ "$MODE" = split ]; then
   foreach_reps off
 fi
 
-echo; echo "== Results (ms; medians, cold over fresh reps only), from $COMMIT"
+echo; echo "== Results (ms; medians, cold over fresh reps only), from $COMMIT, For each polled by $POLL"
 jq -rs '
   . as $in |
   def med: sort | .[(length / 2 | floor)];
@@ -221,6 +225,12 @@ jq -rs '
   row("  steps on a kept slot"; "foreach"; "limiterKept"; false),
   row("  pokes (another run waited)"; "foreach"; "pokes"; false),
   row("  journal entries"; "foreach"; "entries"; false),
+  row("  polls answered mid-run"; "foreach"; "polls"; false),
+  row("    whole views the run object gave mid-run"; "foreach"; "views"; false),
+  row("    their time at the bench door"; "foreach"; "pollsDoorMs"; false),
+  row("    their time from here"; "foreach"; "pollsMs"; false),
+  row("    their size (KB)"; "foreach"; "pollsKb"; false),
+  row("  the whole view at the end"; "foreach"; "lastViewMs"; false),
   row("Two For each 2,000 in one scope, both done"; "pair"; "ms"; false),
   row("  how far apart they ended"; "pair"; "apartMs"; false),
   row("  calls to the limiter (both)"; "pair"; "limiterCalls"; false),
@@ -244,6 +254,8 @@ jq -rs '
     row("For each 10,000, limiter off, end to end"; "foreach"; "ms"; false; "off"),
     row("  on the Worker"; "foreach"; "serverMs"; false; "off"),
     row("  calls to the limiter"; "foreach"; "limiterCalls"; false; "off"),
+    row("  polls answered mid-run"; "foreach"; "polls"; false; "off"),
+    row("    their time at the bench door"; "foreach"; "pollsDoorMs"; false; "off"),
     row("  journal entries"; "foreach"; "entries"; false; "off")
   else empty end),
   ["Cold reps left out (old deploy answered: the POST or a run object)"] + (["ts", "wasm"] | map(. as $e | [$in[] | select(.engine == $e and .mode == "cold" and (.fresh | not) and (.limits // "on") == "on")] | length | tostring))

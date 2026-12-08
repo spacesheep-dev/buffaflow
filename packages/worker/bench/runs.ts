@@ -30,6 +30,15 @@ export interface Timed {
   /** The x-bench-rev header the POST came back with (cloud.ts: which deploy answered). */
   rev: string | null;
   run: string;
+  /** Polls answered while the run was still going: how many, their time from here, the bench door's own wait for
+   *  them (x-bench-ms; whole views only) and their bytes. */
+  polls: number;
+  pollsMs: number;
+  pollsDoorMs: number;
+  pollsBytes: number;
+  /** The GET that saw the run ended: the whole view, once. */
+  lastViewMs: number;
+  lastViewBytes: number;
 }
 
 /** A response's JSON; anything else (a Cloudflare error page, say) fails with its status and first 200 characters. */
@@ -42,18 +51,43 @@ export async function readJson<T>(res: Response, what: string): Promise<T> {
   }
 }
 
-export async function once(base: string, scope: string, graph: unknown, pollMs = 10): Promise<Timed> {
+/**
+ * `poll`: what is asked every `pollMs` until the run has ended. "view" is the whole run (GET /v1/runs/<run>), which
+ * grows with the run; "status" is the bench Worker's /bench/state/<run> (the status alone), with the whole view read
+ * once at the end.
+ */
+export async function once(base: string, scope: string, graph: unknown, pollMs = 10, poll: "view" | "status" = "view"): Promise<Timed> {
   const t0 = performance.now();
   const res = await fetch(`${base}/v1/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, workflow: "bench", graph, input: {} }) });
   const firstByteMs = performance.now() - t0;
   if (!res.ok) throw new Error(`start: ${res.status} ${(await res.text()).slice(0, 200)}`);
   const rev = res.headers.get("x-bench-rev");
   const { run } = await readJson<{ run: string }>(res, "start");
-  for (;;) {
-    const v = await readJson<{ index?: { status?: string; startedAt?: number; endedAt?: number } }>(await fetch(`${base}/v1/runs/${run}`), `GET /v1/runs/${run}`);
-    const status = v.index?.status;
-    if (status === "done") return { ms: performance.now() - t0, firstByteMs, serverMs: (v.index!.endedAt ?? NaN) - (v.index!.startedAt ?? NaN), rev, run };
+  const mid = { polls: 0, pollsMs: 0, pollsDoorMs: 0, pollsBytes: 0 };
+  const ended = (status: string | undefined) => {
     if (status === "failed" || status === "cancelled") throw new Error(`run ${run} ${status}`);
+    return status === "done";
+  };
+  for (;;) {
+    const p0 = performance.now();
+    if (poll === "status") {
+      const text = await (await fetch(`${base}/bench/state/${run}`)).text();
+      if (!ended((JSON.parse(text) as { status?: string }).status)) {
+        mid.polls++, (mid.pollsMs += performance.now() - p0), (mid.pollsBytes += text.length);
+        await sleep(pollMs);
+        continue;
+      }
+    }
+    const got = await fetch(`${base}/v1/runs/${run}`);
+    const text = await got.text();
+    let v: { index?: { status?: string; startedAt?: number; endedAt?: number } };
+    try {
+      v = JSON.parse(text);
+    } catch {
+      throw new Error(`GET /v1/runs/${run}: HTTP ${got.status}, not JSON: ${JSON.stringify(text.slice(0, 200))}`);
+    }
+    if (ended(v.index?.status)) return { ms: performance.now() - t0, firstByteMs, serverMs: (v.index!.endedAt ?? NaN) - (v.index!.startedAt ?? NaN), rev, run, ...mid, lastViewMs: performance.now() - p0, lastViewBytes: text.length };
+    mid.polls++, (mid.pollsMs += performance.now() - p0), (mid.pollsDoorMs += Number(got.headers.get("x-bench-ms") ?? 0)), (mid.pollsBytes += text.length);
     await sleep(pollMs);
   }
 }
