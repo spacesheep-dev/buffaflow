@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { checkGraph, compile, testNodeTypes, type Graph, type JournalEntry } from "@buffaflow/core";
-import { addNode, ago, canConnect, choicesFor, marked, pickOnly, commit, connect, freePort, insertRef, matchChoices, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
+import { addNode, ago, canConnect, choicesFor, marked, pickOnly, commit, connect, freePort, insertRef, jsonSpot, matchChoices, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
 import { boxes, buildView, moveView, NODE_W, NODE_W_MAX, typeClass, typeLookup, typeTitle, wirePath, type View } from "../src/graph/model.ts";
@@ -468,6 +468,31 @@ describe("edits and undo", () => {
     expect(matchRefs(cs, "t").map((c) => c.ref)).toEqual(["merged.author", "notes.list"]);
     expect(insertRef("Hi {{ mer", 9, 3, "merged.author")).toEqual({ text: "Hi {{ merged.author }}", caret: 22 });
     expect(insertRef("Hi {{ mer}} there", 9, 3, "merged.author")).toEqual({ text: "Hi {{ merged.author }} there", caret: 22 });
+  });
+  it("in an object or list value, a ref goes in a value at any depth, as a string where a value goes, never in a key", () => {
+    const at = (t: string) => jsonSpot(t, t.indexOf("{{"));
+    // text that isn't an object or list is plain text
+    expect(at("Hi {{")).toBeUndefined();
+    expect(at("{{")).toBeUndefined();
+    // where a value goes, inside a string value, in a key
+    expect(at('{"a": {{')).toEqual({ at: "value", close: "}" });
+    expect(at('{"a": "x {{')).toEqual({ at: "string", close: '"}' });
+    expect(at('{"{{')).toEqual({ at: "key", close: '"}' });
+    expect(at('{"a": 1, {{')).toEqual({ at: "key", close: "}" });
+    expect(at("[1, {{")).toEqual({ at: "value", close: "]" });
+    expect(at('{"a": {"b": [{"c": {{')).toEqual({ at: "value", close: "}]}}" });
+    // a quote or bracket inside a string doesn't count; an escaped quote doesn't end it
+    expect(at('{"a": "] \\" {", "b": {{')).toEqual({ at: "value", close: "}" });
+    // after a whole nested value, the next key
+    expect(at('{"a": {"b": 1}, {{')).toEqual({ at: "key", close: "}" });
+
+    const put = (t: string) => insertRef(t, t.length, t.indexOf("{{"), "owner.record", jsonSpot(t, t.indexOf("{{")));
+    expect(put('{"who": {{own')).toEqual({ text: '{"who": "{{ owner.record }}"}', caret: 28 });
+    expect(put('{"who": "Hi {{own')).toEqual({ text: '{"who": "Hi {{ owner.record }}"}', caret: 30 });
+    expect(put('{"a": {"b": [{{own')).toEqual({ text: '{"a": {"b": ["{{ owner.record }}"]}}', caret: 33 });
+    for (const t of ['{"who": {{own', '{"who": "Hi {{own', '{"a": {"b": [{{own']) expect(() => JSON.parse(put(t).text)).not.toThrow();
+    // something after the caret: nothing is closed
+    expect(insertRef('{"who": {{own, "x": 1}', 13, 8, "owner.record", jsonSpot('{"who": {{own, "x": 1}', 8)).text).toBe('{"who": "{{ owner.record }}", "x": 1}');
   });
   it("reads a typed value as JSON when it is, else as text, and shows it back the same", () => {
     expect(["5", "true", "[1]", '{"a":1}', "hello", '"5"', ""].map((t) => parseValue(t))).toEqual([5, true, [1], { a: 1 }, "hello", "5", undefined]);

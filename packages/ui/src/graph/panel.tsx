@@ -3,7 +3,7 @@
 import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
-import { ago, choicesFor, insertRef, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
+import { ago, choicesFor, insertRef, jsonSpot, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -54,8 +54,11 @@ export function Inspector({ graph, view, sel, lookup, problems, seen, apply, clo
  * and its ref input and wire; a choice puts its value in. A pick writes at once; otherwise the field writes on Enter
  * and when it loses focus. Not on change: preact/compat (loaded for memo) makes onChange fire on every key, and a
  * write mid-typing can drop the next key. It still takes any typed text, and a wire takes its place.
+ *
+ * An object or list value (`json`, a port that isn't text) is JSON: {{ lists the refs in a value at any depth, never in
+ * a key, and a ref where a value goes is put in as a string; JSON not yet whole is written on Enter or blur, not by a pick.
  */
-function RefField({ id, value, placeholder, choices, picks, only, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; only?: boolean; commit: (text: string) => void }) {
+function RefField({ id, value, placeholder, choices, picks, only, json, commit }: { id: string; value: string; placeholder: string; choices: () => RefChoice[]; picks?: PortChoice[]; only?: boolean; json?: boolean; commit: (text: string) => void }) {
   const [open, setOpen] = useState<{ start: number; query: string } | undefined>();
   const [listing, setListing] = useState(false);
   // a port with choices shows the picked one's label, never its value (a session's id); typing its label picks it too
@@ -83,7 +86,20 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
   useEffect(() => {
     if (shown) el.current?.parentElement?.querySelector(`[id="${id}-${on}"]`)?.scrollIntoView({ block: "nearest" });
   }, [shown, on]);
-  const look = (i: HTMLInputElement) => setOpen(openRef(i.value, i.selectionStart ?? i.value.length));
+  const spot = (t: string, at: number) => (json ? jsonSpot(t, at) : undefined);
+  const look = (i: HTMLInputElement) => {
+    const o = openRef(i.value, i.selectionStart ?? i.value.length);
+    setOpen(o && spot(i.value, o.start)?.at === "key" ? undefined : o);
+  };
+  const whole = (t: string) => {
+    if (!spot(t, t.length)) return true;
+    try {
+      JSON.parse(t);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const write = (t: string) => {
     // a thing's port takes a pick (or nothing); other text puts back what it held
     if (only && t.trim() && !isRef(t) && !picks?.some((c) => c.label.toLowerCase() === t.trim().toLowerCase())) {
@@ -101,7 +117,7 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
     i.setSelectionRange(caret, caret);
     setText(t);
     close();
-    write(t);
+    if (whole(t)) write(t);
     // back to the box for more typing, unless focus has moved on by then (a click or Tab to the next field): taking it
     // back would put that field's first keys in this box
     requestAnimationFrame(() => {
@@ -112,7 +128,7 @@ function RefField({ id, value, placeholder, choices, picks, only, commit }: { id
   };
   const pickRef = (c: RefChoice) => {
     const i = el.current!;
-    const r = insertRef(i.value, i.selectionStart ?? i.value.length, open!.start, c.ref);
+    const r = insertRef(i.value, i.selectionStart ?? i.value.length, open!.start, c.ref, spot(i.value, open!.start));
     put(r.text, r.caret);
   };
   const pickChoice = (c: PortChoice) => put(c.label, c.label.length);
@@ -380,6 +396,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 choices={() => refChoices(view, node.id, seen)}
                 picks={choicesFor(p.choices, values)}
                 only={pickOnly(p.type, p.choices)}
+                json={p.type !== "string" && p.type !== "text"}
                 commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
               />
             )}

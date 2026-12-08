@@ -354,11 +354,52 @@ export function matchRefs(choices: RefChoice[], query: string): RefChoice[] {
   return [...starts, ...choices.filter((c) => !starts.includes(c) && c.ref.toLowerCase().includes(q))];
 }
 
-/** Put `{{ ref }}` where the open {{ is, keeping a }} already typed after the caret. Gives the text and the new caret. */
-export function insertRef(text: string, caret: number, start: number, ref: string): { text: string; caret: number } {
+/**
+ * Put `{{ ref }}` where the open {{ is, keeping a }} already typed after the caret. Gives the text and the new caret.
+ * In an object or list value (`json`), a ref where a value goes is put in as a JSON string, `"{{ ref }}"`, and with
+ * nothing after the caret the text is closed (the string, then each object and list), so it is a whole value at once.
+ */
+export function insertRef(text: string, caret: number, start: number, ref: string, json?: JsonSpot): { text: string; caret: number } {
   const rest = text.slice(caret).replace(/^[^{}\s]*\s*\}\}/, "");
-  const put = `{{ ${ref} }}`;
-  return { text: text.slice(0, start) + put + rest, caret: start + put.length };
+  const put = json?.at === "value" ? `"{{ ${ref} }}"` : `{{ ${ref} }}`;
+  const close = json && !rest.trim() ? json.close : "";
+  return { text: text.slice(0, start) + put + close + rest, caret: start + put.length };
+}
+
+/** Where a place in an object or list value's JSON text is: a key, inside a string value, or where a value goes. */
+export interface JsonSpot {
+  at: "key" | "string" | "value";
+  /** What closes the text from there: the open string's quote, then each open object and list, innermost first. */
+  close: string;
+}
+
+/**
+ * Where `pos` is in JSON text that is being typed (it need not be whole yet): undefined for text that isn't an
+ * object or list (it doesn't start with { or [). A ref goes in a value at any depth, never in a key: the engine
+ * fills a value's strings and never its keys.
+ */
+export function jsonSpot(text: string, pos: number): JsonSpot | undefined {
+  const t = text.slice(0, pos);
+  if (!/^\s*[[{]/.test(t)) return undefined;
+  const open: string[] = [];
+  let str: false | "key" | "string" = false;
+  let esc = false;
+  let key = false; // the next thing in the object is a key
+  for (const c of t) {
+    if (str) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') str = false;
+    } else if (c === '"') str = key ? "key" : "string";
+    else if (c === "{") open.push("}"), (key = true);
+    else if (c === "[") open.push("]"), (key = false);
+    else if (c === "}" || c === "]") open.pop(), (key = false);
+    else if (c === ":") key = false;
+    else if (c === ",") key = open.at(-1) === "}";
+  }
+  const close = [...open].reverse().join("");
+  if (str) return { at: str, close: `"${close}` };
+  return { at: key ? "key" : "value", close };
 }
 
 // ---- a port's picker: the values its type offers ----
