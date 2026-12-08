@@ -21,6 +21,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "buffaflow-wasm"
+version = "0.0.0"
+dependencies = [
+ "buffaflow-core",
+ "serde_json",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

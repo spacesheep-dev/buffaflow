@@ -1,0 +1,6 @@
+# A Worker that loads the wasm core, to measure it: `wrangler dev -c crates/buffaflow-wasm/worker/wrangler.toml`
+# after `cargo build --profile wasm --target wasm32-unknown-unknown -p buffaflow-wasm` (in crates/). Never deployed.
+name = "buffaflow-wasm-probe"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
