@@ -222,7 +222,7 @@ describe("limiter slots", () => {
     expect(at("l1") - at("l0")).toBeLessThan(10_000);
   });
 
-  it("a run keeps its slot for its next steps, and gives it back after 50 steps or 1 s so another run gets in", async () => {
+  it("two runs waiting for one slot share it: neither keeps it more than 50 steps or 1 s while the other waits", async () => {
     const scope = "space_keep";
     const stub = env.LIMITER.getByName(scope);
     const limiter = stub as unknown as { testSetLimits(json: string | null): Promise<void>; acquire(type: string, now: number, r?: string[], holdMs?: number): Promise<{ ok: boolean; lease?: string }>; release(lease: string): Promise<void> };
@@ -273,6 +273,40 @@ describe("limiter slots", () => {
     }
     // Kept slots saved most of the asks: far fewer limiter calls than steps.
     expect((await runObject(a).status()).spent.limiterKept).toBeGreaterThan(n / 2);
+    await limiter.testSetLimits(null);
+  }, 90_000);
+
+  it("a run keeps its slot past 50 steps while nobody waits, and a run that starts waiting gets in within 2.5 s", async () => {
+    const scope = "space_poke";
+    const limiter = env.LIMITER.getByName(scope) as unknown as { testSetLimits(json: string | null): Promise<void> };
+    await limiter.testSetLimits(JSON.stringify({ "test.limited": { concurrent: 1 } }));
+    const each = (n: number) =>
+      ({
+        version: "v1",
+        nodes: [
+          { id: "ev", type: "test.start" },
+          { id: "each", type: "flow.for_each", values: { items: Array.from({ length: n }, (_, i) => i), concurrency: 1 } },
+          // 5 ms a step: slow enough to watch the first run mid-way
+          { id: "s", type: "test.limited", values: { value: 1, ms: 5 } },
+        ],
+        wires: [
+          { from: { node: "ev", port: "then" }, to: { node: "each", port: "run" } },
+          { from: { node: "each", port: "each" }, to: { node: "s", port: "run" } },
+        ],
+      }) as never;
+    const steps = async (run: string) => (await ledger().calls(run)).filter((c) => c.type === "test.limited");
+    const n = 1000;
+    const a = (await start(each(n), {}, scope)).run;
+    await until(async () => (await steps(a)).length >= 80, 30_000, "80 steps of the first run");
+    // alone, past the 50 steps a run keeps a slot while another waits, on the one slot it was given
+    expect((await runObject(a).status()).spent.limiterCalls).toBe(1);
+    const asked = Date.now();
+    const b = (await start(each(1), {}, scope)).run;
+    const first = await until(async () => (await steps(b))[0], 10_000, "the second run's step");
+    expect(first.at - asked).toBeLessThan(2500);
+    expect((await steps(a)).length).toBeLessThan(n); // it got in while the first still ran, not when it ended
+    expect((await runObject(a).status()).spent.pokes).toBeGreaterThanOrEqual(1);
+    for (const run of [a, b]) expect((await untilStatus(run, ["done", "failed"], 60_000)).index.status).toBe("done");
     await limiter.testSetLimits(null);
   }, 90_000);
 });

@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { setOwn } from "@buffaflow/core";
-import type { Env } from "./env.ts";
+import type { Env, Remote } from "./env.ts";
+import type { RunObject } from "./run-object.ts";
 
 export interface Limit {
   concurrent?: number;
@@ -21,6 +22,8 @@ const RETRY_MS = 1000;
 const WAITER_STALE_MS = 3 * RETRY_MS;
 const DEFAULT_LEASE_MS = 15 * MINUTE;
 const DEFAULT_GRACE_MS = 30_000;
+/** A run holding slots of a type is asked to give them back (poked) at most this often, however many wait. */
+export const POKE_EVERY_MS = 2000;
 
 export function parseLimits(json: string | undefined): Limits {
   const byType: Record<string, Limit> = {};
@@ -43,11 +46,12 @@ export const limitFor = (limits: Limits, nodeType: string): Limit | undefined =>
 /**
  * `keepUntil`: until then the run may hand the slot from a finished step to its next step of the type itself, without
  * asking again (its lease still covers that step's hold time). Absent for a type with a per-minute limit, whose every
- * start must be counted here.
+ * start must be counted here. `contended`: another run waits for the type, so the run keeps the slot only a little (it
+ * learns the same later from a poke, RunObject.yieldSlots).
  */
-export type Acquired = { ok: true; lease: string; keepUntil?: number } | { ok: false; retryAt: number };
+export type Acquired = { ok: true; lease: string; keepUntil?: number; contended?: true } | { ok: false; retryAt: number };
 /** `count` slots asked at once: the first `granted` were given, in order (their leases), then one was refused. */
-export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number };
+export type AcquiredMany = { granted: number; leases: string[]; retryAt?: number; keepUntil?: number; contended?: true };
 
 /**
  * The limiter for one scope: at most `concurrent` steps of a node type at once, and `perMinute` starts a minute.
@@ -74,6 +78,12 @@ export class LimiterObject extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS starts_type ON starts (type, at);
       CREATE TABLE IF NOT EXISTS waiters (type TEXT NOT NULL, who TEXT NOT NULL, since INTEGER NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (type, who));
     `);
+    // who holds each slot (its run), so one that keeps slots can be asked for them back; a table from before has no column
+    try {
+      this.sql.exec("ALTER TABLE leases ADD COLUMN who TEXT");
+    } catch {
+      // already there
+    }
   }
 
   /**
@@ -107,20 +117,42 @@ export class LimiterObject extends DurableObject<Env> {
             "INSERT INTO waiters (type, who, since, seen) VALUES (?, ?, ?, ?) ON CONFLICT (type, who) DO UPDATE SET seen = excluded.seen",
             nodeType, who, now, now,
           );
+          this.poke(nodeType, who, now);
         }
         return { ok: false, retryAt: now + RETRY_MS };
       }
       if (who) this.sql.exec("DELETE FROM waiters WHERE type = ? AND who = ?", nodeType, who);
     }
     const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO leases (id, type, expires) VALUES (?, ?, ?)", id, nodeType, now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs));
+    this.sql.exec("INSERT INTO leases (id, type, expires, who) VALUES (?, ?, ?, ?)", id, nodeType, now + (holdMs !== undefined ? holdMs + limits.graceMs : limits.leaseMs), who ?? null);
     // Only a per-minute limit reads the starts: without one, a row per slot would only grow the table every ask scans.
     if (limit.perMinute !== undefined) {
       this.sql.exec("INSERT INTO starts (type, at) VALUES (?, ?)", nodeType, now);
       return { ok: true, lease: id };
     }
     // A step started within graceMs of the grant still has its whole hold time left on the lease.
-    return { ok: true, lease: id, keepUntil: now + limits.graceMs };
+    const contended = limit.concurrent !== undefined && this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM waiters WHERE type = ? AND who IS NOT ?", nodeType, who ?? null).one().n > 0;
+    return { ok: true, lease: id, keepUntil: now + limits.graceMs, ...(contended ? { contended: true as const } : {}) };
+  }
+
+  /** When each holder (run, type) was last poked. Memory only: a new instance pokes once more, which is harmless. */
+  private poked = new Map<string, number>();
+
+  /**
+   * A run waits for this type: ask the other runs holding its slots to give them back, as a run keeps a slot for its own
+   * next steps for as long as its lease allows while nobody waits. Not awaited, so the waiter never waits on it; one
+   * that fails or is slow leaves the waiter's own retry (RETRY_MS). Each holder at most once every POKE_EVERY_MS.
+   */
+  private poke(nodeType: string, who: string, now: number): void {
+    const holders = this.sql.exec<{ who: string }>("SELECT DISTINCT who FROM leases WHERE type = ? AND who IS NOT NULL AND who != ?", nodeType, who).toArray();
+    for (const { who: holder } of holders) {
+      const key = `${holder}\u0000${nodeType}`;
+      if (now - (this.poked.get(key) ?? -Infinity) < POKE_EVERY_MS) continue;
+      this.poked.set(key, now);
+      const run = this.env.RUN.getByName(holder) as unknown as Remote<RunObject>;
+      this.ctx.waitUntil(Promise.resolve().then(() => run.yieldSlots(nodeType)).catch(() => {}));
+    }
+    if (this.poked.size > 1000) for (const [k, at] of this.poked) if (now - at >= POKE_EVERY_MS) this.poked.delete(k);
   }
 
   /** Runs still waiting for this type that come before `who`: every other one, or those that began waiting earlier. */
@@ -141,13 +173,16 @@ export class LimiterObject extends DurableObject<Env> {
   acquireMany(nodeType: string, now: number, releaseFirst: string[] | undefined, holdMs: number | undefined, count: number, who?: string): AcquiredMany {
     const leases: string[] = [];
     let keepUntil: number | undefined;
+    let contended = false;
+    const more = () => ({ ...(keepUntil !== undefined ? { keepUntil } : {}), ...(contended ? { contended: true as const } : {}) });
     for (let i = 0; i < count; i++) {
       const got = this.acquire(nodeType, now, i === 0 ? releaseFirst : undefined, holdMs, who);
-      if (!got.ok) return { granted: i, leases, retryAt: got.retryAt, ...(keepUntil !== undefined ? { keepUntil } : {}) };
+      if (!got.ok) return { granted: i, leases, retryAt: got.retryAt, ...more() };
       leases.push(got.lease);
       keepUntil = got.keepUntil;
+      contended ||= !!got.contended;
     }
-    return { granted: count, leases, ...(keepUntil !== undefined ? { keepUntil } : {}) };
+    return { granted: count, leases, ...more() };
   }
 
   /** Test only (ALLOW_TEST_CLOCK = "1"): this scope's limits in place of LIMITS, and a clean slate. */

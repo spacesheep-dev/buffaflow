@@ -168,6 +168,7 @@ export class FakeSteps extends WorkerEntrypoint<TestEnv> {
       case "test.made":
       case "test.ada_only":
       case "test.limited":
+        if (input.ms) await sleep(Number(input.ms)); // a step that takes a while: tests that watch a run mid-way
         await ledger.effect(req.key);
         return { done: { outputs: { value: input.value ?? null } } };
       case "test.add":

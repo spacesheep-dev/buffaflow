@@ -127,6 +127,11 @@ foreach_reps() { # foreach_reps on|off: a warm-up each, then REPS reps, the engi
   done
 }
 foreach_reps on
+# Two runs sharing the slots: with the limiter on only. Pokes are how often one was asked for its slots back.
+for e in ts wasm; do
+  node bench/cloud.ts pair --base "$(url $e)" --engine $e 2>>"$LOG" | sed -n 's/^CLOUDBENCH //p' >>"$RES" || fail "pair $e"
+  echo "pair $e: $(tail -1 "$RES")"
+done
 if [ "$MODE" = split ]; then
   # No "*" and only bench.capped's own limit: bench.step, the step the For each runs, has no limit, so no limiter calls.
   for e in ts wasm; do deploy $e "$e-nolimit" 'LIMITS:{"bench.capped": {"concurrent": 4}}'; done
@@ -155,7 +160,12 @@ jq -rs '
   row("  the rest"; "foreach"; "restMs"; false),
   row("  calls to the limiter"; "foreach"; "limiterCalls"; false),
   row("  steps on a kept slot"; "foreach"; "limiterKept"; false),
+  row("  pokes (another run waited)"; "foreach"; "pokes"; false),
   row("  journal entries"; "foreach"; "entries"; false),
+  row("Two For each 2,000 in one scope, both done"; "pair"; "ms"; false),
+  row("  how far apart they ended"; "pair"; "apartMs"; false),
+  row("  calls to the limiter (both)"; "pair"; "limiterCalls"; false),
+  row("  pokes (both)"; "pair"; "pokes"; false),
   (if any($in[]; .limits == "off") then
     row("For each 10,000, limiter off, end to end"; "foreach"; "ms"; false; "off"),
     row("  on the Worker"; "foreach"; "serverMs"; false; "off"),

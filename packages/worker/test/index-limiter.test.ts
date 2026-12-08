@@ -5,6 +5,7 @@ import type { RunIndexRow, RunStatus } from "@buffaflow/core";
 import type { Remote } from "../src/env.ts";
 import type { IndexObject } from "../src/index-object.ts";
 import type { LimiterObject } from "../src/limiter-object.ts";
+import { runObject, until } from "./helpers.ts";
 
 const index = (scope: string) => env.INDEX.getByName(scope) as unknown as Remote<IndexObject>;
 const limiter = (scope: string) => env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
@@ -126,6 +127,25 @@ describe("LimiterObject", () => {
       state.storage.sql.exec<{ type: string; n: number }>("SELECT type, count(*) AS n FROM starts GROUP BY type").toArray(),
     );
     expect(starts).toEqual([{ type: "t.minute", n: 3 }]);
+    await l.testSetLimits(null);
+  });
+
+  it("asks the run holding a type's slot for it back when another run waits, at most once every 2 s however many wait", async () => {
+    const l = limiter("poke");
+    await l.testSetLimits('{"t.poke": {"concurrent": 1}}');
+    const now = 1_765_190_000_000;
+    const holder = `run_poke_${Date.now()}`;
+    const pokes = async () => (await runObject(holder).status()).spent.pokes;
+    expect((await l.acquire("t.poke", now, undefined, 5000, holder)).ok).toBe(true);
+    expect((await l.acquire("t.poke", now, undefined, 5000, "run_waiter")).ok).toBe(false);
+    await until(async () => (await pokes()) === 1, 5000, "the poke");
+    // within the 2 s: the same waiter again, and another one, poke no more; nor does the holder asking for a second slot
+    for (const who of ["run_waiter", "run_other", holder]) expect((await l.acquire("t.poke", now + 1000, undefined, 5000, who)).ok).toBe(false);
+    // 2 s on: the next refusal pokes again
+    expect((await l.acquire("t.poke", now + 2000, undefined, 5000, "run_waiter")).ok).toBe(false);
+    await until(async () => (await pokes()) === 2, 5000, "the second poke");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await pokes()).toBe(2);
     await l.testSetLimits(null);
   });
 });
