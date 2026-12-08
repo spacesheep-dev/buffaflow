@@ -31,7 +31,7 @@ const text = (e: Event) => (e.currentTarget as HTMLInputElement).value;
  */
 export function focusMovedOn(i: HTMLElement): boolean {
   const here = (i.getRootNode() as Document | ShadowRoot).activeElement;
-  if (here) return here !== i;
+  if (here && here !== i.ownerDocument.body) return here !== i;
   const page = i.ownerDocument.activeElement;
   return !!page && page !== i.ownerDocument.body;
 }
