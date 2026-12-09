@@ -18,7 +18,6 @@ The runs file (`--db`, default `runs.sqlite`) has the schema of `packages/store-
 Checks, beside the core's:
 
     cargo test --release -p buffaflow                      # the 37 goldens on SQLite, in memory and in files; the lease
-    cargo build --release --examples && node crates/diff.ts --cases 2000 --store sqlite
     node crates/host.ts --port 7450 --workflows <dir>      # a stand-in host: <id>.json + <id>.fixtures.json
     node packages/ui/scripts/smoke-app.ts --base http://127.0.0.1:7420 --workflow release
 
