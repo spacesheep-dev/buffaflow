@@ -13,7 +13,7 @@ pub mod state;
 pub mod testing;
 pub mod util;
 
-pub use check::{check_graph, flow_node_types, is_not_a_choice, is_type_mismatch, is_unwired_ref, types_fit};
+pub use check::{check_graph, flow_node_types, is_extra_exec_out, is_not_a_choice, is_type_mismatch, is_unwired_ref, types_fit, EXEC_OUTS};
 pub use contract::*;
 pub use engine::{route_matches, Deps, Engine, Options};
 pub use protos::node_types_from;

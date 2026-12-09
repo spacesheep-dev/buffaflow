@@ -37,7 +37,20 @@ describe("the picture", () => {
   it("gives a router its routes and else, and a node its ports in order: execution, then values", () => {
     expect(v.byId.get("risky")!.outs.map((p) => `${p.name}${p.exec ? "!" : ""}`)).toEqual(["high!", "else!", "value", "route"]);
     expect(v.byId.get("summary")!.ins.map((p) => p.name)).toEqual(["run", "text", "words"]);
-    expect(v.byId.get("ok")!.outs.filter((p) => p.exec).map((p) => p.name)).toEqual(["yes", "no", "timeout", "failed"]);
+    expect(v.byId.get("ok")!.outs.filter((p) => p.exec).map((p) => p.name)).toEqual(["then", "failed"]);
+  });
+  it("gives an action then and failed only, failed last and armed once then is wired; a trigger and a flow node no failed of their own", () => {
+    const exec = (id: string, v: View) => v.byId.get(id)!.outs.filter((p) => p.exec).map((p) => `${p.name}${p.fail ? (p.armed ? "+" : "-") : ""}`);
+    // slack.post lists no execution outputs; people.ask lists then and failed; Flag it's then isn't wired
+    expect(exec("post", v)).toEqual(["then", "failed-"]);
+    expect(exec("ok", v)).toEqual(["then", "failed+"]);
+    expect(exec("merged", v)).toEqual(["then"]);
+    expect(exec("files", v)).toEqual(["each", "done"]);
+    // another way out a type lists shows only when a wire uses it (the engine's check refuses the type)
+    const ex = (...names: string[]) => names.map((name) => ({ name, execution: true }));
+    const oldLookup = typeLookup([...demoTypes, { name: "old.ask", kind: "action", inputs: ex("run"), outputs: ex("then", "failed", "yes", "no") }]);
+    const old: Graph = { version: "1", nodes: [{ id: "ev", type: "github.pr.merged" }, { id: "ask", type: "old.ask" }, { id: "b", type: "slack.post" }], wires: [{ from: { node: "ev", port: "then" }, to: { node: "ask", port: "run" } }, { from: { node: "ask", port: "yes" }, to: { node: "b", port: "run" } }] };
+    expect(exec("ask", buildView(old, oldLookup, missingPlaces(old, boxes(old, oldLookup, false)), false))).toEqual(["then", "yes", "failed-"]);
   });
   it("puts each pin on its node's edge: a card's down from its run-order arrow, a hexagon's on its slanted sides", () => {
     const n = v.byId.get("summary")!;

@@ -1,7 +1,7 @@
 // What the canvas draws: each node as a box with its ports at known places, each wire between two of them. Sizes are
 // fixed numbers, so wires and hit tests come from this model alone and nothing is measured in the DOM.
 import { routeWires } from "./route.ts";
-import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortChoice, type PortSpec } from "@buffaflow/core";
+import { EXEC_OUTS, FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortChoice, type PortSpec } from "@buffaflow/core";
 
 export const NODE_W = 188;
 /** The widest a node grows to fit its name (about 280 px on a 1440 screen at 100%); past that the name takes two lines, then is cut. */
@@ -33,6 +33,10 @@ export interface VPort {
   /** A "+" that makes a new port when a wire lands on it (a Join's inputs, a Parallel's outputs, free values). */
   add: boolean;
   wired: boolean;
+  /** An action's or trigger's `failed`: drawn apart from `then`, and shown only once `then` is wired (`armed`) and the
+   *  node is hovered or picked, or when it is wired itself (graph.css). */
+  fail?: boolean;
+  armed?: boolean;
   /** An input's picker: the values its type offers (PortSpec.choices). */
   choices?: PortChoice[];
   /** What it is, in a line (PortSpec.description). */
@@ -196,9 +200,11 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
   // a setting takes a value, never a wire: it has no dot, so it isn't one of the ports
   for (const i of (flow ?? (known ? info : undefined))?.inputs ?? []) port(i.setting && !i.execution ? settings : ins, "in", i.name, !!i.execution, i);
   if (flow?.kind === "router") for (const r of routePorts(node)) port(outs, "out", r, true);
-  for (const o of (flow ?? (known ? info : undefined))?.outputs ?? []) port(outs, "out", o.name, !!o.execution, o);
-  // every action goes on at "then"; shown unless the type lists its own ways out (an approval's yes and no)
-  if (!flow && kind !== "value" && !outs.some((o) => o.exec)) port(outs, "out", "then", true);
+  // an action or a trigger goes on at "then" or "failed", nothing else: another way out its type lists shows only when
+  // a wire uses it (the engine's check says it's wrong). Every action can fail; a trigger only if its type says so
+  for (const o of (flow ?? (known ? info : undefined))?.outputs ?? []) if (flow || !o.execution || EXEC_OUTS.includes(o.name)) port(outs, "out", o.name, !!o.execution, o);
+  if (!flow && kind !== "value") port(outs, "out", "then", true);
+  if (!flow && kind === "action") port(outs, "out", "failed", true);
   for (const name of Object.keys(node.values ?? {})) {
     if (flow && (name === "routes" || name === "mode" || name === "concurrency")) continue; // settings, not inputs
     if (settings.some((p) => p.name === name)) continue;
@@ -216,6 +222,8 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
     if (had) had.wired = true;
     else port(ins, "in", w.to.port, exec, settings.find((x) => x.name === w.to.port && !exec)).wired = true;
   }
+  const failed = flow ? undefined : outs.find((o) => o.exec && o.name === "failed");
+  if (failed) Object.assign(failed, { fail: true, armed: outs.some((o) => o.exec && o.name === "then" && o.wired) });
   if (edit) {
     if (flow?.anyIn) port(ins, "in", "+", true, undefined, true);
     if (flow?.anyOut) port(outs, "out", "+", true, undefined, true);
@@ -227,9 +235,9 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
   return { ins: order(ins), outs: order(outs), settings, kind, known };
 }
 
-/** Execution ports first, then values, then the "+" ones: stable otherwise. */
+/** Execution ports first (an action's `failed` last of them), then values, then the "+" ones: stable otherwise. */
 function order(ports: VPort[]): VPort[] {
-  const rank = (p: VPort) => (p.add ? 2 : p.exec ? 0 : 1);
+  const rank = (p: VPort) => (p.add ? 2 : p.fail ? 0.5 : p.exec ? 0 : 1);
   return ports.map((p, i) => [p, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([p]) => p);
 }
 
@@ -345,7 +353,7 @@ export const shortType = (type: string | undefined): string | undefined =>
 /** A port's hover text: `name · type`, then what it is, then a message's fields, `name · type · what it is` a line. */
 export function portTitle(q: Pick<VPort, "name" | "exec" | "type" | "description" | "fields">): string {
   const said = (p: { name: string; type?: string | undefined; description?: string | undefined }) => [p.name, shortType(p.type), p.description].filter(Boolean).join(" · ");
-  const head = q.exec ? `${q.name} · runs next` : said({ name: q.name, type: q.type });
+  const head = q.exec ? `${q.name} · ${q.name === "failed" ? "runs if it fails" : "runs next"}` : said({ name: q.name, type: q.type });
   return [head, q.description, ...(q.fields ?? []).map((f) => `  ${said(f)}`)].filter(Boolean).join("\n");
 }
 

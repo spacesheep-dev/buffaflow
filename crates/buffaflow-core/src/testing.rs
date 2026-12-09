@@ -24,7 +24,7 @@ pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo>
             name: name.into(),
             kind,
             inputs: ports("inputs", &["run"]),
-            outputs: ports("outputs", &["then", "failed", "timeout"]),
+            outputs: ports("outputs", &["then", "failed"]),
             timeout: text("timeout"),
             version: text("version"),
             ..Default::default()
@@ -32,7 +32,9 @@ pub fn test_node_type(extra: Option<&Value>, name: &str) -> Option<NodeTypeInfo>
     }
     match name {
         "test.event" => Some(ty(NodeKind::Event, &[], &["then"])),
-        "test.action" => Some(ty(NodeKind::Action, &["run"], &["then", "failed", "timeout"])),
+        "test.action" => Some(ty(NodeKind::Action, &["run"], &["then", "failed"])),
+        // an old host's approval, with its own ways out: check_graph refuses it at save, but a run still takes its
+        // wires (the approval goldens)
         "test.approval" => Some(ty(NodeKind::Action, &["run"], &["then", "failed", "timeout", "yes", "no"])),
         "test.value" => Some(ty(NodeKind::Value, &[], &[])),
         _ => None,

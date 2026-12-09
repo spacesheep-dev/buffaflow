@@ -100,6 +100,13 @@
 .gn:is(:hover,.sel) .gp span,.gp:hover span,.gc.linking .gp:is(.can,.snap) span{opacity:1}
 .gc.linking .gp:not(.can,.snap) span{opacity:0}
 .gn:is(:hover,.sel) .gp.data.wired .pin{background:var(--bf-data)}
+/* an action's failed: a smaller red arrow below then. Hidden until then is wired and the node is hovered or picked,
+   or while it is wired itself; a dragged wire that can land on it still shows it */
+.gp.exec.fail .pin{left:-4px;top:-5px;width:9px;height:10px;background:var(--bad)}
+.gp.exec.fail .pin::after{left:1.5px;top:2.5px;width:4px;height:5px}
+.gw.exec.fail{stroke:var(--bad);stroke-dasharray:5 3}
+.gp.fail:not(.wired){display:none}
+.gn:is(:hover,.sel) .gp.fail.armed,.gc.linking .gp.fail:is(.can,.src),.gp.fail:is(.badp,.warnp){display:block}
 .gp.add .pin{opacity:.55}
 .gp.req span::after{content:" *";color:var(--bad)}
 .gp.warnp span{color:var(--wait)}

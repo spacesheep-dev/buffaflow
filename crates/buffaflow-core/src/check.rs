@@ -1,8 +1,8 @@
 //! Every problem a graph has, not only the first: what an editor shows while you draw. The errors are `compile`'s
-//! rules (plan.rs), one for one and with the same words, but for three: two declared types that don't fit
+//! rules (plan.rs), one for one and with the same words, but for four: two declared types that don't fit
 //! (is_type_mismatch), and a typed value a "choice" port doesn't list (is_not_a_choice), refuse a save while compile
 //! lets them run, so a run already going, or a workflow saved before a host retyped a port or changed its choices,
-//! isn't failed by it; and a {{ node.port }} with no wire into it (is_unwired_ref), which always fills in empty, so a
+//! isn't failed by it; a host type with an execution output other than then or failed (is_extra_exec_out); and a {{ node.port }} with no wire into it (is_unwired_ref), which always fills in empty, so a
 //! save and a start by hand refuse it while a run that is triggered goes on as before. The warnings are what `compile` lets through but a person should see.
 //! A port of packages/core/src/check.ts. Pure, like `compile`.
 use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortChoiceFor, PortSpec};
@@ -52,6 +52,16 @@ pub fn flow_node_types() -> Vec<NodeTypeInfo> {
         ..Default::default()
     };
     FLOW_PORTS.iter().map(ty).collect()
+}
+
+/// The only execution outputs an action or a trigger may have: it goes on, or it failed. A host type that lists
+/// another (an approval's yes and no, a lookup's missing) is refused at save, and the editor draws only these two.
+/// Compile still takes such a wire, so a run already going isn't failed by it. TS's EXEC_OUTS.
+pub const EXEC_OUTS: [&str; 2] = ["then", "failed"];
+
+/// An error of check_graph's that compile doesn't make: a host type lists an execution output that isn't then or failed.
+pub fn is_extra_exec_out(p: &GraphProblem) -> bool {
+    p.severity == "error" && p.message.ends_with(", but an action or trigger goes on only at then or failed")
 }
 
 /// A router's route ports, as far as its `values.routes` can be read.
@@ -217,6 +227,11 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
         if let Some(r) = node.get("retry").filter(|r| r.get("maxAttempts").and_then(Value::as_f64).is_some_and(|m| m > 1.0)) {
             if ["initialInterval", "maxInterval"].iter().any(|k| r.get(k).is_some_and(|v| parse_duration(Some(v)).is_none())) {
                 out.err(format!("{id}: bad retry interval"), at, None, None);
+            }
+        }
+        if flow.is_none() && known && matches!(ty.kind, NodeKind::Action | NodeKind::Event) {
+            for o in ty.outputs.iter().filter(|o| o.execution && !EXEC_OUTS.contains(&o.name.as_str())) {
+                out.err(format!("{id}: {} has an execution output {}, but an action or trigger goes on only at then or failed", ty.name, o.name), at, Some(&o.name), None);
             }
         }
         let value = |key: &str| node.get("values").and_then(|v| v.get(key));

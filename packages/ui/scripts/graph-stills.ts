@@ -23,6 +23,17 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: file });
   shots.push(file);
 }
+/** A close-up of one node, hovered: its ports as a hover shows them. */
+async function hovered(page: Page, name: string, node: string): Promise<void> {
+  if (only && !name.includes(only)) return;
+  const box = page.locator(`.gn[data-node="${node}"]`);
+  await box.hover();
+  await page.waitForTimeout(100);
+  const b = (await box.boundingBox())!;
+  const file = join(out, `${name}.png`);
+  await page.screenshot({ path: file, clip: { x: Math.max(0, b.x - 140), y: Math.max(0, b.y - 50), width: b.width + 280, height: b.height + 100 } });
+  shots.push(file);
+}
 const pin = (page: Page, node: string, port: string) => page.locator(`.gn[data-node="${node}"] .gp[data-port="${port}"] .pin`);
 
 for (const w of [1440, 390]) {
@@ -33,6 +44,12 @@ for (const w of [1440, 390]) {
 
     await open(page, `graph=demo&mode=view&theme=${theme}`);
     await shot(page, `graph-view-${tag}`);
+
+    if (w > 600) {
+      // an action's failed: shown on hover once then is wired (Ask the author), not before (Post notes)
+      await hovered(page, `graph-failed-then-wired-${tag}`, "ok");
+      await hovered(page, `graph-failed-then-unwired-${tag}`, "post");
+    }
 
     await open(page, `graph=demo&mode=run&theme=${theme}&select=flag`);
     await shot(page, `graph-run-${tag}`);

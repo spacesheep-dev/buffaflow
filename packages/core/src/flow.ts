@@ -79,6 +79,10 @@ export function routePorts(node: GraphNode): string[] {
   return out;
 }
 
+/** The only execution outputs an action or a trigger may have: it goes on, or it failed. The engine's check refuses a
+ *  host type that lists another; the editor draws only these two (check.rs's EXEC_OUTS). */
+export const EXEC_OUTS: readonly string[] = ["then", "failed"];
+
 /**
  * Is a wire leaving `node` at `port` an execution wire? The engine's rule: the port is an execution output of the
  * node's type. `type` is the host's (unset for a flow node, or for a type nobody knows: then it is taken as an action).

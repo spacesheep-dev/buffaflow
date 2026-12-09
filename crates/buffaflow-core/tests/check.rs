@@ -1,7 +1,7 @@
 //! Types that don't fit: the cases of packages/core/test/check.test.ts, with their words. A save refuses them
 //! (check_graph's error); compile still takes them, so a run already going isn't failed.
 use buffaflow_core::testing::test_node_type;
-use buffaflow_core::{check_graph, compile, is_not_a_choice, is_type_mismatch, types_fit, GraphProblem, NodeTypeInfo};
+use buffaflow_core::{check_graph, compile, is_extra_exec_out, is_not_a_choice, is_type_mismatch, types_fit, GraphProblem, NodeTypeInfo};
 use buffaflow_core::json::{json, Value};
 
 fn n(id: &str, ty: &str, values: Value) -> Value {
@@ -121,6 +121,27 @@ fn a_choice_port_takes_only_a_typed_value_it_lists() {
     assert_eq!(error, None);
     assert!(types_fit(Some("string"), Some("choice")) && types_fit(Some("choice"), Some("string")) && types_fit(Some("choice"), Some("choice")));
     assert!(!types_fit(Some("number"), Some("choice")) && !types_fit(Some("choice"), Some("session")));
+}
+
+/// An action or a trigger goes on at then or failed, nothing else: a type that lists another way out (an approval's
+/// yes, a lookup's missing) is refused at save, once per output, on the node. A run still takes its wires.
+#[test]
+fn an_action_or_trigger_has_only_then_and_failed() {
+    let graph = |ty: &str, port: &str| g(vec![n("a", ty, json!({})), n("b", "c.src", json!({}))], vec![w("ev.then", "a.run"), w(&format!("a.{port}"), "b.run")]);
+    let errors = |graph: &Value| check(graph).0.into_iter().filter(|p| p.severity == "error").map(|p| (p.node.unwrap_or_default(), p.port.unwrap_or_default(), p.message)).collect::<Vec<_>>();
+    let said = |port: &str| ("a".to_string(), port.to_string(), format!("a: test.approval has an execution output {port}, but an action or trigger goes on only at then or failed"));
+    // test.approval lists then, failed, timeout, yes and no
+    assert_eq!(errors(&graph("test.approval", "yes")), vec![said("timeout"), said("yes"), said("no")]);
+    let (problems, error) = check(&graph("test.approval", "yes"));
+    assert!(problems.iter().filter(|p| p.severity == "error").all(is_extra_exec_out));
+    assert_eq!(error, None, "a run still takes it");
+    // then and failed are fine, on a type that lists them and on one that doesn't
+    assert_eq!(errors(&graph("c.src", "then")), vec![]);
+    assert_eq!(errors(&graph("c.src", "failed")), vec![]);
+    // flow nodes keep their own: a For each's each and done, a Wait's timeout
+    let wait = g(vec![n("p", "flow.wait", json!({ "duration": "1m" })), n("b", "c.src", json!({})), n("c", "c.src", json!({}))], vec![w("ev.then", "p.run"), w("p.then", "b.run"), w("p.timeout", "c.run")]);
+    assert_eq!(errors(&wait), vec![]);
+    assert!(!is_extra_exec_out(&GraphProblem { message: "b has no input called go".into(), severity: "error".into(), ..Default::default() }));
 }
 
 /// Every port of every flow node says what it is, in a line the editor can show under it.

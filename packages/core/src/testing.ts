@@ -38,7 +38,7 @@ const exec = (...names: string[]) => names.map((name) => ({ name, execution: tru
 
 const BUILT_IN: Record<string, NodeTypeInfo> = {
   "test.event": { name: "test.event", kind: "event", inputs: [], outputs: exec("then") },
-  "test.action": { name: "test.action", kind: "action", inputs: exec("run"), outputs: exec("then", "failed", "timeout") },
+  "test.action": { name: "test.action", kind: "action", inputs: exec("run"), outputs: exec("then", "failed") },
   "test.approval": { name: "test.approval", kind: "action", inputs: exec("run"), outputs: exec("then", "failed", "timeout", "yes", "no") },
   "test.value": { name: "test.value", kind: "value", inputs: [], outputs: [] },
 };
@@ -46,7 +46,7 @@ const BUILT_IN: Record<string, NodeTypeInfo> = {
 export function testNodeTypes(extra?: Record<string, Partial<NodeTypeInfo>>): (name: string) => NodeTypeInfo | undefined {
   const all: Record<string, NodeTypeInfo> = { ...BUILT_IN };
   for (const [name, t] of Object.entries(extra ?? {})) {
-    all[name] = { name, kind: t.kind ?? "action", inputs: t.inputs ?? exec("run"), outputs: t.outputs ?? exec("then", "failed", "timeout"), timeout: t.timeout, version: t.version };
+    all[name] = { name, kind: t.kind ?? "action", inputs: t.inputs ?? exec("run"), outputs: t.outputs ?? exec("then", "failed"), timeout: t.timeout, version: t.version };
   }
   return (name) => (Object.prototype.hasOwnProperty.call(all, name) ? all[name] : undefined);
 }
