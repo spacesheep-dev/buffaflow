@@ -1,6 +1,6 @@
 // The Worker's benchmark: `node bench/worker.ts` (or `pnpm bench:worker`). It runs packages/worker/bench inside
 // workerd (Miniflare) and writes the "Worker" part of RESULTS.md, between the two marker lines, and worker.json.
-// `node bench/run.ts` keeps that part when it rewrites the rest. `--label <text>` names the run (e.g. "before").
+// `--label <text>` names the run (e.g. "before").
 // `--host connect` runs it with HOST_PROTOCOL = "connect" (the host's HostService over Connect, through the binding)
 // and writes worker.connect.json; the part of RESULTS.md shows both, each from its own file.
 import { execFileSync, spawnSync } from "node:child_process";

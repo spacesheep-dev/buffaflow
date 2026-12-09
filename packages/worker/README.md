@@ -76,7 +76,7 @@ bound to itself as `HOST`, and `Ledger`, which records every call and side effec
 
 `test/golden.test.ts` runs every graph in `testdata/graphs` in a run object (its SQLite, alarm and lock, and a real
 abort for each `restart`) on a test clock, and compares the journal with `testdata/golden`. Its host is core's
-`cannedHost` inside the run's isolate, as in `runFixture`: over the HOST binding, answers to steps that run at once
+`cannedHost` inside the run's isolate: over the HOST binding, answers to steps that run at once
 arrive one by one and are journaled in arrival order, which is right but not the golden's order.
 `ALLOW_TEST_CLOCK = "1"` (test config only) turns on these hooks; without it they refuse.
 

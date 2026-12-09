@@ -1,6 +1,6 @@
 # Engine semantics
 
-What `createEngine` (packages/core) does, exactly. Stores, the worker, the CLI and the UI can rely on every rule
+What the engine (the Rust core, `crates/buffaflow-core`) does, exactly. The Worker, the CLI and the UI can rely on every rule
 here; the golden journals in `testdata/golden` are these rules written out. Where the contract (`contract.ts`) or
 `graph.proto` says something, this file only adds to it.
 
@@ -29,7 +29,7 @@ store's `ConflictError` is what keeps the journal right (the loser reloads and d
 5. When no step is open, the same append ends with `run_ended {status: "done"}`. Its `outputs` are the run's state
    fields (omitted when the graph has none).
 6. `start`, `signal`, `cancel`, `wake`, `retryStep` and `resetToNode` return once their own append is durable. They do
-   **not** wait for host calls. Two extras on the object `createEngine` returns: `engine.settled(run?)` resolves when
+   **not** wait for host calls. Two extras on the Worker's engine (`packages/worker/src/engine-wasm.ts`): `engine.settled(run?)` resolves when
    the run (or every run) has nothing in flight in this process, so it is parked or ended, and rejects if a store
    call failed in the background; `engine.busy(run?)` counts what is in flight. A host call whose attempt has timed
    out, or whose run has ended, is no longer waited for.
@@ -323,7 +323,7 @@ output.
 
 ## 10. HTTP: limits, shapes and errors
 
-The Worker's `/v1` and the dev server (`ge dev`) check a request the same way, with `packages/core/src/requests.ts`,
+The Worker's `/v1` and the dev server (`buffaflow dev`) check a request the same way, with `packages/core/src/requests.ts`,
 before the engine sees it.
 
 - **Body limits.** `POST /runs` and a graph (`PUT /workflows/:name`, `POST /graphs/check`): 10 MB. `POST .../signal`:

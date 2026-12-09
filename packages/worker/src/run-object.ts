@@ -63,8 +63,8 @@ interface Slot {
 const enc = new TextEncoder();
 
 /**
- * Test only (ALLOW_TEST_CLOCK = "1"): golden runs answered by core's canned host inside this isolate, as core's
- * runFixture does, so answers that come together are journaled together. Module scope: it outlives an abort.
+ * Test only (ALLOW_TEST_CLOCK = "1"): golden runs answered by core's canned host inside this isolate, so answers
+ * that come together are journaled together, as the goldens were written. Module scope: it outlives an abort.
  */
 const testHosts = new Map<RunId, CannedHost>();
 /** core's cannedHost, handed in by the test Worker (test/test-worker.ts), so a deployed Worker never carries it. */

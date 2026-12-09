@@ -1,12 +1,16 @@
-// What the soaks share: the mix of touches, the pacing, the samples, and SOAK.md (one part per target, from
-// soak.<target>.json). bench/soak.ts runs the dev server on the memory store or SQLite; bench/soak-worker.ts
-// runs the Worker in local workerd.
+// The soak's parts: the mix of touches, the pacing, the samples, and SOAK.md (one part per target, from
+// soak.<target>.json). bench/soak-worker.ts runs it against the Worker in local workerd.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { engineAt } from "../packages/cli/src/remote.ts";
+import { createClient } from "@connectrpc/connect";
+import { fetchTransport } from "../packages/connect/src/index.ts";
 import { seeded, signalToProto } from "../packages/core/src/index.ts";
+import { EngineService } from "../packages/proto/src/index.ts";
+
+/** EngineService at `base` over Connect. */
+const engineAt = (base: string) => createClient(EngineService, fetchTransport({ fetch: (req) => fetch(req) }, { baseUrl: base.replace(/\/$/, "") }));
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -266,11 +270,8 @@ const n = (v: number): string => v.toLocaleString("en");
 const bad = (r: SoakResult): number => Object.entries(r.statuses).reduce((a, [s, c]) => a + (Number(s) >= 500 ? c : 0), 0);
 export const failed = bad;
 
-const TARGETS = ["memory", "sqlite", "worker", "memory-connect", "sqlite-connect", "worker-connect"];
-const TITLES: Record<string, string> = {
-  memory: "Dev server, memory store", sqlite: "Dev server, SQLite store", worker: "Worker (Durable Objects, in local workerd)",
-  "memory-connect": "Dev server, memory store, over Connect", "sqlite-connect": "Dev server, SQLite store, over Connect", "worker-connect": "Worker, over Connect",
-};
+const TARGETS = ["worker", "worker-connect"];
+const TITLES: Record<string, string> = { worker: "Worker (Durable Objects, in local workerd)", "worker-connect": "Worker, over Connect" };
 
 /**
  * Before a Connect soak: one more run with a long journal, for the slow readers. `entries` signals of `bytes` each,
@@ -344,9 +345,9 @@ export function writeReport(result?: SoakResult): void {
     "Parked runs touched at random over HTTP, eight at a time, for ten minutes. A touch is one of: read the run, read a",
     "page of its events, resend a signal it has seen (dropped, nothing written), open a live view and leave, a malformed",
     "body, a run that doesn't exist. None of them writes to a journal, so memory should stay flat: a slope is a leak.",
-    "Samples are taken every 15 s (after a forced GC, except on the Worker); the tables show one a minute.",
+    "Samples are taken every 15 s; the tables show one a minute.",
     "",
-    "`node --expose-gc bench/soak.ts [--store sqlite]` and `node bench/soak-worker.ts`, with `--minutes --runs --rate`.",
+    "`node bench/soak-worker.ts`, with `--minutes --runs --rate`.",
     "",
     "With `--api connect` the same touches go through an EngineService client (Connect over HTTP/1.1, binary), counted under",
     "the HTTP status of each answer's code, and four more readers take a long journal slowly with WatchRun all the while:",

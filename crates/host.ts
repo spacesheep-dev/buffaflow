@@ -1,16 +1,14 @@
 // A stand-in host for the `buffaflow` binary: HostService (proto/buffaflow/v1/host.proto) over Connect, answered
-// from the TS CLI's fixtures files. The binary has no stand-ins of its own (every step that isn't a flow node goes
+// from fixtures files (core's FixtureHost). The binary has no stand-ins of its own (every step that isn't a flow node goes
 // to a host at a URL), so this is what it is tried against: `node crates/host.ts --port 7450 --workflows <dir>`
-// serves every `<id>.json` graph in the folder with its `<id>.fixtures.json`, as `buffaflow dev` (TS) picks them;
+// serves every `<id>.json` graph in the folder with its `<id>.fixtures.json`, the workflows `buffaflow dev --workflows` lists;
 // `--graph g.json --fixtures f.json` serves one.
 import { createServer } from "node:http";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Graph, NodeTypeInfo, StepRequest } from "../packages/core/src/index.ts";
-import { FixtureHost, mergeInfo, type Fixtures } from "../packages/cli/src/host.ts";
+import { FixtureHost, mergeInfo, type Fixtures, type Graph, type NodeTypeInfo, type StepRequest } from "../packages/core/src/index.ts";
 import { hostRoutes } from "../packages/connect/src/index.ts";
-// @ts-expect-error resolved from the CLI's own dependencies: nothing is installed for crates/
-import { connectNodeAdapter } from "../packages/cli/node_modules/@connectrpc/connect-node/dist/esm/index.js";
+import { connectNodeAdapter } from "@connectrpc/connect-node";
 
 const args = process.argv.slice(2);
 const flag = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);

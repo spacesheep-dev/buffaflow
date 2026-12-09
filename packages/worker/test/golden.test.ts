@@ -1,13 +1,17 @@
 // Every graph in testdata/graphs, run in the Worker (its Durable Object, its SQLite, its alarm, its lock, a real
 // abort for each restart) on a test clock, and compared with its golden journal: the same entries, at the same
-// times, as core's runFixture writes on its memory backend (docs/semantics.md, 9).
+// times (docs/semantics.md, 9). Then the run is read again over Connect, in binary and in proto JSON: every entry and
+// the run's view come back as the engine gave them, so the proto converters carry every golden entry.
 //
-// The host is core's canned host inside the run's isolate, as in runFixture. Over the HOST binding, answers to steps
+// The host is core's canned host inside the run's isolate. Over the HOST binding, answers to steps
 // that run at once arrive one by one, so the journal takes them in arrival order (semantics 1.4): right, but not the
 // golden's order. engine.test.ts covers the binding.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { T0, parseDuration, type Graph, type HostFile, type RunId } from "@buffaflow/core";
+import { createClient } from "@connectrpc/connect";
+import { fetchTransport } from "@buffaflow/connect";
+import { T0, journalEntryFromProto, parseDuration, runViewFromProto, type Graph, type HostFile, type RunId } from "@buffaflow/core";
+import { EngineService } from "@buffaflow/proto";
 import type { Remote } from "../src/env.ts";
 import type { LimiterObject } from "../src/limiter-object.ts";
 import { engine, runObject, sleep } from "./helpers.ts";
@@ -19,6 +23,8 @@ const names = Object.keys(graphs)
   .filter((p) => !p.endsWith(".host.json"))
   .map((p) => p.slice(p.lastIndexOf("/") + 1, -".json".length))
   .sort();
+
+const clients = [false, true].map((json) => createClient(EngineService, fetchTransport(engine, { json })));
 
 const limiter = (scope: string) => env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
 
@@ -114,6 +120,13 @@ describe("golden journals, in the Worker", () => {
       const first = got.findIndex((l, j) => JSON.stringify(JSON.parse(l)) !== JSON.stringify(JSON.parse(want[j] ?? "null")));
       if (first >= 0) console.log(`${name} differs at line ${first}:\n  got  ${got.slice(first, first + 3).join("\n       ")}\n  want ${want.slice(first, first + 3).join("\n       ")}`);
       expect(parse(journal)).toEqual(parse(golden));
+
+      const entries = await engine.listRunEvents(run, 0, 5000);
+      const view = await engine.getRun(run);
+      for (const client of clients) {
+        expect((await client.listRunEvents({ run, afterSeq: 0, limit: 5000 })).events.map(journalEntryFromProto)).toEqual(entries);
+        expect(runViewFromProto((await client.getRun({ run })).run!)).toEqual(view);
+      }
 
       // No attempt was sent to the host twice, unless it was resumed or the object restarted.
       if (restarts === 0) {

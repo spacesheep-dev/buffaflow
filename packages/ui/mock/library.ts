@@ -1,6 +1,6 @@
 // The mock's library: node types for the fixture graphs' types, the workflows (the fixture graphs with data wires),
 // and settings. Served as /v1/node-types, /v1/workflows, /v1/workflows/:id and /v1/settings.
-import { FLOW_NODE_TYPES } from "../../core/src/check.ts";
+import { FLOW_NODE_TYPES } from "../../core/src/flow.ts";
 import type { Graph, GraphWire, Json, NodeTypeInfo, PortSpec, SettingsView } from "../../core/src/contract.ts";
 import type { MockRun } from "./derive.ts";
 import { graphs, Journal, runId } from "./fixtures.ts";

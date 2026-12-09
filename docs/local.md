@@ -1,69 +1,64 @@
 # Running graphs on your laptop
 
-`buffaflow` runs a graph on your machine: the same engine as in production, a SQLite file instead of Durable
-Objects, and stand-in nodes instead of Spacesheep. No accounts, no keys. Five minutes, start to finish.
+`buffaflow` runs a graph on your machine: the same engine as in production (the Rust core), a SQLite file instead of
+Durable Objects, and a stand-in host instead of Spacesheep. No accounts, no keys. Five minutes, start to finish.
 
 ## Quick start
 
-You need Node 22.5 or newer and pnpm.
+You need Rust (cargo), Node 22.5 or newer and pnpm.
 
 ```sh
 git clone <this repo> buffaflow && cd buffaflow
 pnpm install
-alias buffaflow="node $PWD/packages/cli/bin/buffaflow.ts"   # or: pnpm -s buffaflow …
+(cd crates && cargo build -p buffaflow)
+alias buffaflow="$PWD/crates/target/debug/buffaflow"
 ```
 
-**1. Make a graph.** `new` writes a small one: someone asks for a greeting, the engine writes it, a person approves
-it, a router checks the answer, and a notify step sends it (it fails once, then a retry gets through).
+**1. Start a stand-in host.** The engine runs flow nodes (router, for each, join, wait) itself and sends every other
+node to a host at a URL. `crates/host.ts` is a stand-in: it answers each workflow's steps from its fixtures file.
+The UI's seed workflows make a good start: a tag is pushed, a build runs, a person approves, and it ships.
 
 ```sh
-buffaflow new hello
-```
-
-```
-made hello/: graph.json (5 nodes), fixtures.json (canned answers), input.json
-run it:  buffaflow run hello/graph.json --input hello/input.json
+mkdir -p try/workflows && cp packages/ui/scripts/real/approval*.json try/workflows/ && cd try
+node ../crates/host.ts --port 7450 --workflows workflows &
+export BUFFAFLOW_HOST=http://127.0.0.1:7450
 ```
 
 **2. Run it.** Each step prints a line as it happens, with its time. The run stops at the approval: it waits for a
 person.
 
 ```sh
-buffaflow run hello/graph.json --input hello/input.json
+buffaflow run workflows/approval.json --workflow approval --input '{"tag":"v2.4.0"}'
 ```
 
 ```
-22:45:26.773  run run_01M98FEZKM841NQ7X6N1K56BQ0 started: 5 nodes, graph 1
-22:45:26.773  ▶ start          started
-22:45:26.773  ✓ start          done  0ms  {"name":"Ada"}
-22:45:26.773  ▶ greet          started
-22:45:27.081  ✓ greet          done  308ms  {"greeting":"Hello, Ada!"}
-22:45:27.081  ▶ approve        started
-22:45:27.081  ⏸ approve        waits on answer "answer" {"step":"approve"}, gives up 2026-12-08 22:45:27.081
+02:56:48.611  run run_01M9CBPVZ31M37YR1T1D7JMJSF started: 5 nodes, graph 1
+02:56:48.611  ▶ tagged         started
+02:56:48.611  ✓ tagged         done  0ms  {"tag":"v2.4.0"}
+02:56:48.611  ▶ build          started
+02:56:49.016  ✓ build          done  405ms  {"artifact":"app-v2.4.0.tgz"}
+02:56:49.016  ▶ ask            started
+02:56:49.019  ⏸ ask            waits on answer "answer" {"ask":"deploy-run_01M9CBPVZ31M37YR1T1D…, gives up 2026-12-12 02:56:49.019
 
-run_01M98FEZKM841NQ7X6N1K56BQ0 is waiting: approve: waiting on answer
-  send it:   buffaflow signal run_01M98FEZKM841NQ7X6N1K56BQ0 answer '{"step":"approve"}'
-  carry on:  buffaflow resume run_01M98FEZKM841NQ7X6N1K56BQ0   (or keep buffaflow dev running)
+run_01M9CBPVZ31M37YR1T1D7JMJSF is waiting: ask: waiting on answer
+  send it:   buffaflow signal run_01M9CBPVZ31M37YR1T1D7JMJSF answer '{"ask":"deploy-run_01M9CBPVZ31M37YR1T1D7JMJSF"}'
+  carry on:  buffaflow resume run_01M9CBPVZ31M37YR1T1D7JMJSF   (or keep buffaflow dev running)
 ```
 
-**3. Answer it.** Copy the `signal` line it printed and add your answer. The run carries on: the router takes the
-`yes` path, the notify step fails once, the engine retries it a second later, and the run ends.
+**3. Answer it.** Copy the `signal` line it printed and add your answer. The run carries on down the `approve` path
+and ends.
 
 ```sh
-buffaflow signal <run> answer '{"step":"approve","ok":true}'
+buffaflow signal <run> answer '{"ask":"deploy-<run>","choice":"approve"}'
 ```
 
 ```
-22:45:31.463  ↘ signal         answer {"step":"approve","ok":true}
-22:45:31.463  ↪ approve        takes the signal
-22:45:31.466  ✓ approve        done  {"step":"approve","ok":true}
-22:45:31.466  ▶ route          started
-22:45:31.466  ✓ route          done → yes  0ms  {"value":true,"route":"yes"}
-22:45:31.466  ▶ send           started
-22:45:31.670  ✗ send           failed (attempt 1): rate limited; retry at 22:45:32.670
-22:45:32.673  ▶ send           started (attempt 2)
-22:45:32.874  ✓ send           done  201ms  {"sent":true,"text":"Hello, Ada!"}
-22:45:32.874  ■ run done
+02:57:01.166  ↘ signal         answer {"ask":"deploy-run_01M9CBQ7SHKK113GHNA2Y55NCN","c…
+02:57:01.166  ↪ ask            takes the signal
+02:57:01.168  ✓ ask            done → approve  {"choice":"approve"}
+02:57:01.168  ▶ ship           started
+02:57:01.470  ✓ ship           done  302ms  {"url":"https://example.com/app/app-v2.4.0.tgz"}
+02:57:01.470  ■ run done
 ```
 
 **4. Look back.** Every run is a journal in `runs.sqlite`, here in this folder.
@@ -78,11 +73,11 @@ buffaflow history <run>      # the journal, one line per entry
 
 ```sh
 pnpm --filter @buffaflow/ui build
-buffaflow dev                # open http://127.0.0.1:7420
+buffaflow dev --ui ../packages/ui/dist   # open http://127.0.0.1:7420
 ```
 
-It serves the runs UI and the HTTP API (`/v1/runs`, the same calls the Worker answers) over `runs.sqlite`, and wakes
-runs when a retry or a timer is due. Leave it running while you work.
+It serves the runs UI and the Connect API (the same calls the Worker answers) over `runs.sqlite`, lists the
+workflows in `workflows/`, and wakes runs when a retry or a timer is due. Leave it running while you work.
 
 That's it. The rest of this page is what to reach for next.
 
@@ -98,23 +93,24 @@ That's it. The rest of this page is what to reach for next.
 | `show <run>` | The run and one row per step. |
 | `history <run>` | The journal. `--json` gives the entries as they're stored. |
 | `export <run> > run.jsonl` | The journal as a file: from here, from the Worker's `/journal`, or from Spacesheep. |
-| `replay run.jsonl` | Rebuilds the run in memory from the journal and checks the engine writes the same one. `--db` reads big values (blobs) from the runs file the journal came from; `--host` gives a test graph's node types and limits. |
-| `new <name>` | A graph, its fixtures and an input to start from. |
-| `dev [--port 7420]` | The HTTP API, the runs UI, and a timer loop. |
+| `replay run.jsonl` | Rebuilds the run in memory from the journal and checks the engine writes the same one. `--db` reads big values (blobs) from the runs file the journal came from. |
+| `check <graph.json>` | Every problem in a graph (`--host` for its node types). |
+| `dev [--port 7420]` | The Connect API, the runs UI, and a timer loop. `--workflows <folder>` (default `workflows`), `--ui <folder>`. |
 
-Every command takes `--db <file>` (default `runs.sqlite`, or `$BUFFAFLOW_DB`) and `--json`. `run`, `resume` and
+Every command takes `--db <file>` (default `runs.sqlite`, or `$BUFFAFLOW_DB`) and `--json`; `--host` (or
+`$BUFFAFLOW_HOST`) is the host's URL. `run` also takes `--workflow`, `--scope` and `--start-key`. `run`, `resume` and
 `signal` stay up to `--wait 60s` for a retry or a timer that's nearly due; past that they leave the run for `resume`
 or `dev`. Exit codes: 0 done or waiting, 1 failed, 2 a usage mistake.
 
 ## Stand-in nodes: fixtures
 
 The engine runs flow nodes (router, for each, join, wait) itself; every other node goes to a host. Locally the host is
-a fixtures file of canned answers. `run` uses `fixtures.json` beside the graph, or `--host <file>`. A run remembers its
-fixtures, so `resume`, `signal` and `dev` use the same ones.
+`crates/host.ts`, answering from a fixtures file of canned answers: `--workflows <folder>` serves every `<id>.json`
+with its `<id>.fixtures.json`, `--graph g.json --fixtures f.json` serves one.
 
 ```jsonc
 {
-  "workflow": "hello",                       // optional defaults for `run`: workflow, scope, input, startKey
+  "input": { "text": "Ada" },               // the input the UI's seed script starts it with
   "steps": {
     "greet": { "done": { "outputs": { "greeting": "{{input.text}}" } }, "delay": "300ms" },
     "approve": { "wait": { "on": "answer", "timeout": "1d" } },
@@ -140,36 +136,35 @@ fixtures, so `resume`, `signal` and `dev` use the same ones.
   `run` (or named `then`, `failed`, `timeout`, or a port an answer takes) is an execution port. `nodeTypes` adds what
   the graph can't show. So locally any type name runs: a misspelt type is caught by the real host, not here.
 
-This is the same format as the core's test graphs (`testdata/graphs/<name>.host.json`), so any of them runs as is:
-`buffaflow run testdata/graphs/<name>.json --host testdata/graphs/<name>.host.json`.
-
 ## A real host
 
-`--host http://localhost:8787` sends each step to a running host instead: `POST /steps/run` with a `StepRequest`,
-answered with a `StepResult` (`packages/core/src/contract.ts`). A host that takes the request and never answers before
-the step's deadline gets `unknownOutcome` (the engine asks a person rather than send twice); a refused connection
-or a 5xx is retried.
+`--host <url>` is any HostService (`proto/buffaflow/v1/host.proto`) over Connect: `RunStep` with a `StepRequest`,
+answered with a `StepResult` (`packages/core/src/contract.ts`), plus `CancelJob` and `ListNodeTypes`. A host that
+takes the request and never answers before the step's deadline gets `unknownOutcome` (the engine asks a person rather
+than send twice); a refused connection or a 5xx is retried.
 
 ## Crashes
 
 The engine writes a step's result and what comes next in one append, so a crash loses nothing. To see it, give
-`greet` a `"delay": "10s"` in `hello/fixtures.json`, kill the run while greet is with the host, and resume it:
+`build` a `"delay": "10s"` in `workflows/approval.fixtures.json` (and restart the host), kill the run while build
+is with the host, and resume it:
 
 ```sh
-buffaflow run hello/graph.json --input hello/input.json &
-kill -9 %1                       # while greet is running
+buffaflow run workflows/approval.json --input '{"tag":"v2.4.0"}' &
+kill -9 %1                       # while build is running
 buffaflow ls                  # the run is still "running"
 buffaflow resume <run>
 ```
 
-The step that was with the host is sent again with the same key, and every step is done once. The test suite does this
-on every run (`packages/cli/test/crash.test.ts`), and `--calls calls.jsonl` logs each host call if you want to look.
+The step that was with the host is sent again with the same key, and every step is done once. `crates/host.ts` counts
+the steps it was sent at `GET /calls`.
 
 ## Where things are
 
 | | |
 |---|---|
-| Runs | `runs.sqlite` (the journal, the run index, timers), plus the CLI's own `cli_runs` and `cli_calls` tables |
-| The CLI | `packages/cli`: no build step, Node runs the TypeScript |
-| The runs UI | `packages/ui/dist`, served by `dev`; a placeholder page until it's built |
+| Runs | `runs.sqlite` (the journal, the run index, timers) |
+| The CLI | `crates/buffaflow` (`cargo build -p buffaflow`) |
+| The stand-in host | `crates/host.ts`: Node runs the TypeScript, no build step |
+| The runs UI | `packages/ui/dist`, served by `dev --ui`; a placeholder page until it's built |
 | The rules the engine follows | `docs/semantics.md` |

@@ -1,7 +1,8 @@
 // {{ node.port }} refs: what refsIn reads from a node's text, and syncRefInputs keeping ref inputs and their wires
-// in step with it.
+// in step with it as the editor's text is typed. What it makes is checked by the engine itself (engineCheck).
 import { describe, expect, it } from "vitest";
-import { checkGraph, refsIn, syncRefInputs, testNodeTypes, type Graph, type GraphNode } from "../src/index.ts";
+import { refsIn, syncRefInputs, testNodeTypes, type Graph, type GraphNode } from "@buffaflow/core";
+import { engineCheck } from "./engine-check.ts";
 
 const ev: GraphNode = { id: "ev", type: "test.event" };
 const graph = (b: Partial<GraphNode>, more: Partial<Graph> = {}): Graph => ({
@@ -32,9 +33,9 @@ describe("refsIn", () => {
     const g = syncRefInputs(graph({ values: { body: { title: "{{ a.out.title }}", tags: ["{{ gone.out }}"] } } }));
     expect(b(g).refInputs).toEqual([{ name: "a.out" }]);
     expect(refWires(g)).toEqual([{ from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } }]);
-    expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ gone.out }} has no wire, so it fills in empty"]);
+    expect(engineCheck(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ gone.out }} has no wire, so it fills in empty"]);
     const said = { ...g, nodes: g.nodes.map((n) => (n.id === "b" ? { ...n, refInputs: [...n.refInputs!, { name: "gone.out" }] } : n)) };
-    expect(checkGraph(said, testNodeTypes()).filter((p) => p.severity === "error").map((p) => p.message)).toEqual(["b: {{ gone.out }} reads gone, which isn't in the graph"]);
+    expect(engineCheck(said, testNodeTypes()).filter((p) => p.severity === "error").map((p) => p.message)).toEqual(["b: {{ gone.out }} reads gone, which isn't in the graph"]);
   });
 });
 
@@ -45,11 +46,11 @@ describe("refs with a path", () => {
     const g = syncRefInputs(graph({ values: { text: "{{ a.out.title }}", more: "{{ a.out.who }}" } }));
     expect(b(g).refInputs).toEqual([{ name: "a.out" }]);
     expect(refWires(g)).toEqual([{ from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } }]);
-    expect(checkGraph(g, testNodeTypes())).toEqual([]);
+    expect(engineCheck(g, testNodeTypes())).toEqual([]);
   });
   it("aren't a ref input's name: that is node.port only", () => {
     const g = graph({ refInputs: [{ name: "a.out.title" }] });
-    expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toContain('b: ref input "a.out.title" must be node.port');
+    expect(engineCheck(g, testNodeTypes()).map((p) => p.message)).toContain('b: ref input "a.out.title" must be node.port');
   });
 });
 
@@ -61,7 +62,7 @@ describe("syncRefInputs", () => {
       { from: { node: "a", port: "out" }, to: { node: "b", port: "a.out" } },
       { from: { node: "ev", port: "who" }, to: { node: "b", port: "ev.who" } },
     ]);
-    expect(checkGraph(g, testNodeTypes())).toEqual([]);
+    expect(engineCheck(g, testNodeTypes())).toEqual([]);
   });
 
   it("takes them away when the text no longer has the ref, and keeps other wires", () => {
@@ -86,7 +87,7 @@ describe("syncRefInputs", () => {
     const g = syncRefInputs(graph({ values: { text: "{{ state.count }} {{ b.out }} {{ gone.out }} {{ state.nope }}" } }, { state: [{ name: "count", type: "number" }] }));
     expect(b(g).refInputs).toEqual([{ name: "state.count" }]);
     expect(refWires(g)).toEqual([{ from: { node: "state", port: "count" }, to: { node: "b", port: "state.count" } }]);
-    expect(checkGraph(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ b.out }} has no wire, so it fills in empty", "b: {{ gone.out }} has no wire, so it fills in empty", "b: {{ state.nope }} has no wire, so it fills in empty"]);
+    expect(engineCheck(g, testNodeTypes()).map((p) => p.message)).toEqual(["b: {{ b.out }} has no wire, so it fills in empty", "b: {{ gone.out }} has no wire, so it fills in empty", "b: {{ state.nope }} has no wire, so it fills in empty"]);
   });
 
   it("keeps a ref input's type and adds no second wire when one is there", () => {

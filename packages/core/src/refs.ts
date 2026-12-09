@@ -1,9 +1,9 @@
 // {{ node.port }} refs in a node's text values. A ref reads another node's output: the node gets a ref input named
 // "node.port" (GraphNode.refInputs) and a data wire from node.port into it, and the text keeps {{ node.port }}, which
-// the engine fills from that input (docs/semantics.md, 4). checkGraph checks them; syncRefInputs keeps them in step
+// the engine fills from that input (docs/semantics.md, 4). The engine checks them; syncRefInputs keeps them in step
 // with the text as it's typed.
 import type { Graph, GraphNode, GraphWire, PortSpec } from "./contract.ts";
-import { STATE_NODE } from "./plan.ts";
+import { STATE_NODE } from "./flow.ts";
 
 export interface Ref {
   /** "find.record": the ref input's name. A ref in text may go on with a path into its value: {{ find.record.title }}. */
@@ -86,33 +86,3 @@ export function syncRefInputs(graph: Graph): Graph {
   return changed ? { ...graph, nodes, wires } : graph;
 }
 
-/** What a graph knows about a ref's source, for refProblems: checkGraph and compile each answer from their own model. */
-export interface RefSources {
-  /** A data wire from `from`.`port` ends at the ref input `to`. */
-  wired(to: string, from: string, port: string): boolean;
-  field(name: string): boolean;
-  /** undefined: no node with that id; else whether it has run when the reader starts (upstream of it, or a value node). */
-  before(node: string): boolean | undefined;
-}
-
-/** Each way a node's ref inputs are wrong, with the words checkGraph and compile both use. */
-export function refProblems(node: GraphNode, src: RefSources): { port: string; message: string }[] {
-  const out: { port: string; message: string }[] = [];
-  for (const r of Array.isArray(node.refInputs) ? node.refInputs : []) {
-    const name = typeof r?.name === "string" ? r.name : "";
-    const ref = parseRef(name);
-    const say = (message: string) => out.push({ port: name, message });
-    if (!ref) {
-      say(`${node.id}: ref input ${JSON.stringify(name)} must be node.port`);
-      continue;
-    }
-    const at = `${node.id}: {{ ${name} }}`;
-    if (ref.node === STATE_NODE ? !src.field(ref.port) : src.before(ref.node) === undefined) {
-      say(ref.node === STATE_NODE ? `${at} reads state field ${ref.port}, which isn't in the graph` : `${at} reads ${ref.node}, which isn't in the graph`);
-      continue;
-    }
-    if (!src.wired(name, ref.node, ref.port)) say(`${at} needs a wire from ${name}`);
-    if (ref.node !== STATE_NODE && !src.before(ref.node)) say(`${at} reads ${ref.node}, which doesn't run before ${node.id}`);
-  }
-  return out;
-}

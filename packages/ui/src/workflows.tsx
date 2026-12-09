@@ -773,7 +773,7 @@ function StartScreen({ client, wf, name, types, runs, now, onClose, onStarted }:
       <p class="st-cli">
         From a terminal:{" "}
         <code>
-          buffaflow run {wf.id}.json --remote {client.base || location.origin} --workflow {wf.id}
+          buffaflow run {wf.id}.json --workflow {wf.id}
           {cliInput && typeof cliInput === "object" && Object.keys(cliInput).length ? ` --input '${JSON.stringify(cliInput)}'` : ""}
           {key.trim() ? ` --start-key ${key.trim()}` : ""}
         </code>

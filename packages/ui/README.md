@@ -36,7 +36,7 @@ load. (`graph-runs.js` works on its own.)
 | `pnpm stills [dir]` | Stills of every screen and state, 1440 and 390 wide, light and dark |
 | `node scripts/smoke.ts [--base url]` | Drives the runs keys and actions against an engine and checks the result |
 | `node scripts/smoke-app.ts [--base url --workflow id]` | The same for the library: workflows, start, the graph tab, answering an ask, node types, settings |
-| `sh scripts/real/seed.sh [dir] [port]` | Seeds the real engine with the runs both smoke tests expect and serves it with `buffaflow dev` |
+| `sh scripts/real/seed.sh [dir] [port] [host port]` | Seeds the Rust engine (`crates/target/debug/buffaflow`, built if missing) with the runs both smoke tests expect, behind `crates/host.ts`, and serves it with `buffaflow dev` |
 
 The mock forces states with a path prefix: `base-url=http://localhost:8787/x/empty` (or `fail`, `fail-run`,
 `fail-list`, `fail-payload`, `slow-3000`, comma-separated). Golden journals in `testdata/golden/*.jsonl` show up as
