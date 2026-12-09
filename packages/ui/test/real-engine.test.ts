@@ -40,7 +40,9 @@ const procs: ChildProcess[] = [];
 let client: Client;
 
 beforeAll(async () => {
-  if (!existsSync(bin)) execFileSync("cargo", ["build", "-q", "-p", "buffaflow"], { cwd: join(root, "crates"), stdio: "inherit" });
+  // cargo from ~/.cargo/bin too, as the root `wasm` script finds it.
+  const PATH = `${process.env.HOME}/.cargo/bin:${process.env.PATH}`;
+  if (!existsSync(bin)) execFileSync("cargo", ["build", "-q", "-p", "buffaflow"], { cwd: join(root, "crates"), stdio: "inherit", env: { ...process.env, PATH } });
   dir = mkdtempSync(join(tmpdir(), "bf-ui-real-"));
   for (const g of ["approval", "invoice"]) for (const f of [`${g}.json`, `${g}.fixtures.json`]) cpSync(join(seeds, f), join(dir, "workflows", f));
   const [hostPort, port] = [await freePort(), await freePort()];
