@@ -406,17 +406,18 @@ impl Store for SqliteStore {
         self.0.flush_index()?;
         let mut wher: Vec<String> = Vec::new();
         let mut params: Vec<P> = Vec::new();
+        if let Some(scope) = &q.scope {
+            wher.push("scope = ?".into());
+            params.push(P::T(scope));
+        }
+        if let Some(workflow) = &q.workflow {
+            wher.push("workflow = ?".into());
+            params.push(P::T(workflow));
+        }
+        let limit = (q.limit.unwrap_or(50.0).trunc() as i64).clamp(1, 500);
         if q.order.as_deref() == Some("waiting") {
             // written in, not passed, so the index over waiting rows only can serve it
             wher.push("status = 'waiting'".into());
-            if let Some(scope) = &q.scope {
-                wher.push("scope = ?".into());
-                params.push(P::T(scope));
-            }
-            if let Some(workflow) = &q.workflow {
-                wher.push("workflow = ?".into());
-                params.push(P::T(workflow));
-            }
             if let Some(kinds) = q.waiting_on.as_ref().filter(|k| !k.is_empty()) {
                 wher.push(format!("waiting_on IN ({})", vec!["?"; kinds.len()].join(", ")));
                 params.extend(kinds.iter().map(|on| P::I(wait_rank(Some(on)) as i64)));
@@ -426,21 +427,12 @@ impl Store for SqliteStore {
                 wher.push(format!("({WAITING_SQL_KEY}) > (?, ?, ?, ?)"));
                 params.extend([P::I(a.k as i64), num(a.d), num(a.u), P::T(&a.r)]);
             }
-            let limit = (q.limit.unwrap_or(50.0).trunc() as i64).clamp(1, 500);
             params.push(P::I(limit + 1));
             let mut runs = Vec::new();
             self.0.run(&format!("SELECT {INDEX_COLUMNS} FROM runs WHERE {} ORDER BY {WAITING_SQL_KEY} LIMIT ?", wher.join(" AND ")), &params, &mut |r| Ok(runs.push(index_row(r))))?;
             let more = runs.len() as i64 > limit;
             runs.truncate(limit as usize);
             return Ok(RunsPage { cursor: runs.last().filter(|_| more).map(|last| WaitingKey::of(last).cursor()), runs });
-        }
-        if let Some(scope) = &q.scope {
-            wher.push("scope = ?".into());
-            params.push(P::T(scope));
-        }
-        if let Some(workflow) = &q.workflow {
-            wher.push("workflow = ?".into());
-            params.push(P::T(workflow));
         }
         if let Some(status) = q.status.as_ref().filter(|s| !s.is_empty()) {
             wher.push(format!("status IN ({})", vec!["?"; status.len()].join(", ")));
@@ -467,7 +459,6 @@ impl Store for SqliteStore {
             }
             params.extend([num(*t), P::T(r)]);
         }
-        let limit = (q.limit.unwrap_or(50.0).trunc() as i64).clamp(1, 500);
         params.push(P::I(limit + 1));
         let sql = format!(
             "SELECT {INDEX_COLUMNS} FROM runs{}{} ORDER BY {}started_at DESC, run DESC LIMIT ?",

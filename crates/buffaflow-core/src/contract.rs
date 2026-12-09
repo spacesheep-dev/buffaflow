@@ -372,7 +372,7 @@ pub enum Body {
 }
 
 /// One row per run, kept up to date by the engine after each append.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunIndexRow {
     pub run: String,
     pub scope: String,

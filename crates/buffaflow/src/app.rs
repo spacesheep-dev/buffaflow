@@ -534,33 +534,6 @@ impl App {
         let _ = self.leases.take(&started.run);
         Ok(started)
     }
-    fn signal(&mut self, run: &str, body: &Value) -> Answered<String> {
-        let signal = Signal { id: name_of(body.get("id"), "id")?, name: name_of(body.get("name"), "name")?, payload: body.get("payload").cloned() };
-        self.must_exist(run)?;
-        let id = signal.id.clone();
-        self.own(run)?;
-        self.engine.signal(run, signal)?;
-        Ok(id)
-    }
-    fn cancel(&mut self, run: &str, body: &Value) -> Answered<()> {
-        let reason = match body.get("reason") {
-            None => "cancelled",
-            Some(Value::String(r)) if r.is_empty() => "cancelled",
-            Some(Value::String(r)) => r.as_str(),
-            Some(_) => return Err(invalid("reason: must be a string")),
-        };
-        self.must_exist(run)?;
-        self.own(run)?;
-        Ok(self.engine.cancel(run, reason)?)
-    }
-
-    /// One page of a run's journal, each line through `each`: at most `limit` entries (default and most: 5,000).
-    fn events(&self, run: &str, after: u64, limit: Option<u64>, each: &mut dyn FnMut(&str) -> Result<()>) -> Answered<()> {
-        self.must_exist(run)?;
-        self.store.read_lines(run, after, (limit.unwrap_or(EVENTS_PAGE_MAX as u64) as usize).min(EVENTS_PAGE_MAX), each)?;
-        Ok(())
-    }
-
     /// A run's entries from `after` on, then each new one as it is appended, until the run has ended.
     fn watch(&mut self, run: &str, after: u64) -> Answered<Reply> {
         self.must_exist(run)?;
@@ -627,11 +600,7 @@ impl App {
         let (service, method) = req.path["/buffaflow.v1.".len()..].split_once('/').unwrap_or(("", ""));
         let run = text(&m, "run");
         let ok = |v: Value| Ok(json_reply(200, to_json(&v)));
-        let actor = |body: &mut Value| {
-            if let Some(a) = field(&m, "actor") {
-                body["actor"] = a.clone();
-            }
-        };
+        let named = |o: &Value, key: &str| Some(text(o, key)).filter(|s| !s.is_empty()).map(String::from).ok_or_else(|| invalid(format!("{key}: must be a string, and not empty")));
         match (service, method) {
             ("EngineService", "StartRun") => {
                 if field(&m, "graph").is_none() {
@@ -644,11 +613,17 @@ impl App {
                 if to_json(&m).len() > SIGNAL_MAX {
                     return Err(fail(413, "too_large", format!("body: is over {SIGNAL_MAX} bytes")));
                 }
-                self.signal(run, &wire::signal_from(field(&m, "signal")))?;
+                let s = field(&m, "signal").unwrap_or(&Value::Null);
+                let signal = Signal { id: named(s, "id")?, name: named(s, "name")?, payload: field(s, "payload").cloned() };
+                self.must_exist(run)?;
+                self.own(run)?;
+                self.engine.signal(run, signal)?;
                 ok(json!({}))
             }
             ("EngineService", "CancelRun") => {
-                self.cancel(run, &json!({ "reason": text(&m, "reason") }))?;
+                self.must_exist(run)?;
+                self.own(run)?;
+                self.engine.cancel(run, Some(text(&m, "reason")).filter(|r| !r.is_empty()).unwrap_or("cancelled"))?;
                 ok(json!({}))
             }
             ("EngineService", "WakeRun") => {
@@ -657,22 +632,12 @@ impl App {
                 self.engine.wake(run)?;
                 ok(json!({}))
             }
-            ("EngineService", "RetryStep") => {
-                let mut body = json!({ "step": text(&m, "step") });
-                actor(&mut body);
-                let step = name_of(body.get("step"), "step")?;
+            ("EngineService", "RetryStep" | "ResetToNode") => {
+                let name = named(&m, if method == "RetryStep" { "step" } else { "node" })?;
                 self.must_exist(run)?;
                 self.own(run)?;
-                self.engine.retry_step(run, &step, body.get("actor").cloned())?;
-                ok(json!({}))
-            }
-            ("EngineService", "ResetToNode") => {
-                let mut body = json!({ "node": text(&m, "node") });
-                actor(&mut body);
-                let node = name_of(body.get("node"), "node")?;
-                self.must_exist(run)?;
-                self.own(run)?;
-                self.engine.reset_to_node(run, &node, body.get("actor").cloned())?;
+                let actor = field(&m, "actor").cloned();
+                if method == "RetryStep" { self.engine.retry_step(run, &name, actor)? } else { self.engine.reset_to_node(run, &name, actor)? }
                 ok(json!({}))
             }
             ("EngineService", "ListRuns") => {
@@ -693,9 +658,11 @@ impl App {
                 ok(json!({ "run": wire::run_view_to(&buffaflow_core::json::to_value(&view))? }))
             }
             ("EngineService", "ListRunEvents") => {
+                // One page of the journal: at most `limit` entries (default and most: 5,000).
                 let mut events: Vec<String> = Vec::new();
-                let limit = Some(number(&m, "limit") as u64).filter(|n| *n > 0);
-                self.events(run, number(&m, "afterSeq") as u64, limit, &mut |line| Ok(events.push(to_json(&wire::entry_to(&parse_js(line)?)?))))?;
+                let limit = Some(number(&m, "limit") as usize).filter(|n| *n > 0).unwrap_or(EVENTS_PAGE_MAX).min(EVENTS_PAGE_MAX);
+                self.must_exist(run)?;
+                self.store.read_lines(run, number(&m, "afterSeq") as u64, limit, &mut |line| Ok(events.push(to_json(&wire::entry_to(&parse_js(line)?)?))))?;
                 Ok(json_reply(200, if events.is_empty() { "{}".into() } else { format!("{{\"events\":[{}]}}", events.join(",")) }))
             }
             ("EngineService", "GetPayload") => {
@@ -724,25 +691,7 @@ impl App {
             }
             ("LibraryService", "ListWorkflows") => {
                 let scope = Some(text(&m, "scope")).filter(|s| !s.is_empty());
-                let list: Vec<Value> = self
-                    .workflow_summaries(scope, field(&m, "includeArchived").and_then(Value::as_bool).unwrap_or(false))?
-                    .iter()
-                    .map(|w| {
-                        let mut o = json!({ "id": w["id"], "updatedAt": wire::time_to(w["updatedAt"].as_f64().unwrap_or(0.0)) });
-                        for key in ["name", "nodes"] {
-                            if w.get(key).is_some_and(|v| *v != json!(0)) {
-                                o[key] = w[key].clone();
-                            }
-                        }
-                        if let Some(at) = w.get("archivedAt").and_then(Value::as_f64) {
-                            o["archivedAt"] = wire::time_to(at);
-                        }
-                        if let Some(last) = w.get("lastRun") {
-                            o["lastRun"] = json!({ "run": last["run"], "status": format!("RUN_STATUS_{}", last["status"].as_str().unwrap_or("").to_uppercase()), "startedAt": wire::time_to(last["startedAt"].as_f64().unwrap_or(0.0)) });
-                        }
-                        o
-                    })
-                    .collect();
+                let list = self.workflow_summaries(scope, field(&m, "includeArchived").and_then(Value::as_bool).unwrap_or(false))?;
                 ok(if list.is_empty() { json!({}) } else { json!({ "workflows": list }) })
             }
             ("LibraryService", "GetWorkflow") => {
@@ -890,7 +839,8 @@ impl App {
             io(e)
         })
     }
-    /// Every workflow in the folder, with its newest run; archived ones only when asked. A file that isn't JSON is left out.
+    /// Every workflow in the folder, with its newest run, as ListWorkflows answers them; archived ones only when asked.
+    /// A file that isn't JSON is left out.
     fn workflow_summaries(&mut self, scope: Option<&str>, include_archived: bool) -> Answered<Vec<Value>> {
         let mut ids: Vec<String> = std::fs::read_dir(&self.workflows)
             .into_iter()
@@ -902,19 +852,22 @@ impl App {
         let mut list = Vec::new();
         for id in ids {
             let Ok(Some(w)) = self.read_workflow(&id) else { continue };
-            let mut summary = json!({ "id": id, "nodes": w.graph["nodes"].as_array().map_or(0, Vec::len), "updatedAt": w.updated_at });
+            let mut summary = json!({ "id": id, "updatedAt": wire::time_to(w.updated_at) });
             if let Some(name) = w.name {
                 summary["name"] = name.into();
+            }
+            if let Some(nodes) = w.graph["nodes"].as_array().filter(|n| !n.is_empty()) {
+                summary["nodes"] = nodes.len().into();
             }
             if let Some(at) = w.archived_at {
                 if !include_archived {
                     continue;
                 }
-                summary["archivedAt"] = at.into();
+                summary["archivedAt"] = wire::time_to(at);
             }
             let q = ListRunsQuery { workflow: Some(id), scope: scope.map(String::from), limit: Some(1.0), ..Default::default() };
             if let Some(last) = self.engine.list_runs(&q)?.runs.first() {
-                summary["lastRun"] = json!({ "run": last.run, "status": last.status, "startedAt": last.started_at });
+                summary["lastRun"] = json!({ "run": last.run, "status": format!("RUN_STATUS_{}", last.status.to_uppercase()), "startedAt": wire::time_to(last.started_at) });
             }
             list.push(summary);
         }

@@ -330,16 +330,6 @@ pub fn signal_to(s: &Value) -> Value {
     }
     o.into()
 }
-pub fn signal_from(s: Option<&Value>) -> Value {
-    let s = s.unwrap_or(&Value::Null);
-    let mut o = Obj::new();
-    o.insert("id".into(), text(s, "id").into());
-    o.insert("name".into(), text(s, "name").into());
-    if let Some(payload) = field(s, "payload") {
-        o.insert("payload".into(), payload.clone());
-    }
-    o.into()
-}
 pub fn wait_to(w: &Value) -> Result<Value> {
     let mut o = Obj::new();
     o.insert("on".into(), enum_to(WAIT_ON, text(w, "on"))?);

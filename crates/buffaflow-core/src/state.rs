@@ -84,13 +84,14 @@ impl<K: Hash + Eq + Clone, V> Ordered<K, V> {
 }
 pub type OrderedSet = Ordered<usize, ()>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
     Ready,
     Running,
     Waiting,
     Asking,
     Retry,
+    #[default]
     Done,
     Failed,
     TimedOut,
@@ -130,7 +131,7 @@ impl Stored {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Step {
     pub id: Rc<str>,
     /// Its node, as an index into the plan's nodes.
@@ -218,7 +219,7 @@ pub struct JoinRec {
     pub side: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct RunState {
     pub run: String,
     pub scope: String,
@@ -268,8 +269,6 @@ pub fn permissive(name: &str) -> Option<NodeTypeInfo> {
         kind: NodeKind::Action,
         inputs: vec![],
         outputs: vec![PortSpec { name: "timeout".into(), execution: true, ..Default::default() }],
-        timeout: None,
-        version: None,
         ..Default::default()
     })
 }
@@ -388,37 +387,9 @@ impl RunState {
         let (plan, iter) = self.node_of(id)?;
         let attempt = if self.attempts.is_empty() { 0 } else { self.attempts.get(id).copied().unwrap_or(0) };
         let id: Rc<str> = id.into();
-        let step = Step {
-            id: id.clone(),
-            plan,
-            flow: self.plan.nodes[plan].flow,
-            iter,
-            pulled,
-            side,
-            phase: Phase::Done,
-            open: false,
-            attempt,
-            budget_base: attempt,
-            resets: if self.reset_counts.is_empty() { 0 } else { self.reset_counts.get(&*id).copied().unwrap_or(0) },
-            input: None,
-            outputs: None,
-            run_seq: 0,
-            started_at: 0.0,
-            first_at: None,
-            ended_at: None,
-            first_seq: None,
-            last_seq: None,
-            wait: None,
-            deadline: None,
-            retry_at: None,
-            resume: None,
-            error: None,
-            skipped: false,
-            arrived: None,
-            iter_started: 0,
-            items: None,
-            item_count: None,
-        };
+        // It is made closed (Done is the default): set_phase below opens and counts it.
+        let resets = if self.reset_counts.is_empty() { 0 } else { self.reset_counts.get(&*id).copied().unwrap_or(0) };
+        let step = Step { id: id.clone(), plan, flow: self.plan.nodes[plan].flow, iter, pulled, side, attempt, budget_base: attempt, resets, ..Default::default() };
         let i = self.steps.len();
         self.steps.push(Some(step));
         self.by_id.insert(id, i);
@@ -539,28 +510,16 @@ impl RunState {
 
     /// A run's row in the runs index, from its state alone: what a store rebuilds from the journal.
     pub fn index_row(&self) -> RunIndexRow {
-        let status = self.status();
-        let mut row = RunIndexRow {
-            run: self.run.clone(),
-            scope: self.scope.clone(),
-            workflow: self.workflow.clone(),
-            graph_version: self.graph.get("version").and_then(Value::as_str).unwrap_or("").into(),
-            status,
-            started_at: self.started_at,
-            updated_at: self.updated_at,
-            ended_at: None,
-            summary: None,
-            deadline: None,
-            waiting_on: None,
-            steps: self.steps_done,
-        };
+        let graph_version = self.graph.get("version").and_then(Value::as_str).unwrap_or("").into();
+        let (run, scope, workflow) = (self.run.clone(), self.scope.clone(), self.workflow.clone());
+        let mut row = RunIndexRow { run, scope, workflow, graph_version, status: self.status(), started_at: self.started_at, updated_at: self.updated_at, steps: self.steps_done, ..Default::default() };
         if let Some(e) = &self.ended {
             row.ended_at = Some(e.at);
             row.summary = e.reason.clone();
         } else if row.status == "waiting" {
-            row.summary = self.waiting.keys().next().map(|i| format!("{}: waiting on {}", self.step(*i).id, self.step(*i).wait.as_ref().map_or("answer", |w| &w.on)));
+            let on = |i: &usize| self.step(*i).wait.as_ref().map_or("answer", |w| w.on.as_str());
+            row.summary = self.waiting.keys().next().map(|i| format!("{}: waiting on {}", self.step(*i).id, on(i)));
             row.deadline = self.waiting.keys().filter_map(|i| self.step(*i).deadline).reduce(f64::min);
-            let on = |i: &_| self.step(*i).wait.as_ref().map_or("answer", |w| w.on.as_str());
             row.waiting_on = self.waiting.keys().map(on).min_by_key(|on| crate::listing::wait_rank(Some(on))).map(String::from);
         }
         row
@@ -586,24 +545,7 @@ pub fn apply(state: &mut Option<Box<RunState>>, e: &Entry, node_types: NodeTypes
             seq: e.seq,
             started_at: e.at,
             updated_at: e.at,
-            ended: None,
-            steps: vec![],
-            by_id: FastMap::default(),
-            order: vec![],
-            ready: Default::default(),
-            open_steps: Default::default(),
-            waiting: Default::default(),
-            timed: Default::default(),
-            open_main: FastMap::default(),
-            n_for_each_open: 0,
-            signals: Default::default(),
-            seen: FastSet::default(),
-            fields: FastMap::default(),
-            joins: Default::default(),
-            attempts: FastMap::default(),
-            reset_counts: FastMap::default(),
-            steps_done: 0,
-            job_cancels: vec![],
+            ..Default::default()
         }));
         return Ok(());
     }
