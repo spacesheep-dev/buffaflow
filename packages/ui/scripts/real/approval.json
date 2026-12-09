@@ -22,6 +22,21 @@
    }
   },
   {
+   "id": "answer",
+   "type": "flow.router",
+   "label": "Approved?",
+   "values": {
+    "routes": [
+     {
+      "port": "approve",
+      "when": {
+       "equals": "approve"
+      }
+     }
+    ]
+   }
+  },
+  {
    "id": "ship",
    "type": "deploy",
    "label": "Deploy"
@@ -66,6 +81,26 @@
   {
    "from": {
     "node": "ask",
+    "port": "then"
+   },
+   "to": {
+    "node": "answer",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ask",
+    "port": "choice"
+   },
+   "to": {
+    "node": "answer",
+    "port": "value"
+   }
+  },
+  {
+   "from": {
+    "node": "answer",
     "port": "approve"
    },
    "to": {
@@ -85,8 +120,8 @@
   },
   {
    "from": {
-    "node": "ask",
-    "port": "reject"
+    "node": "answer",
+    "port": "else"
    },
    "to": {
     "node": "tell",

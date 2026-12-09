@@ -29,8 +29,7 @@
     "done": {
      "outputs": {
       "choice": "{{signal.payload.choice}}"
-     },
-     "port": "{{signal.payload.choice}}"
+     }
     }
    }
   ],

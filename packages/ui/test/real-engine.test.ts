@@ -77,7 +77,7 @@ describe("the UI's Client against buffaflow dev", () => {
   test("the library: workflows, node types, and the editor's check", async () => {
     expect((await client.listWorkflows()).map((w) => w.id).sort()).toEqual(["approval", "invoice"]);
     const wf = await client.getWorkflow("approval");
-    expect(wf.graph.nodes.map((n) => n.id)).toEqual(["tagged", "build", "ask", "ship", "tell"]);
+    expect(wf.graph.nodes.map((n) => n.id)).toEqual(["tagged", "build", "ask", "answer", "ship", "tell"]);
     expect((await client.nodeTypes()).map((t) => t.name)).toEqual(expect.arrayContaining(["ci.build", "http", "record.set"]));
     // The editor's problems come from here (graph/check.ts): none on a seed graph, and a wire to nowhere is one.
     expect(await client.checkGraph(wf.graph)).toEqual([]);
@@ -102,7 +102,7 @@ describe("the UI's Client against buffaflow dev", () => {
     const { view, events } = await client.getRun(run);
     expect(view.index.status).toBe("done");
     expect(events.map((e) => e.seq)).toEqual(entries.map((e) => e.seq));
-    expect(Object.fromEntries(view.steps.map((s) => [s.node, s.status]))).toEqual({ tagged: "done", build: "done", ask: "done", ship: "done", tell: "not_run" });
+    expect(Object.fromEntries(view.steps.map((s) => [s.node, s.status]))).toEqual({ tagged: "done", build: "done", ask: "done", answer: "done", ship: "done", tell: "not_run" });
     expect((await client.listRunsOf("approval")).map((r) => r.run)).toEqual([run]);
   });
 
