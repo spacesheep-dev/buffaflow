@@ -2,7 +2,6 @@
 //! No I/O and no async runtime: a store, a timer, a clock and a host are handed in as traits.
 pub mod check;
 pub mod contract;
-pub mod embed;
 pub mod engine;
 pub mod json;
 pub mod listing;
