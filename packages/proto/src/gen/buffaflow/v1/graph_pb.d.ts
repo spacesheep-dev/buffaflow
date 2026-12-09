@@ -373,6 +373,15 @@ export declare type NodeType = Message<"buffaflow.v1.NodeType"> & {
    * @generated from field: buffaflow.v1.GraphResource resource = 12;
    */
   resource?: GraphResource | undefined;
+
+  /**
+   * Display section, the level above `group` ("Core", "Integrations", "Flow"): the add-node list draws a section and,
+   * inside it, a folder per group. The host decides both and their order (the order it lists its types in). Empty:
+   * no sections, the groups alone.
+   *
+   * @generated from field: string section = 13;
+   */
+  section: string;
 };
 
 /**

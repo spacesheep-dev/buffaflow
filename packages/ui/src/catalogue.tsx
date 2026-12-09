@@ -18,12 +18,12 @@ const KIND_SAYS: Record<NodeKind, string> = {
 };
 
 /**
- * The page's sections: each integration a type says it belongs to (NodeTypeInfo.group, A to Z), then the kinds, for
- * the types with no group. A section's key is "g:<group>" or the kind.
+ * The page's sections: each group a type says it belongs to (NodeTypeInfo.group), in the order the host lists its
+ * types (the host decides, as in the editor's list), then the kinds, for the types with no group. A section's key is "g:<group>" or the kind.
  */
 type Section = { key: string; label: string; says?: string; has: (t: NodeTypeInfo) => boolean };
 function sectionsOf(all: NodeTypeInfo[]): Section[] {
-  const groups = [...new Set(all.flatMap((t) => (t.group ? [t.group] : [])))].sort((a, b) => a.localeCompare(b));
+  const groups = [...new Set(all.flatMap((t) => (t.group ? [t.group] : [])))];
   return [
     ...groups.map((g): Section => ({ key: `g:${g}`, label: g, says: `Node types for ${g}`, has: (t) => t.group === g })),
     ...KINDS.map((k): Section => ({ key: k, label: KIND_WORD[k], says: KIND_SAYS[k], has: (t) => !t.group && t.kind === k })),

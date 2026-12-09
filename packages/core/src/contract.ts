@@ -128,6 +128,9 @@ export interface NodeTypeInfo {
   effect?: "reads" | "changes";
   /** Display group, the integration it belongs to ("GitHub", "Linear"). Unset: grouped by kind. */
   group?: string;
+  /** Display section, the level above `group` ("Core", "Integrations", "Flow"). The host decides sections, groups and
+   * their order: the add-node list keeps the order the host lists its types in. Unset: the groups alone. */
+  section?: string;
   /** An event type: a run it starts runs contained. */
   contained?: boolean;
   /** A resource's value node (node.proto's `(buffaflow.v1.value)`): the engine makes its output, the resource's full

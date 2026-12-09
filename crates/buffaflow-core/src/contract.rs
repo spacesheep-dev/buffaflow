@@ -76,6 +76,8 @@ pub struct NodeTypeInfo {
     pub effect: Option<String>,
     /// Display group, the integration it belongs to ("GitHub", "Linear").
     pub group: Option<String>,
+    /// Display section, the level above `group` ("Core", "Integrations", "Flow"). The host decides both and their order.
+    pub section: Option<String>,
     /// An event type: a run it starts runs contained.
     pub contained: bool,
     /// A resource's value node (protos.rs): the engine fills its output, the resource's full name, from its inputs.
@@ -623,7 +625,7 @@ codec!(PortChoice, "a choice", { value: need "value", label: need "label", detai
 codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "value" });
 codec!(NodeTypeInfo, "a node type", {
     name: need "name", kind: need "kind", inputs: list "inputs", outputs: list "outputs", timeout: maybe "timeout", version: maybe "version",
-    title: maybe "title", may_wait: maybe "mayWait", effect: maybe "effect", group: maybe "group", contained: flag "contained",
+    title: maybe "title", may_wait: maybe "mayWait", effect: maybe "effect", group: maybe "group", section: maybe "section", contained: flag "contained",
     resource: maybe "resource",
 });
 codec!(Resource, "a resource", { ty: need "type", pattern: need "pattern" });

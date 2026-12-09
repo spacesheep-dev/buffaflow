@@ -212,6 +212,7 @@ export function nodeTypeToProto(t: NodeTypeInfo): pb.NodeType {
     version: t.version ?? "",
     effect: t.effect ? NODE_EFFECT.to(t.effect) : 0,
     group: t.group ?? "",
+    section: t.section ?? "",
     contained: t.contained ?? false,
     ...(t.resource ? { resource: create(pb.GraphResourceSchema, t.resource) } : {}),
   });
@@ -224,6 +225,7 @@ export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
   if (t.mayWait.length) out.mayWait = t.mayWait.map((w) => (w.timeout ? { on: WAIT_ON.from(w.on), timeout: durationFromProto(w.timeout) } : { on: WAIT_ON.from(w.on) }));
   if (t.effect) out.effect = NODE_EFFECT.from(t.effect);
   if (t.group) out.group = t.group;
+  if (t.section) out.section = t.section;
   if (t.contained) out.contained = true;
   if (t.resource) out.resource = { type: t.resource.type, pattern: t.resource.pattern };
   return out;

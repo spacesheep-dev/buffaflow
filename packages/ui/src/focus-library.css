@@ -44,6 +44,21 @@
 .ed-type .ed-tt, .ed-type .ed-tn { display: block; }
 .ed-type .ed-tn { margin-top: 2px; font: 500 11px var(--font-mono); color: var(--brand-muted); }
 .ed-pal-wrap .said { font-size: 13px; }
+/* the host's sections and folders (paletteTree): a section's name in the ink, its folders a quieter row each that opens */
+.ed-find { display: grid; gap: 4px; margin-bottom: 12px; }
+.ge .ed-find input { font: 14px var(--font-body); color: var(--brand-ink); background: var(--brand-surface); border: 1.5px solid var(--brand-ink); border-radius: 7px; padding: 7px 10px; min-height: 36px; width: 100%; box-sizing: border-box; }
+.ge .ed-find input:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 1px; }
+.ed-folds { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.ed-sec > summary, .ed-fold > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; border-radius: 6px; }
+.ed-sec > summary::-webkit-details-marker, .ed-fold > summary::-webkit-details-marker { display: none; }
+.ed-sec > summary::before, .ed-fold > summary::before { content: "▸"; width: 10px; color: var(--brand-muted); font-size: 11px; transition: transform var(--dur) var(--ease); }
+.ed-sec[open] > summary::before, .ed-fold[open] > summary::before { transform: rotate(90deg); }
+.ed-sec > summary { min-height: 30px; font-size: 14px; font-weight: 700; color: var(--brand-ink); }
+.ed-fold > summary { min-height: 30px; padding-left: 8px; font-size: 13px; font-weight: 600; color: var(--brand-ink); }
+.ed-sec > summary:focus-visible, .ed-fold > summary:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 1px; }
+.ed-fold > summary .ed-n { margin-left: auto; font-weight: 500; font-size: 12px; color: var(--brand-muted); }
+.ed-fold > .ed-types { margin: 4px 0 8px 18px; }
+@media (prefers-reduced-motion: reduce) { .ed-sec > summary::before, .ed-fold > summary::before { transition: none; } }
 .ed-canvas { position: relative; height: max(480px, calc(100dvh - 250px)); border-radius: 12px; border: 1px solid var(--line-soft); overflow: hidden; }
 .ed-canvas > .skel { border-radius: 9px; }
 .ed-hint { margin: 8px 0 0; font-size: 13px; color: var(--brand-muted); }

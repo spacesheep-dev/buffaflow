@@ -7,7 +7,7 @@ import { Client, errorText, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/ap
 import { nodeStates } from "../src/canvas.tsx";
 import { parseRoute } from "../src/shell.tsx";
 import { answerFormFor, approvalTitle, choicesFor, fillingTimes, isApproval, questionOf, shortValue, textAnswer, waitingSteps } from "../src/waiting.tsx";
-import { idFromName, startFields, starterGraph } from "../src/workflows.tsx";
+import { idFromName, paletteFind, paletteTree, startFields, starterGraph } from "../src/workflows.tsx";
 import { nodeTypes, workflows } from "../mock/library.ts";
 
 describe("parseRoute", () => {
@@ -505,4 +505,46 @@ describe("a Waiting on you card still loading", () => {
   it("a timer shows its summary", () => {
     expect(fillingTimes("time", { updatedAt: now, summary: "week_later: waiting on time" }, now)).toBe("Week later: waiting on time");
   });
+});
+
+// the add-node list: the host decides sections, folders and their order; Buffaflow sorts nothing
+describe("paletteTree", () => {
+  const t = (name: string, kind: NodeTypeInfo["kind"], section?: string, group?: string, title?: string): NodeTypeInfo =>
+    ({ name, kind, inputs: [], outputs: [], ...(section ? { section } : {}), ...(group ? { group } : {}), ...(title ? { title } : {}) });
+  const host = [
+    t("automation.manual", "event", "Core", "Start", "Run by hand"),
+    t("spacesheep.record.find", "action", "Core", "Records", "Find a record"),
+    t("zoom.meeting.find", "action", "Integrations", "Zoom", "Find a Zoom meeting"),
+    t("automation.pr.merged", "event", "Integrations", "GitHub", "A pull request is merged"),
+    t("github.issue.create", "action", "Integrations", "GitHub", "Create an issue"),
+    t("flow.router", "flow", "Flow", "Flow"),
+  ];
+  it("keeps the host's order of sections, folders and types: Zoom before GitHub, as sent", () => {
+    expect(paletteTree(host).map((s) => [s.section, s.folders.map((f) => [f.group, f.types.map((x) => x.name)])])).toEqual([
+      ["Core", [["Start", ["automation.manual"]], ["Records", ["spacesheep.record.find"]]]],
+      ["Integrations", [["Zoom", ["zoom.meeting.find"]], ["GitHub", ["automation.pr.merged", "github.issue.create"]]]],
+      ["Flow", [["Flow", ["flow.router"]]]],
+    ]);
+  });
+  it("a host with no sections or groups gets its kinds' folders, in its order", () => {
+    expect(paletteTree([t("a.do", "action"), t("a.on", "event"), t("flow.wait", "flow")])).toEqual([
+      { section: "", folders: [{ group: "Actions", types: [expect.objectContaining({ name: "a.do" })] }, { group: "Triggers", types: [expect.objectContaining({ name: "a.on" })] }, { group: "Flow", types: [expect.objectContaining({ name: "flow.wait" })] }] },
+    ]);
+  });
+  it("a search keeps only the matches, by title, name, folder or section, and drops what's left empty", () => {
+    const tree = paletteTree(host);
+    expect(paletteFind(tree, "issue").map((s) => [s.section, s.folders.map((f) => f.types.map((x) => x.name))])).toEqual([["Integrations", [["github.issue.create"]]]]);
+    expect(paletteFind(tree, "github").flatMap((s) => s.folders.flatMap((f) => f.types.map((x) => x.name)))).toEqual(["automation.pr.merged", "github.issue.create"]);
+    expect(paletteFind(tree, "core run")[0]!.folders.map((f) => f.group)).toEqual(["Start"]);
+    expect(paletteFind(tree, "  ")).toBe(tree);
+    expect(paletteFind(tree, "nothing like it")).toEqual([]);
+  });
+});
+
+// NodeType.section crosses the wire both ways, and an unset one stays unset
+it("a node type's section survives the proto", async () => {
+  const { nodeTypeToProto, nodeTypeFromProto } = await import("@buffaflow/core");
+  const typ: NodeTypeInfo = { name: "github.issue.create", kind: "action", inputs: [], outputs: [], group: "GitHub", section: "Integrations" };
+  expect(nodeTypeFromProto(nodeTypeToProto(typ))).toMatchObject({ group: "GitHub", section: "Integrations" });
+  expect(nodeTypeFromProto(nodeTypeToProto({ ...typ, section: undefined }))).not.toHaveProperty("section");
 });

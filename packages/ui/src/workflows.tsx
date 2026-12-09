@@ -321,18 +321,42 @@ function WorkflowCard({ w, graph, types, now, busy, onArchive }: { w: WorkflowSu
 
 // ---------- one workflow: the editor ----------
 
-/** The palette's sections: triggers, then each integration (NodeTypeInfo.group, A to Z), then the other kinds, as the design names them. */
-function paletteGroups(all: NodeTypeInfo[]): Array<[string, NodeTypeInfo[]]> {
-  const loose = all.filter((t) => !t.group);
-  const named = [...new Set(all.flatMap((t) => (t.group ? [t.group] : [])))].sort((a, b) => a.localeCompare(b));
-  const out: Array<[string, NodeTypeInfo[]]> = [
-    ["Triggers", loose.filter((t) => t.kind === "event")],
-    ...named.map((g): [string, NodeTypeInfo[]] => [g, all.filter((t) => t.group === g)]),
-    ["Actions", loose.filter((t) => t.kind !== "event" && t.kind !== "flow")],
-    ["Flow", loose.filter((t) => t.kind === "flow")],
-  ];
-  return out.filter(([, list]) => list.length > 0);
+/** One folder of the add-node list: a group's types. */
+export type PaletteFolder = { group: string; types: NodeTypeInfo[] };
+/** One section of the add-node list ("Core", "Integrations", "Flow"): a folder per group. "" is no section (the host
+ * names none): its folders are the list's top level. */
+export type PaletteSection = { section: string; folders: PaletteFolder[] };
+
+/**
+ * The add-node list as the host arranges it: sections (NodeTypeInfo.section), each a folder per group, both in the order
+ * the host lists its types. Buffaflow sorts nothing: the host decides. A type with no group goes in its kind's
+ * (Triggers, Actions, Flow), and one with no section in the top level.
+ */
+export function paletteTree(all: NodeTypeInfo[]): PaletteSection[] {
+  const sections = new Map<string, Map<string, NodeTypeInfo[]>>();
+  for (const t of all) {
+    const section = t.section ?? "", group = t.group || (t.kind === "event" ? "Triggers" : t.kind === "flow" ? "Flow" : "Actions");
+    const folders = sections.get(section) ?? sections.set(section, new Map()).get(section)!;
+    folders.set(group, [...(folders.get(group) ?? []), t]);
+  }
+  return [...sections].map(([section, folders]) => ({ section, folders: [...folders].map(([group, types]) => ({ group, types })) }));
 }
+
+/** The tree with only the types a search finds (by title, name, group or section), empty folders and sections gone. */
+export function paletteFind(tree: PaletteSection[], query: string): PaletteSection[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return tree;
+  const hits = (t: NodeTypeInfo, f: PaletteFolder, s: PaletteSection) => {
+    const text = `${t.title ?? ""} ${typeTitle(t.name)} ${t.name} ${f.group} ${s.section}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
+  return tree
+    .map((s) => ({ ...s, folders: s.folders.map((f) => ({ ...f, types: f.types.filter((t) => hits(t, f, s)) })).filter((f) => f.types.length) }))
+    .filter((s) => s.folders.length);
+}
+
+/** A section with this many folders or fewer opens them all; one with more (an app each) starts them closed. */
+const OPEN_FOLDERS = 6;
 
 export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?: boolean; freshName?: string; types: Loaded<NodeTypeInfo[]> }) {
   const { client, id } = p;
@@ -522,52 +546,89 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
   );
 }
 
-/** The node types, to drag onto the graph. Enter or a click says how; the canvas's + Node adds one from the keyboard. */
+/** The node types, to drag onto the graph, in the host's sections and folders. Enter or a click says how; the canvas's
+ * + Node adds one from the keyboard. A search opens every folder that holds a match. */
 function Palette({ types }: { types: NodeTypeInfo[] }) {
   const [said, setSaid] = useState("");
-  const all = useMemo(() => {
+  const [query, setQuery] = useState("");
+  const tree = useMemo(() => {
     const seen = new Set<string>();
-    return [...types, ...FLOW_NODE_TYPES].filter((t) => !seen.has(t.name) && seen.add(t.name));
+    return paletteTree([...types, ...FLOW_NODE_TYPES].filter((t) => !seen.has(t.name) && seen.add(t.name)));
   }, [types]);
+  const shown = useMemo(() => paletteFind(tree, query), [tree, query]);
+  const found = !!query.trim();
+  const list = (ts: NodeTypeInfo[]) => (
+    <ul class="ed-types">
+      {ts.map((t) => (
+        <li key={t.name}>
+          <button
+            type="button"
+            class={t.title ? "ed-type titled" : "ed-type"}
+            draggable
+            title={`${t.name}: drag onto the graph`}
+            onDragStart={(e) => {
+              e.dataTransfer!.setData(NODE_TYPE_DRAG, t.name);
+              e.dataTransfer!.setData("text/plain", t.name);
+              e.dataTransfer!.effectAllowed = "copy";
+            }}
+            onClick={() => setSaid(`Drag ${t.title ?? t.name} onto the graph to add it, or use + Node on the graph (N)`)}
+          >
+            <EffectMark t={t} />
+            {t.title ? (
+              <>
+                <span class="ed-tt">{t.title}</span>
+                <span class="ed-tn">{t.name}</span>
+              </>
+            ) : (
+              t.name
+            )}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  // a folder: open while a search finds something in it, else as its section starts them
+  const folder = (f: PaletteFolder, open: boolean) => (
+    <li key={f.group}>
+      <details class="ed-fold" open={found || open}>
+        <summary>
+          {f.group} <span class="ed-n">{f.types.length}</span>
+        </summary>
+        {list(f.types)}
+      </details>
+    </li>
+  );
   return (
     <div class="ed-pal-wrap">
+      <label class="ed-find">
+        <span class="k-label">Find a node</span>
+        <input type="search" value={query} placeholder="Search nodes" autocomplete="off" onInput={(e) => setQuery((e.target as HTMLInputElement).value)} />
+      </label>
       <ol class="ed-pal" aria-label="Node types: drag one onto the graph">
-        {paletteGroups(all).map(([group, list]) => {
-          return (
-            <li key={group}>
-              <span class="k-label">{group}</span>
-              <ul class="ed-types">
-                {list.map((t) => (
-                  <li key={t.name}>
-                    <button
-                      type="button"
-                      class={t.title ? "ed-type titled" : "ed-type"}
-                      draggable
-                      title={`${t.name}: drag onto the graph`}
-                      onDragStart={(e) => {
-                        e.dataTransfer!.setData(NODE_TYPE_DRAG, t.name);
-                        e.dataTransfer!.setData("text/plain", t.name);
-                        e.dataTransfer!.effectAllowed = "copy";
-                      }}
-                      onClick={() => setSaid(`Drag ${t.title ?? t.name} onto the graph to add it, or use + Node on the graph (N)`)}
-                    >
-                      <EffectMark t={t} />
-                      {t.title ? (
-                        <>
-                          <span class="ed-tt">{t.title}</span>
-                          <span class="ed-tn">{t.name}</span>
-                        </>
-                      ) : (
-                        t.name
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+        {shown.map((s) =>
+          s.section ? (
+            <li key={`s:${s.section}`}>
+              <details class="ed-sec" open>
+                <summary>{s.section}</summary>
+                <ol class="ed-folds">
+                  {s.folders.map((f) =>
+                    // a folder named as its section (Flow in Flow) is the section's own list
+                    f.group === s.section ? <li key={f.group}>{list(f.types)}</li> : folder(f, s.folders.length <= OPEN_FOLDERS),
+                  )}
+                </ol>
+              </details>
             </li>
-          );
-        })}
+          ) : (
+            s.folders.map((f) => (
+              <li key={f.group}>
+                <span class="k-label">{f.group}</span>
+                {list(f.types)}
+              </li>
+            ))
+          ),
+        )}
       </ol>
+      {found && !shown.length && <p class="ed-hint">No node type matches “{query.trim()}”.</p>}
       <p class="said" role="status">
         {said}
       </p>

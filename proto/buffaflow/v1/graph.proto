@@ -123,6 +123,10 @@ message NodeType {
   // A resource's value node (node.proto's `(buffaflow.v1.value)`): the engine makes its output, the resource's full
   // name, from its inputs, and asks no host.
   GraphResource resource = 12;
+  // Display section, the level above `group` ("Core", "Integrations", "Flow"): the add-node list draws a section and,
+  // inside it, a folder per group. The host decides both and their order (the order it lists its types in). Empty:
+  // no sections, the groups alone.
+  string section = 13;
 }
 
 // A resource as `(google.api.resource)` says it.
