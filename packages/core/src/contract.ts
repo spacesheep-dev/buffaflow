@@ -125,6 +125,9 @@ export interface NodeTypeInfo {
   group?: string;
   /** An event type: a run it starts runs contained. */
   contained?: boolean;
+  /** A resource's value node (node.proto's `(buffaflow.v1.value)`): the engine makes its output, the resource's full
+   * name ("boards/b1/columns/todo"), from its inputs, and asks no host. */
+  resource?: { type: string; pattern: string };
 }
 
 // ---------- the host: Spacesheep (or a test, or the CLI's stand-ins) ----------

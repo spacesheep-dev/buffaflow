@@ -365,6 +365,14 @@ export declare type NodeType = Message<"buffaflow.v1.NodeType"> & {
    * @generated from field: bool contained = 11;
    */
   contained: boolean;
+
+  /**
+   * A resource's value node (node.proto's `(buffaflow.v1.value)`): the engine makes its output, the resource's full
+   * name, from its inputs, and asks no host.
+   *
+   * @generated from field: buffaflow.v1.GraphResource resource = 12;
+   */
+  resource?: GraphResource | undefined;
 };
 
 /**
@@ -372,6 +380,33 @@ export declare type NodeType = Message<"buffaflow.v1.NodeType"> & {
  * Use `create(NodeTypeSchema)` to create a new message.
  */
 export declare const NodeTypeSchema: GenMessage<NodeType>;
+
+/**
+ * A resource as `(google.api.resource)` says it.
+ *
+ * @generated from message buffaflow.v1.GraphResource
+ */
+export declare type GraphResource = Message<"buffaflow.v1.GraphResource"> & {
+  /**
+   * "acme.dev/Column"
+   *
+   * @generated from field: string type = 1;
+   */
+  type: string;
+
+  /**
+   * "boards/{board}/columns/{column}": the value node's inputs are its variables, and its output the last.
+   *
+   * @generated from field: string pattern = 2;
+   */
+  pattern: string;
+};
+
+/**
+ * Describes the message buffaflow.v1.GraphResource.
+ * Use `create(GraphResourceSchema)` to create a new message.
+ */
+export declare const GraphResourceSchema: GenMessage<GraphResource>;
 
 /**
  * A port on a node type.

@@ -211,6 +211,7 @@ export function nodeTypeToProto(t: NodeTypeInfo): pb.NodeType {
     effect: t.effect ? NODE_EFFECT.to(t.effect) : 0,
     group: t.group ?? "",
     contained: t.contained ?? false,
+    ...(t.resource ? { resource: create(pb.GraphResourceSchema, t.resource) } : {}),
   });
 }
 export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
@@ -222,6 +223,7 @@ export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
   if (t.effect) out.effect = NODE_EFFECT.from(t.effect);
   if (t.group) out.group = t.group;
   if (t.contained) out.contained = true;
+  if (t.resource) out.resource = { type: t.resource.type, pattern: t.resource.pattern };
   return out;
 }
 

@@ -76,6 +76,16 @@ pub struct NodeTypeInfo {
     pub group: Option<String>,
     /// An event type: a run it starts runs contained.
     pub contained: bool,
+    /// A resource's value node (protos.rs): the engine fills its output, the resource's full name, from its inputs.
+    pub resource: Option<Resource>,
+}
+
+/// A resource as `(google.api.resource)` says it: its type ("acme.dev/Column") and its name's pattern
+/// ("boards/{board}/columns/{column}").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Resource {
+    pub ty: String,
+    pub pattern: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -612,7 +622,9 @@ codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "
 codec!(NodeTypeInfo, "a node type", {
     name: need "name", kind: need "kind", inputs: list "inputs", outputs: list "outputs", timeout: maybe "timeout", version: maybe "version",
     title: maybe "title", may_wait: maybe "mayWait", effect: maybe "effect", group: maybe "group", contained: flag "contained",
+    resource: maybe "resource",
 });
+codec!(Resource, "a resource", { ty: need "type", pattern: need "pattern" });
 
 codec!(Signal, "a signal", { id: need "id", name: need "name", payload: any "payload" });
 impl ToJson for Resume {
@@ -812,3 +824,72 @@ impl FromJson for StepView {
 }
 codec!(RunView, "a run", { index: need "index", graph: need "graph", input: need "input", steps: need "steps", outputs: maybe "outputs", last_seq: need "lastSeq" });
 codec!(GraphProblem, "a problem", { node: maybe "node", port: maybe "port", wire: maybe "wire", message: need "message", severity: need "severity" });
+
+impl Resource {
+    /// Its pattern's variables, in order: "boards/{board}/columns/{column}" → board, column. The last is its own.
+    pub fn vars(&self) -> Vec<&str> {
+        self.pattern.split('/').filter_map(|s| s.strip_prefix('{')?.strip_suffix('}')).collect()
+    }
+    /// A full name's variables, when it fits the pattern: "boards/b1/columns/todo" → board b1, column todo.
+    pub fn parse<'a>(&self, name: &'a str) -> Option<Vec<(&str, &'a str)>> {
+        let (pattern, name) = (self.pattern.split('/').collect::<Vec<_>>(), name.split('/').collect::<Vec<_>>());
+        if pattern.len() != name.len() {
+            return None;
+        }
+        let mut vars = vec![];
+        for (p, n) in pattern.iter().zip(&name) {
+            match p.strip_prefix('{').and_then(|p| p.strip_suffix('}')) {
+                Some(var) if !n.is_empty() => vars.push((var, *n)),
+                None if p == n => {}
+                _ => return None,
+            }
+        }
+        Some(vars)
+    }
+    /// The full name from its variables' values. None: one is missing.
+    pub fn fill(&self, value: impl Fn(&str) -> Option<String>) -> Option<String> {
+        let parts = self.pattern.split('/').map(|p| match p.strip_prefix('{').and_then(|p| p.strip_suffix('}')) {
+            Some(var) => value(var).filter(|v| !v.is_empty() && !v.contains('/')),
+            None => Some(p.to_string()),
+        });
+        parts.collect::<Option<Vec<_>>>().map(|p| p.join("/"))
+    }
+    /// The full name a value node of it makes from its inputs: its own (an id, or already the full name) under its
+    /// parents (each an id or a full name). Err: what's missing, in words.
+    pub fn name_from(&self, input: &Value) -> std::result::Result<String, String> {
+        let vars = self.vars();
+        let Some((own, parents)) = vars.split_last() else { return Err(format!("{} has no variables", self.pattern)) };
+        let text = |var: &str| input.get(json_name(var).as_str()).and_then(Value::as_str).filter(|v| !v.is_empty());
+        let Some(given) = text(own) else { return Err(format!("no {own} given")) };
+        if self.parse(given).is_some() {
+            return Ok(given.to_string());
+        }
+        let mut values: Vec<(String, String)> = vec![];
+        for var in parents {
+            let Some(v) = text(var) else { continue };
+            match self.up_to(var).parse(v) {
+                // a parent's full name has every variable above it
+                Some(all) => values.extend(all.into_iter().map(|(k, v)| (k.to_string(), v.to_string()))),
+                None => values.push((var.to_string(), v.to_string())),
+            }
+        }
+        values.push((own.to_string(), given.to_string()));
+        let value = |var: &str| values.iter().rev().find(|(k, _)| k == var).map(|(_, v)| v.clone());
+        self.fill(value).ok_or_else(|| match vars.iter().find(|v| value(v).is_none()) {
+            Some(v) => format!("a {own} needs its {v}"),
+            None => format!("{given} isn't a {own} name ({})", self.pattern),
+        })
+    }
+    /// The part of its pattern up to and including this variable: "boards/{board}", a parent's.
+    pub fn up_to(&self, var: &str) -> Resource {
+        let end = self.pattern.find(&format!("{{{var}}}")).map_or(self.pattern.len(), |i| i + var.len() + 2);
+        Resource { ty: String::new(), pattern: self.pattern[..end].to_string() }
+    }
+}
+
+/// A port's name for a pattern variable, as Connect's JSON names a field: "pull_request" → "pullRequest".
+pub fn json_name(var: &str) -> String {
+    let mut words = var.split('_');
+    let first = words.next().unwrap_or("").to_string();
+    words.fold(first, |out, w| out + &w[..w.len().min(1)].to_ascii_uppercase() + w.get(1..).unwrap_or(""))
+}

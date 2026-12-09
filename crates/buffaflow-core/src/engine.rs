@@ -900,14 +900,34 @@ impl Engine {
             ctx.progress = true;
             return self.emit(ctx, Body::StepFailed { step: id.into(), attempt: 0, message, then: Then::Port { port: "failed".into(), next: vec![] } });
         }
-        let Some(slot) = self.acquire(ctx, &plan.nodes[node].type_name) else { return Ok(()) };
+        let resource = plan.nodes[node].resource.clone();
+        // a resource's value node is its full name, made here: no host is asked, so it takes no slot
+        let slot = match resource {
+            Some(_) => None,
+            None => match self.acquire(ctx, &plan.nodes[node].type_name) {
+                Some(slot) => slot,
+                None => return Ok(()),
+            },
+        };
         ctx.progress = true;
         let input = Rc::new(r.input);
         let stored = self.stored_rc(&input)?;
         let (key, attempt) = fresh_key(&ctx.st, id);
         self.emit(ctx, Body::StepStarted { step: id.into(), node: plan.nodes[node].id.clone(), input: stored, key, attempt })?;
-        self.push_call(ctx, ctx.st.by_id[id], &input, slot);
-        Ok(())
+        let step = ctx.st.by_id[id];
+        let Some(r) = resource else {
+            self.push_call(ctx, step, &input, slot);
+            return Ok(());
+        };
+        let named: std::result::Result<String, String> = r.name_from(&input);
+        match named {
+            Ok(name) => {
+                let mut outputs = Obj::new();
+                outputs.insert(json_name(r.vars().last().copied().unwrap_or("")), name.into());
+                self.close_done(ctx, step, Value::Object(outputs), "", None)
+            }
+            Err(message) => self.fail_final(ctx, step, &message, None, STEP_FAILED),
+        }
     }
 
     // ---------- closing a step ----------

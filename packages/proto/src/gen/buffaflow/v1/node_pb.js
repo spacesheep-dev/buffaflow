@@ -14,7 +14,7 @@ import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
  * Describes the file buffaflow/v1/node.proto.
  */
 export const file_buffaflow_v1_node = /*@__PURE__*/
-  fileDesc("ChdidWZmYWZsb3cvdjEvbm9kZS5wcm90bxIMYnVmZmFmbG93LnYxIqoBCgtOb2RlT3B0aW9ucxINCgV0aXRsZRgBIAEoCRIkCgRraW5kGAIgASgOMhYuYnVmZmFmbG93LnYxLk5vZGVLaW5kEigKBmVmZmVjdBgDIAEoDjIYLmJ1ZmZhZmxvdy52MS5Ob2RlRWZmZWN0Eg0KBWdyb3VwGAQgASgJEi0KCG1heV93YWl0GAUgAygLMhsuYnVmZmFmbG93LnYxLkdyYXBoV2FpdFNwZWM6TwoEbm9kZRIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGPSTAyABKAsyGS5idWZmYWZsb3cudjEuTm9kZU9wdGlvbnNSBG5vZGViBnByb3RvMw", [file_buffaflow_v1_graph, file_google_protobuf_descriptor]);
+  fileDesc("ChdidWZmYWZsb3cvdjEvbm9kZS5wcm90bxIMYnVmZmFmbG93LnYxIqoBCgtOb2RlT3B0aW9ucxINCgV0aXRsZRgBIAEoCRIkCgRraW5kGAIgASgOMhYuYnVmZmFmbG93LnYxLk5vZGVLaW5kEigKBmVmZmVjdBgDIAEoDjIYLmJ1ZmZhZmxvdy52MS5Ob2RlRWZmZWN0Eg0KBWdyb3VwGAQgASgJEi0KCG1heV93YWl0GAUgAygLMhsuYnVmZmFmbG93LnYxLkdyYXBoV2FpdFNwZWMiLAoMVmFsdWVPcHRpb25zEg0KBXRpdGxlGAEgASgJEg0KBWdyb3VwGAIgASgJOk8KBG5vZGUSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxj0kwMgASgLMhkuYnVmZmFmbG93LnYxLk5vZGVPcHRpb25zUgRub2RlOlMKBXZhbHVlEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGPWTAyABKAsyGi5idWZmYWZsb3cudjEuVmFsdWVPcHRpb25zUgV2YWx1ZWIGcHJvdG8z", [file_buffaflow_v1_graph, file_google_protobuf_descriptor]);
 
 /**
  * Describes the message buffaflow.v1.NodeOptions.
@@ -24,8 +24,21 @@ export const NodeOptionsSchema = /*@__PURE__*/
   messageDesc(file_buffaflow_v1_node, 0);
 
 /**
+ * Describes the message buffaflow.v1.ValueOptions.
+ * Use `create(ValueOptionsSchema)` to create a new message.
+ */
+export const ValueOptionsSchema = /*@__PURE__*/
+  messageDesc(file_buffaflow_v1_node, 1);
+
+/**
  * @generated from extension: buffaflow.v1.NodeOptions node = 51700;
  */
 export const node = /*@__PURE__*/
   extDesc(file_buffaflow_v1_node, 0);
+
+/**
+ * @generated from extension: buffaflow.v1.ValueOptions value = 51701;
+ */
+export const value = /*@__PURE__*/
+  extDesc(file_buffaflow_v1_node, 1);
 

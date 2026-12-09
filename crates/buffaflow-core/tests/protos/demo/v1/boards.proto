@@ -1,0 +1,111 @@
+// Resources as value nodes, for node_types_from's golden: a board, its columns and their cards, each listed its own
+// way (a page, a ref message, an AIP-132 parent), and an RPC whose fields reference them.
+syntax = "proto3";
+
+package demo.v1;
+
+import "buffaflow/v1/node.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+
+service BoardService {
+  // Every board you can open.
+  rpc ListBoards(ListBoardsRequest) returns (ListBoardsResponse);
+  // A board's columns.
+  rpc ListColumns(ListColumnsRequest) returns (ListColumnsResponse);
+  // A column's cards.
+  rpc ListCards(ListCardsRequest) returns (ListCardsResponse);
+  rpc MoveCard(MoveCardRequest) returns (MoveCardResponse) {
+    option (buffaflow.v1.node) = { title: "Move a card", effect: NODE_EFFECT_CHANGES, group: "Boards" };
+  }
+}
+
+// A board of columns.
+message Board {
+  option (google.api.resource) = { type: "demo.dev/Board" pattern: "boards/{board}" };
+  option (buffaflow.v1.value) = { group: "Boards" };
+  // Its id.
+  string id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its title, as the board shows it.
+  string title = 2;
+}
+
+// One column of a board.
+message Column {
+  option (google.api.resource) = { type: "demo.dev/Column" pattern: "boards/{board}/columns/{column}" };
+  option (buffaflow.v1.value) = { title: "Board column", group: "Boards" };
+  string id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string title = 2;
+}
+
+// A card in a column.
+message Card {
+  option (google.api.resource) = { type: "demo.dev/Card" pattern: "boards/{board}/columns/{column}/cards/{card}" };
+  option (buffaflow.v1.value) = { group: "Boards" };
+  // Its full name, "boards/b1/columns/todo/cards/c1".
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What it says.
+  string display_name = 2;
+}
+
+// Not tagged: no value node.
+message Label {
+  option (google.api.resource) = { type: "demo.dev/Label" pattern: "labels/{label}" };
+  string id = 1;
+}
+
+// A board by its id.
+message BoardRef {
+  // The board's id.
+  string id = 1 [(google.api.resource_reference) = { type: "demo.dev/Board" }];
+}
+
+// A column by its board and id.
+message ColumnRef {
+  BoardRef board = 1;
+  string id = 2 [(google.api.resource_reference) = { type: "demo.dev/Column" }];
+}
+
+message ListBoardsRequest {
+  string page_token = 1;
+}
+message ListBoardsResponse {
+  repeated Board boards = 1;
+  string next_page_token = 2;
+}
+
+message ListColumnsRequest {
+  BoardRef board = 1;
+}
+message ListColumnsResponse {
+  repeated Column columns = 1;
+}
+
+message ListCardsRequest {
+  // The column whose cards these are.
+  string parent = 1 [(google.api.resource_reference) = { child_type: "demo.dev/Card" }];
+}
+message ListCardsResponse {
+  repeated Card cards = 1;
+}
+
+message MoveCardRequest {
+  // The card to move.
+  string card = 1 [(google.api.field_behavior) = REQUIRED, (google.api.resource_reference) = { type: "demo.dev/Card" }];
+  // The column it goes to.
+  string column = 2 [(google.api.field_behavior) = REQUIRED, (google.api.resource_reference) = { type: "demo.dev/Column" }];
+  // The board it is on.
+  BoardRef board = 3;
+  // The column it was in, as the board's undo keeps it.
+  ColumnRef was = 6;
+  // Cards to move with it.
+  repeated string also = 4 [(google.api.resource_reference) = { type: "demo.dev/Card" }];
+  // The column it comes from.
+  string from = 5 [(google.api.resource_reference) = { child_type: "demo.dev/Card" }];
+}
+message MoveCardResponse {
+  // Where it is now.
+  string card = 1 [(google.api.resource_reference) = { type: "demo.dev/Card" }];
+  // The board it is on.
+  BoardRef board = 2;
+}

@@ -186,11 +186,12 @@ fn open(args: &Args, color: bool) -> Result<App, Failed> {
 fn use_protos(host: &buffaflow::host::HttpHost, args: &Args) -> Result<(), Usage> {
     let Some(path) = args.flag("protos") else { return Ok(()) };
     let base = args.flag("connect").ok_or_else(|| Usage("--protos needs --connect http://…, where its RPCs are called".into()))?;
-    let types = buffaflow_core::node_types_from(&read_json(path, "descriptor set")?);
+    let set = read_json(path, "descriptor set")?;
+    let types = buffaflow_core::node_types_from(&set);
     if types.is_empty() {
-        return Err(Usage(format!("{path} has no RPC tagged (buffaflow.v1.node)")));
+        return Err(Usage(format!("{path} has no RPC tagged (buffaflow.v1.node) or message tagged (buffaflow.v1.value)")));
     }
-    host.use_protos(base, types);
+    host.use_protos(base, types, buffaflow_core::protos::ref_ports(&set));
     Ok(())
 }
 fn get_run(app: &mut App, run: &str) -> Result<RunView, Failed> {

@@ -1,6 +1,6 @@
 //! A graph, compiled once per run into what the walker needs: each node's wires by port, the For each bodies,
 //! what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
-use crate::contract::{NodeKind, NodeTypeInfo, PortSpec};
+use crate::contract::{NodeKind, NodeTypeInfo, PortSpec, Resource};
 use crate::refs::{ref_problems, runs_before, RefSources};
 use crate::util::{field, js_string, parse_duration, to_json, FastMap, Obj};
 use crate::json::Value;
@@ -105,6 +105,8 @@ pub struct NodePlan {
     pub concurrency: usize,
     pub routes: Vec<(String, Option<Obj>)>,
     pub exec_out: Rc<HashSet<String>>,
+    /// A resource's value node: the engine makes its full name, and no host is asked.
+    pub resource: Option<Rc<Resource>>,
 }
 
 impl NodePlan {
@@ -214,6 +216,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
         exec_out: Rc<HashSet<String>>,
         timeout: Value,
         timeout_ms: Option<f64>,
+        resource: Option<Rc<Resource>>,
     }
     let mut types: FastMap<String, Rc<Ty>> = FastMap::default();
     for node in nodes {
@@ -259,6 +262,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
                     exec_out: Rc::new(info.outputs.iter().filter(|o| o.execution).map(|o| o.name.clone()).collect()),
                     timeout_ms: parse_duration(Some(&timeout)),
                     timeout,
+                    resource: info.resource.map(Rc::new),
                 });
                 types.insert(type_name.clone(), ty.clone());
                 ty
@@ -299,6 +303,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             concurrency: 1,
             routes: vec![],
             exec_out: ty.exec_out.clone(),
+            resource: ty.resource.clone(),
         };
         let value = |key: &str| field(node, "values").and_then(|v| v.get(key));
         match p.flow {

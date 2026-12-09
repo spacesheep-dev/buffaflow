@@ -290,7 +290,7 @@ pub fn node_type_to(t: &Value) -> Result<Value> {
     if !text(t, "effect").is_empty() {
         o.insert("effect".into(), enum_to(NODE_EFFECT, text(t, "effect"))?);
     }
-    copy(t, &mut o, &["group", "contained"]);
+    copy(t, &mut o, &["group", "contained", "resource"]);
     Ok(o.into())
 }
 pub fn node_type_from(t: &Value) -> Result<Value> {
@@ -318,7 +318,7 @@ pub fn node_type_from(t: &Value) -> Result<Value> {
     if let Some(effect) = enum_from(NODE_EFFECT, field(t, "effect")) {
         o.insert("effect".into(), effect.into());
     }
-    copy(t, &mut o, &["group", "contained"]);
+    copy(t, &mut o, &["group", "contained", "resource"]);
     Ok(o.into())
 }
 

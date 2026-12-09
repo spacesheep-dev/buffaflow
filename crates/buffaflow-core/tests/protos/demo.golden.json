@@ -1,5 +1,70 @@
 [
   {
+    "name": "demo.v1.BoardService.MoveCard",
+    "kind": "action",
+    "inputs": [
+      {
+        "name": "run",
+        "execution": true
+      },
+      {
+        "name": "card",
+        "type": "string<demo.dev/Card>",
+        "required": true,
+        "description": "The card to move"
+      },
+      {
+        "name": "column",
+        "type": "string<demo.dev/Column>",
+        "required": true,
+        "description": "The column it goes to"
+      },
+      {
+        "name": "board",
+        "type": "string<demo.dev/Board>",
+        "description": "The board it is on"
+      },
+      {
+        "name": "was",
+        "type": "string<demo.dev/Column>",
+        "description": "The column it was in, as the board's undo keeps it"
+      },
+      {
+        "name": "also",
+        "type": "list<string<demo.dev/Card>>",
+        "description": "Cards to move with it"
+      },
+      {
+        "name": "from",
+        "type": "string<demo.dev/Column>",
+        "description": "The column it comes from"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "then",
+        "execution": true
+      },
+      {
+        "name": "failed",
+        "execution": true
+      },
+      {
+        "name": "card",
+        "type": "string<demo.dev/Card>",
+        "description": "Where it is now"
+      },
+      {
+        "name": "board",
+        "type": "string<demo.dev/Board>",
+        "description": "The board it is on"
+      }
+    ],
+    "title": "Move a card",
+    "effect": "changes",
+    "group": "Boards"
+  },
+  {
     "name": "demo.v1.TicketService.OpenTicket",
     "kind": "action",
     "inputs": [
@@ -216,5 +281,101 @@
     "title": "List tickets",
     "effect": "reads",
     "group": "Tickets"
+  },
+  {
+    "name": "demo.v1.Board",
+    "kind": "value",
+    "inputs": [
+      {
+        "name": "board",
+        "type": "string<demo.dev/Board>",
+        "required": true,
+        "description": "A board of columns"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "board",
+        "type": "string<demo.dev/Board>",
+        "description": "A board of columns"
+      }
+    ],
+    "title": "Board",
+    "effect": "reads",
+    "group": "Boards",
+    "resource": {
+      "type": "demo.dev/Board",
+      "pattern": "boards/{board}"
+    }
+  },
+  {
+    "name": "demo.v1.Column",
+    "kind": "value",
+    "inputs": [
+      {
+        "name": "board",
+        "type": "string<demo.dev/Board>",
+        "required": true,
+        "description": "A board of columns"
+      },
+      {
+        "name": "column",
+        "type": "string<demo.dev/Column>",
+        "required": true,
+        "description": "One column of a board"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "column",
+        "type": "string<demo.dev/Column>",
+        "description": "One column of a board"
+      }
+    ],
+    "title": "Board column",
+    "effect": "reads",
+    "group": "Boards",
+    "resource": {
+      "type": "demo.dev/Column",
+      "pattern": "boards/{board}/columns/{column}"
+    }
+  },
+  {
+    "name": "demo.v1.Card",
+    "kind": "value",
+    "inputs": [
+      {
+        "name": "board",
+        "type": "string<demo.dev/Board>",
+        "required": true,
+        "description": "A board of columns"
+      },
+      {
+        "name": "column",
+        "type": "string<demo.dev/Column>",
+        "required": true,
+        "description": "One column of a board"
+      },
+      {
+        "name": "card",
+        "type": "string<demo.dev/Card>",
+        "required": true,
+        "description": "A card in a column"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "card",
+        "type": "string<demo.dev/Card>",
+        "description": "A card in a column"
+      }
+    ],
+    "title": "Card",
+    "effect": "reads",
+    "group": "Boards",
+    "resource": {
+      "type": "demo.dev/Card",
+      "pattern": "boards/{board}/columns/{column}/cards/{card}"
+    }
   }
 ]

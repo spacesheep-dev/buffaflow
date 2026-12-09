@@ -4,6 +4,7 @@
 use crate::http::{post_json, CallError};
 use crate::util::now_ms;
 use crate::wire;
+use buffaflow_core::protos::{RefPorts, RefShape};
 use buffaflow_core::{to_json, types_fit, Host, NodeTypeInfo, Obj, StepRequest};
 use buffaflow_core::json::{json, Value};
 use std::cell::RefCell;
@@ -35,6 +36,16 @@ pub struct HttpHost {
     jobs: RefCell<Option<Sender<Job>>>,
     /// The Connect URL that node types from protos are called at, and those types.
     pub rpcs: RefCell<Option<(String, Vec<NodeTypeInfo>)>>,
+    /// Those types' ports whose field is a ref message (`BoardRef {id}`), inputs then outputs (protos::ref_ports).
+    refs: RefCell<RefPorts>,
+}
+
+/// A ref port's value as the other side has it: a full name (or a list of them) as its message, or back.
+fn each(v: &Value, one: impl Fn(&Value) -> Option<Value>) -> Value {
+    match v {
+        Value::Array(items) => items.iter().map(|i| one(i).unwrap_or_else(|| i.clone())).collect(),
+        v => one(v).unwrap_or_else(|| v.clone()),
+    }
 }
 
 /// What proto3's JSON leaves out of an answer for a port of this type: its zero. None: a message, or no type.
@@ -55,11 +66,13 @@ fn failed(message: String, retryable: bool) -> Value {
 
 impl HttpHost {
     pub fn new(base: Option<String>, on_answer: impl Fn(Answer) + Send + Sync + 'static) -> Self {
-        HttpHost { base: base.map(|b| b.trim_end_matches('/').to_string()), types: Default::default(), on_answer: Arc::new(on_answer), out: Default::default(), jobs: Default::default(), rpcs: Default::default() }
+        HttpHost { base: base.map(|b| b.trim_end_matches('/').to_string()), types: Default::default(), on_answer: Arc::new(on_answer), out: Default::default(), jobs: Default::default(), rpcs: Default::default(), refs: Default::default() }
     }
     /// Node types from protos (buffaflow_core::node_types_from), each run as its RPC at `base`. Known for good: the
     /// host is never asked for them.
-    pub fn use_protos(&self, base: &str, types: Vec<NodeTypeInfo>) {
+    /// `refs`: their ports that carry a resource's full name as a ref message (protos::ref_ports).
+    pub fn use_protos(&self, base: &str, types: Vec<NodeTypeInfo>, refs: RefPorts) {
+        *self.refs.borrow_mut() = refs;
         self.types.borrow_mut().extend(types.iter().map(|t| (t.name.clone(), (Some(t.clone()), f64::INFINITY))));
         *self.rpcs.borrow_mut() = Some((base.trim_end_matches('/').to_string(), types));
     }
@@ -167,11 +180,23 @@ impl Host for HttpHost {
             // what proto3's JSON leaves out (an empty list, a zero) put back.
             Some((base, t)) => {
                 let (service, method) = t.name.rsplit_once('.').unwrap_or_default();
-                let request: Obj = t.inputs.iter().filter(|p| !p.execution).filter_map(|p| Some((p.name.clone(), req.input.get(&p.name)?.clone()))).collect();
+                // a resource's full name goes as its ref message, and a ref message comes back as a full name
+                let (ins, outs) = self.refs.borrow().get(&t.name).cloned().unwrap_or_default();
+                let shape = |shapes: &[(String, RefShape)], port: &str| shapes.iter().find(|s| s.0 == port).map(|s| s.1.clone());
+                let request: Obj = t.inputs.iter().filter(|p| !p.execution).filter_map(|p| {
+                    let v = req.input.get(&p.name)?;
+                    Some((p.name.clone(), match shape(&ins, &p.name) {
+                        Some(s) => each(v, |n| s.to_message(n.as_str()?)),
+                        None => v.clone(),
+                    }))
+                }).collect();
                 let zeros: Obj = t.outputs.iter().filter_map(|p| Some((p.name.clone(), zero(p.ty.as_deref()?)?))).collect();
                 let answered = move |answer: Value| {
                     let mut outputs = zeros;
-                    outputs.extend(answer.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
+                    outputs.extend(answer.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), match shape(&outs, k) {
+                        Some(s) => each(v, |m| s.to_name(m).map(Value::from)),
+                        None => v.clone(),
+                    })));
                     json!({ "done": { "outputs": outputs } })
                 };
                 (format!("{base}/{service}/{method}"), request.into(), Box::new(answered))

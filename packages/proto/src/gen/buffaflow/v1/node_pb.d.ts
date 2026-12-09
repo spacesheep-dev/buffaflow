@@ -9,7 +9,7 @@
 import type { GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 import type { GraphWaitSpec, NodeEffect, NodeKind } from "./graph_pb.js";
-import type { MethodOptions } from "@bufbuild/protobuf/wkt";
+import type { MessageOptions, MethodOptions } from "@bufbuild/protobuf/wkt";
 
 /**
  * Describes the file buffaflow/v1/node.proto.
@@ -63,7 +63,43 @@ export declare type NodeOptions = Message<"buffaflow.v1.NodeOptions"> & {
 export declare const NodeOptionsSchema: GenMessage<NodeOptions>;
 
 /**
+ * A resource as a value node: tag a message that has `(google.api.resource)` with `(buffaflow.v1.value)` and it is a
+ * value node type named for the message ("acme.v1.Column"). Its inputs are its pattern's parents, each the parent
+ * resource's full name ("boards/{board}/columns/{column}" needs a board), and the resource itself (its id, or its full name);
+ * its output is the resource's full name ("boards/b1/columns/todo"), typed as the resource
+ * ("string<acme.dev/Column>"), which only a port of that resource takes.
+ *
+ * @generated from message buffaflow.v1.ValueOptions
+ */
+export declare type ValueOptions = Message<"buffaflow.v1.ValueOptions"> & {
+  /**
+   * "Column", for the menu. Empty: the message's name.
+   *
+   * @generated from field: string title = 1;
+   */
+  title: string;
+
+  /**
+   * Display group: the integration it belongs to ("Boards").
+   *
+   * @generated from field: string group = 2;
+   */
+  group: string;
+};
+
+/**
+ * Describes the message buffaflow.v1.ValueOptions.
+ * Use `create(ValueOptionsSchema)` to create a new message.
+ */
+export declare const ValueOptionsSchema: GenMessage<ValueOptions>;
+
+/**
  * @generated from extension: buffaflow.v1.NodeOptions node = 51700;
  */
 export declare const node: GenExtension<MethodOptions, NodeOptions>;
+
+/**
+ * @generated from extension: buffaflow.v1.ValueOptions value = 51701;
+ */
+export declare const value: GenExtension<MessageOptions, ValueOptions>;
 

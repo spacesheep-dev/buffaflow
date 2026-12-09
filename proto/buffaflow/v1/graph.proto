@@ -120,6 +120,17 @@ message NodeType {
   string group = 10;
   // An event type: a run it starts runs contained.
   bool contained = 11;
+  // A resource's value node (node.proto's `(buffaflow.v1.value)`): the engine makes its output, the resource's full
+  // name, from its inputs, and asks no host.
+  GraphResource resource = 12;
+}
+
+// A resource as `(google.api.resource)` says it.
+message GraphResource {
+  // "acme.dev/Column"
+  string type = 1;
+  // "boards/{board}/columns/{column}": the value node's inputs are its variables, and its output the last.
+  string pattern = 2;
 }
 
 enum NodeEffect {

@@ -24,3 +24,19 @@ message NodeOptions {
 extend google.protobuf.MethodOptions {
   NodeOptions node = 51700;
 }
+
+// A resource as a value node: tag a message that has `(google.api.resource)` with `(buffaflow.v1.value)` and it is a
+// value node type named for the message ("acme.v1.Column"). Its inputs are its pattern's parents, each the parent
+// resource's full name ("boards/{board}/columns/{column}" needs a board), and the resource itself (its id, or its full name);
+// its output is the resource's full name ("boards/b1/columns/todo"), typed as the resource
+// ("string<acme.dev/Column>"), which only a port of that resource takes.
+message ValueOptions {
+  // "Column", for the menu. Empty: the message's name.
+  string title = 1;
+  // Display group: the integration it belongs to ("Boards").
+  string group = 2;
+}
+
+extend google.protobuf.MessageOptions {
+  ValueOptions value = 51701;
+}
