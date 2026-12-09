@@ -35,30 +35,35 @@
 .ed-types { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 /* .ge here outranks styles.css's `.ge button { font: inherit }`, so the page's mono 12.5 px holds */
 /* a hairline and no shadow: the palette lists types, the canvas's nodes keep the heavy frame (law 2) */
-.ge .ed-type { width: 100%; text-align: left; min-height: 34px; padding: 6px 10px; font: 600 12.5px var(--font-mono); color: var(--brand-ink); background: var(--brand-surface); border: 1px solid var(--line-strong); border-radius: 7px; box-shadow: none; cursor: grab; overflow-wrap: anywhere; }
+.ge .ed-type { width: 100%; min-width: 0; text-align: left; min-height: 34px; padding: 6px 10px; font: 600 12.5px var(--font-mono); color: var(--brand-ink); background: var(--brand-surface); border: 1px solid var(--line-strong); border-radius: 7px; box-shadow: none; cursor: grab; overflow-wrap: normal; }
 .ge .ed-type:hover { border-color: var(--brand-accent); background: var(--brand-tint); }
 .ge .ed-type:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 2px; }
 .ge .ed-type .fx { float: right; margin: 0 0 0 6px; }
 /* a type with a title: the title in the body font, its name as a quiet mono line under it */
 .ge .ed-type.titled { font: 600 13px var(--font-body); }
 .ed-type .ed-tt, .ed-type .ed-tn { display: block; }
-.ed-type .ed-tn { margin-top: 2px; font: 500 11px var(--font-mono); color: var(--brand-muted); }
+/* the id on one line: an ellipsis when it's long, the whole id in the card's tooltip */
+.ed-type .ed-tn { margin-top: 2px; font: 500 11px var(--font-mono); color: var(--brand-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ed-pal-wrap .said { font-size: 13px; }
-/* the host's sections and folders (paletteTree): a section's name in the ink, its folders a quieter row each that opens */
 .ed-find { display: grid; gap: 4px; margin-bottom: 12px; }
 .ge .ed-find input { font: 14px var(--font-body); color: var(--brand-ink); background: var(--brand-surface); border: 1.5px solid var(--brand-ink); border-radius: 7px; padding: 7px 10px; min-height: 36px; width: 100%; box-sizing: border-box; }
 .ge .ed-find input:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 1px; }
-.ed-folds { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
-.ed-sec > summary, .ed-fold > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; border-radius: 6px; }
-.ed-sec > summary::-webkit-details-marker, .ed-fold > summary::-webkit-details-marker { display: none; }
-.ed-sec > summary::before, .ed-fold > summary::before { content: "▸"; width: 10px; color: var(--brand-muted); font-size: 11px; transition: transform var(--dur) var(--ease); }
-.ed-sec[open] > summary::before, .ed-fold[open] > summary::before { transform: rotate(90deg); }
-.ed-sec > summary { min-height: 30px; font-size: 14px; font-weight: 700; color: var(--brand-ink); }
-.ed-fold > summary { min-height: 30px; padding-left: 8px; font-size: 13px; font-weight: 600; color: var(--brand-ink); }
-.ed-sec > summary:focus-visible, .ed-fold > summary:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 1px; }
-.ed-fold > summary .ed-n { margin-left: auto; font-weight: 500; font-size: 12px; color: var(--brand-muted); }
-.ed-fold > .ed-types { margin: 4px 0 8px 18px; }
-@media (prefers-reduced-motion: reduce) { .ed-sec > summary::before, .ed-fold > summary::before { transition: none; } }
+/* the host's sections and folders (paletteTree). A section is a small-caps label under a rule, never a toggle; its
+   folders are the rows that open, each its own toggle with its count, and their cards sit at the row's left edge. */
+.ed-sec { border-top: 1px solid var(--line-strong); padding-top: 10px; }
+.ed-pal > li:first-child > .ed-sec { border-top: 0; padding-top: 0; }
+.ed-sec-h { margin: 0 0 4px; font: 700 11px var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--brand-muted); }
+.ed-folds { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ed-fold > summary { display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 0 6px 0 0; border-radius: 6px; cursor: pointer; list-style: none; font: 600 13.5px var(--font-body); color: var(--brand-ink); }
+.ed-fold > summary::-webkit-details-marker { display: none; }
+.ed-fold > summary::before { content: "▸"; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; font-size: 16px; color: var(--brand-muted); transition: transform var(--dur) var(--ease); }
+.ed-fold[open] > summary::before { transform: rotate(90deg); }
+.ed-fold > summary:hover { background: var(--brand-tint); }
+.ed-fold > summary:hover::before { color: var(--brand-ink); }
+.ed-fold > summary:focus-visible { outline: 3px solid var(--brand-accent); outline-offset: 1px; }
+.ed-fold > summary .ed-n { margin-left: auto; font: 500 12px var(--font-body); color: var(--brand-muted); }
+.ed-fold > .ed-types { margin: 2px 0 10px; }
+@media (prefers-reduced-motion: reduce) { .ed-fold > summary::before { transition: none; } }
 .ed-canvas { position: relative; height: max(480px, calc(100dvh - 250px)); border-radius: 12px; border: 1px solid var(--line-soft); overflow: hidden; }
 .ed-canvas > .skel { border-radius: 9px; }
 .ed-hint { margin: 8px 0 0; font-size: 13px; color: var(--brand-muted); }

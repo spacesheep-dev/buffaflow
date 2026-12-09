@@ -548,6 +548,9 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
 
 /** The node types, to drag onto the graph, in the host's sections and folders. Enter or a click says how; the canvas's
  * + Node adds one from the keyboard. A search opens every folder that holds a match. */
+/** A type id that may break only after a dot (`automation.record.` / `changed`), never mid-word. */
+const dotBreaks = (name: string) => name.split(/(?<=\.)/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+
 function Palette({ types }: { types: NodeTypeInfo[] }) {
   const [said, setSaid] = useState("");
   const [query, setQuery] = useState("");
@@ -580,7 +583,7 @@ function Palette({ types }: { types: NodeTypeInfo[] }) {
                 <span class="ed-tn">{t.name}</span>
               </>
             ) : (
-              t.name
+              dotBreaks(t.name)
             )}
           </button>
         </li>
@@ -608,15 +611,15 @@ function Palette({ types }: { types: NodeTypeInfo[] }) {
         {shown.map((s) =>
           s.section ? (
             <li key={`s:${s.section}`}>
-              <details class="ed-sec" open>
-                <summary>{s.section}</summary>
+              <section class="ed-sec" aria-label={s.section}>
+                <h3 class="ed-sec-h">{s.section}</h3>
                 <ol class="ed-folds">
                   {s.folders.map((f) =>
                     // a folder named as its section (Flow in Flow) is the section's own list
                     f.group === s.section ? <li key={f.group}>{list(f.types)}</li> : folder(f, s.folders.length <= OPEN_FOLDERS),
                   )}
                 </ol>
-              </details>
+              </section>
             </li>
           ) : (
             s.folders.map((f) => (
