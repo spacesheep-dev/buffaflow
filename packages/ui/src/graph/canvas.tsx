@@ -1,5 +1,6 @@
 // The graph canvas: one component for looking at a graph (view), changing it (edit) and watching a run on it (run).
-// Nodes are Focus cards with their ports, execution wires thick and ink, value wires thinner in the accent (graph.css).
+// A shape per kind of node (trigger pill, action card, flow hexagon, data pill), each an icon and a title; run-order
+// wires thick and ink, data wires thinner and blue (graph.css).
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
 import { FLOW_NODE_TYPES, syncRefInputs, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
@@ -9,8 +10,9 @@ import { stateClass } from "../model.ts";
 import { useGraphCheck, type CheckGraph } from "./check.ts";
 import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History, type Seen } from "./edit.ts";
 import { missingPlaces, type Room } from "./layout.ts";
-import { boxes, buildView, FX_ROOM, HEAD_CHROME, hasState, kindTag, moveView, NODE_W, STATE, TAG_PX, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
+import { boxes, buildView, CARD_CHROME, FLOW_CHROME, FX_ROOM, HEX, hasState, moveView, NODE_W, pillText, STATE, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 import { EffectMark } from "./effect.tsx";
+import { NodeMark } from "./marks.tsx";
 import { Inspector, type Selected } from "./panel.tsx";
 
 export type GraphMode = "view" | "edit" | "run";
@@ -849,7 +851,6 @@ export function GraphCanvas(p: GraphCanvasProps) {
                 <div class="grp">{group}</div>
                 {list.map((t) => (
                   <button key={t.name} class={`it two k-${t.kind}`} onClick={() => add(t)}>
-                    <i class="gn-k" />
                     <span class="tt">
                       <span class="tl">
                         {t.title ?? typeTitle(t.name)}
@@ -865,7 +866,6 @@ export function GraphCanvas(p: GraphCanvasProps) {
               <div>
                 <div class="grp">State</div>
                 <button class="it k-state" onClick={addField}>
-                  <i class="gn-k" />
                   State field
                   <span class="mono">kept by the run</span>
                 </button>
@@ -959,7 +959,8 @@ const Wires = memo(function Wires({ view, sel, edit, byWire, states }: { view: V
   const ran = (w: VWire) => !!states && w.exec && states[w.from.id] === "done" && !!states[w.to.id] && states[w.to.id] !== "not_run";
   return (
     <svg class="gc-wires">
-      {view.wires.map((w) => {
+      {/* data wires first, so they paint under the run-order wires (and, as the svg comes first, under every node) */}
+      {[...view.wires.filter((w) => !w.exec), ...view.wires.filter((w) => w.exec)].map((w) => {
         const d = w.d;
         const cls = `gw ${w.exec ? "exec" : `data ${typeClass(w.type)}`}${w.side ? " side" : ""}${ran(w) ? " ran" : ""}${byWire.get(w.name) === "error" ? " bad" : ""}${sel === w.index ? " sel" : ""}`;
         return edit ? (
@@ -985,14 +986,25 @@ interface NodeBoxProps {
   snap: string | undefined;
 }
 
-/** Each wire's route as its points (route.ts writes only x,y pairs: M, L, Q, C), and its bounds. Once per layout. */
+/**
+ * Each wire's route as its points, and its bounds. Once per layout. A route that goes round (M, L, Q) is its corners and
+ * control points; a curve (wirePath's one C) is points along it: a data wire's control points reach far past it.
+ */
 type WireGeo = { pts: number[]; l: number; t: number; r: number; b: number };
 const geoCache = new WeakMap<View, WireGeo[]>();
 const wireGeo = (v: View): WireGeo[] => {
   let g = geoCache.get(v);
   if (g) return g;
   g = v.wires.map((w) => {
-    const pts = (w.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    let pts = (w.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    if (w.d.includes("C")) {
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = pts as [number, number, number, number, number, number, number, number];
+      pts = [];
+      for (let t = 0; t <= 1.001; t += 1 / 16) {
+        const u = 1 - t;
+        pts.push(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3, u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
+      }
+    }
     let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i + 1 < pts.length; i += 2) {
       l = Math.min(l, pts[i]!);
@@ -1007,7 +1019,7 @@ const wireGeo = (v: View): WireGeo[] => {
 };
 /**
  * Whether any wire runs under a box, in the graph's own pixels. Its route is taken as straight lines between its
- * points, curves' control points included: a little wide on a bend, never short.
+ * points (wireGeo): a little wide on a corner, within a pixel or so on a curve.
  */
 const wiresUnder = (v: View, box: { l: number; t: number; r: number; b: number }): boolean => {
   for (const g of wireGeo(v)) {
@@ -1021,37 +1033,46 @@ const wiresUnder = (v: View, box: { l: number; t: number; r: number; b: number }
 };
 
 const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: NodeBoxProps) {
-  // a port's name has at most 60% of the node (.gp), less its padding
-  const portRoom = n.w * 0.6 - 11;
+  // a port is its pin on the node's edge; a data port's `name · type` label sits beside it, outside the node: graph.css shows them
   const port = (q: VPort) => {
     const key = portKey(q);
     const full = `${n.id}|${key}`;
     const sev = prob?.ports.get(q.name);
     const cls = `gp ${q.side} ${q.exec ? "exec" : `data ${typeClass(q.type)}`}${q.wired ? " wired" : ""}${q.add ? " add" : ""}${q.required ? " req" : ""}${sev === "error" ? " badp" : sev ? " warnp" : ""}${can?.has(full) ? " can" : ""}${src === full ? " src" : ""}${snap === full ? " snap" : ""}`;
-    const title = q.add ? (q.exec ? "Drop a wire here for a new path" : "Drag for a new value port") : `${q.name}${q.exec ? " · execution" : q.type ? ` · ${q.type}` : ""}`;
+    const title = q.add ? (q.exec ? "Drop a wire here for a new path" : "Drag for a new value port") : `${q.name}${q.exec ? " · runs next" : q.type ? ` · ${q.type}` : ""}`;
     return (
-      <div key={key} class={cls} data-port={key} style={{ top: `${q.dy - 11}px` }} title={title}>
+      <div key={key} class={cls} data-port={key} style={{ left: `${q.dx}px`, top: `${q.dy}px` }} title={title}>
         <i class="pin" />
-        <span class={!q.add && textWidth(q.name, 11.5) + (q.required ? 10 : 0) > portRoom ? "cut" : undefined}>{q.add ? "+" : q.name}</span>
+        {!q.exec && (
+          <span>
+            {q.add ? "+" : q.name}
+            {q.type && <em> · {q.type}</em>}
+          </span>
+        )}
       </div>
     );
   };
-  // the node grew to fit its name up to NODE_W_MAX (model.ts); past that the kind stays whole and the title gives way,
-  // its whole name on hover and in the panel. Only a kind too long for its own cap (.gn-id) is cut too.
-  const tag = kindTag(n);
-  const tagW = textWidth(tag, TAG_PX, true);
-  const room = n.w - HEAD_CHROME - (n.effect === "changes" ? FX_ROOM : 0);
-  const cut = textWidth(n.title, TITLE_PX) + tagW > room ? "cut" : undefined;
-  const tagCut = tagW > room * 0.55;
+  // a name too long for two lines at NODE_W_MAX is cut, its whole name on hover and in the panel; a pill's on one line
+  const pill = n.kind === "value" || n.kind === "state";
+  const text = pill ? pillText(n) : n.title;
+  const room = n.w - (n.kind === "flow" ? FLOW_CHROME : CARD_CHROME) - (n.effect === "changes" ? FX_ROOM : 0);
+  const cut = pill ? textWidth(text, 12, true) > n.w - 45 : textWidth(text, TITLE_PX) > room * (n.kind === "flow" ? 1 : 2) ? "cut" : undefined;
   const cls = `gn k-${n.kind}${n.known ? "" : " unknown"}${sel ? " sel" : ""}${status ? ` ${status}` : ""}${prob ? (prob.errors ? " bad" : " warn") : ""}`;
+  const hex = (o: number) => `${HEX - o / 2},${-o} ${n.w - HEX + o / 2},${-o} ${n.w + o},${n.h / 2} ${n.w - HEX + o / 2},${n.h + o} ${HEX - o / 2},${n.h + o} ${-o},${n.h / 2}`;
   return (
     <div class={cls} data-node={n.id} style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }} title={prob?.text ?? (n.kind === "state" ? undefined : `${n.id} · ${n.type}`)}>
+      {n.kind === "flow" && (
+        <svg class="gn-hex" aria-hidden="true">
+          <polygon points={hex(-1)} />
+          {sel && <polygon class="ring" points={hex(6)} />}
+        </svg>
+      )}
+      {status && <span class="dot" />}
       <div class="gn-h">
-        {status && <span class="dot" />}
-        <b class={cut} title={cut ? n.title : undefined}>
-          {n.title}
+        <NodeMark n={n} />
+        <b class={cut ? "cut" : undefined} title={cut ? text : undefined}>
+          {text}
         </b>
-        {tag && <span class={tagCut ? "gn-id cut" : "gn-id"}>{tag}</span>}
         <EffectMark t={n} />
       </div>
       {n.ins.map(port)}

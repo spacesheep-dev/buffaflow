@@ -4,11 +4,16 @@ import { routeWires } from "./route.ts";
 import { FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortChoice, type PortSpec } from "@buffaflow/core";
 
 export const NODE_W = 188;
-/** The widest a node grows to fit its name (about 280 px on a 1440 screen at 100%); past that the name is cut. */
+/** The widest a node grows to fit its name (about 280 px on a 1440 screen at 100%); past that the name takes two lines, then is cut. */
 export const NODE_W_MAX = 280;
-export const HEAD_H = 34;
-export const ROW_H = 22;
-export const FOOT_H = 8;
+/** The design's heights: a trigger or action card, a flow's hexagon, a data pill. Each grows when its ports need more. */
+export const CARD_H = 56;
+export const FLOW_H = 60;
+export const PILL_H = 30;
+/** Ports down a side, centre to centre; a card's first is 16 px down, at its run-order arrow. */
+export const PORT_STEP = 15;
+/** How far in from its points a hexagon's top and bottom edges start. */
+export const HEX = 20;
 export const STATE = "state";
 
 export interface Point {
@@ -100,7 +105,7 @@ export const textWidth = (text: string, px: number, mono = false): number => {
 };
 /**
  * About how wide a title is drawn, in px, for sizing its node: closer than textWidth (narrow letters count as narrow),
- * a little wide for DM Sans and the system fonts. A node sized from it that turns out short only ends its name in …,
+ * a little wide for DM Sans and the system fonts. A node sized from it that turns out short only wraps its name,
  * because textWidth still decides which names are clipped.
  */
 export const fitWidth = (text: string, px: number): number => {
@@ -108,34 +113,27 @@ export const fitWidth = (text: string, px: number): number => {
   for (const ch of text) em += ch > "\u024f" ? 1.1 : /[MW@%mw]/.test(ch) ? 0.95 : /[ ijlI.,:;'!|/()\-frt]/.test(ch) ? 0.4 : /[A-Z0-9_#&]/.test(ch) ? 0.75 : 0.6;
   return em * px + 4;
 };
-/** A header's room besides its title and tag: borders, padding, a run's dot and its gap, the gap before the tag. */
-export const HEAD_CHROME = 4 + 18 + 16 + 7;
-/** The header's mark for a type that changes things (.fx) and the gap before it. */
-export const FX_ROOM = 16 + 7;
-/** The header's title and kind tag, at their sizes in graph.css (.gn-h b, .gn-id). */
+/** A card's room besides its title: borders, padding, the icon tile and its gap. A flow's: its points and its icon. */
+export const CARD_CHROME = 4 + 10 + 40 + 8 + 12;
+export const FLOW_CHROME = 2 * 30 + 16 + 6;
+/** The pen for a type that changes things (.fx) and the gap before it. */
+export const FX_ROOM = 13 + 8;
+/** A title's size (.gn-h b, bold: sized as a px larger) and a data pill's (mono). */
 export const TITLE_PX = 14;
-export const TAG_PX = 10.5;
+export const PILL_PX = 12;
 
-/**
- * The word in a node's header, as the design's graph has it: "event" for a trigger, the flow's own name ("for each"),
- * else the type's family, the part before its last ("spacesheep.record.get" -> "record", "github.list_commits" -> "github").
- * The node's id stays in its title and the side panel.
- */
-export const kindTag = (n: Pick<VNode, "kind" | "flow" | "type">): string => {
-  if (n.kind === "state") return "";
-  if (n.kind === "event") return "event";
-  if (n.flow || n.kind === "flow") return typeTitle(n.type).toLowerCase();
-  const parts = n.type.split(".");
-  return parts.length > 1 ? parts[parts.length - 2]!.replace(/_/g, " ") : n.kind;
+/** What a data pill says: its name, and its one output when it has one ("Format · text", "State · last_notes"). */
+export const pillText = (n: Pick<VNode, "title" | "outs">): string => {
+  const o = n.outs.filter((p) => !p.exec && !p.add);
+  return o.length === 1 ? `${n.title} · ${o[0]!.name}` : n.title;
 };
 
-/** How wide a node is drawn: wide enough for its name and kind, from NODE_W up to NODE_W_MAX. Whole grid steps of 4. */
-export function nodeWidth(n: Pick<VNode, "kind" | "flow" | "type" | "title" | "effect">): number {
-  const want = fitWidth(n.title, TITLE_PX) + textWidth(kindTag(n), TAG_PX, true) + HEAD_CHROME + (n.effect === "changes" ? FX_ROOM : 0);
-  return Math.min(NODE_W_MAX, Math.max(NODE_W, Math.ceil(want / 4) * 4));
+/** How wide a node is drawn: wide enough for its name on one line, within NODE_W (a flow's 150, a pill's 100) and NODE_W_MAX. Whole grid steps of 4. */
+export function nodeWidth(n: Pick<VNode, "kind" | "title" | "effect" | "outs">): number {
+  const pill = n.kind === "value" || n.kind === "state";
+  const want = pill ? textWidth(pillText(n), PILL_PX, true) + 2 * 10 + 3 + 16 + 6 : fitWidth(n.title, TITLE_PX + 1) + (n.kind === "flow" ? FLOW_CHROME : CARD_CHROME) + (n.effect === "changes" ? FX_ROOM : 0);
+  return Math.min(NODE_W_MAX, Math.max(pill ? 100 : n.kind === "flow" ? 150 : NODE_W, Math.ceil(want / 4) * 4));
 }
-
-export const nodeHeight = (rows: number): number => HEAD_H + Math.max(rows, 1) * ROW_H + FOOT_H;
 
 /** Does this graph draw a state node: it has fields, or a wire touches state. */
 export function hasState(graph: Graph): boolean {
@@ -218,11 +216,22 @@ function order(ports: VPort[]): VPort[] {
   return ports.map((p, i) => [p, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([p]) => p);
 }
 
+/**
+ * A node's size and its ports' places. A card's ports go down from its run-order arrow, 16 px down; a hexagon's and a
+ * pill's sit about its middle, a hexagon's on its slanted sides.
+ */
 function place(n: VNode): void {
   n.w = nodeWidth(n);
-  n.h = nodeHeight(Math.max(n.ins.length, n.outs.length));
-  n.ins.forEach((p, i) => ((p.dx = 0), (p.dy = HEAD_H + i * ROW_H + ROW_H / 2)));
-  n.outs.forEach((p, i) => ((p.dx = n.w), (p.dy = HEAD_H + i * ROW_H + ROW_H / 2)));
+  const most = Math.max(n.ins.length, n.outs.length, 1);
+  const card = n.kind === "event" || n.kind === "action";
+  n.h = card ? Math.max(CARD_H, 11 + PORT_STEP * most) : n.kind === "flow" ? Math.max(FLOW_H, 10 + PORT_STEP * most) : Math.max(PILL_H, 2 + PORT_STEP * most);
+  const side = (list: VPort[], edge: number, inward: number) =>
+    list.forEach((p, i) => {
+      p.dy = card ? 16 + i * PORT_STEP : n.h / 2 + (i - (list.length - 1) / 2) * PORT_STEP;
+      p.dx = edge + (n.kind === "flow" ? (inward * HEX * Math.abs(p.dy - n.h / 2)) / (n.h / 2) : 0);
+    });
+  side(n.ins, 0, 1);
+  side(n.outs, n.w, -1);
 }
 
 /** A node's box and ports, at 0,0: what the layout needs before anything has a place. */

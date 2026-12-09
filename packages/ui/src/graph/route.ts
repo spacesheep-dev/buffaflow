@@ -1,6 +1,8 @@
-// Where each wire runs. A wire whose way is clear is one curve from pin to pin. Any other wire keeps out of the
-// boxes: it leaves to the right, runs down the gutter beside its node, crosses in a gap between rows and comes in from
-// the left, with rounded corners. Wires that share a gutter or a gap each take a lane of their own.
+// Where each wire runs. A data wire is one curve from pin to pin, painted under the nodes and the run-order wires
+// (canvas.tsx), so it may pass behind a box. A run-order wire is one curve when its way is clear; any other keeps out
+// of the boxes: it leaves to the right, runs down the gutter beside its node, crosses in a gap between rows and comes
+// in from the left, with rounded corners. Wires that share a gutter or a gap each take a lane of their own. A graph in
+// one column (a phone's) routes its data wires that way too: a curve over a stacked column can't be followed.
 import type { VNode, VWire } from "./model.ts";
 
 /** How far a pin's stub runs before the wire may turn. */
@@ -132,15 +134,17 @@ function clearCurve(boxes: Boxes, x1: number, y1: number, x2: number, y2: number
   return true;
 }
 
-function routeOne(w: VWire, boxes: Boxes, taken: Taken): string {
+function routeOne(w: VWire, boxes: Boxes, taken: Taken, column: boolean): string {
   const x1 = w.from.x + w.fromPort.dx, y1 = w.from.y + w.fromPort.dy;
   const x2 = w.to.x + w.toPort.dx, y2 = w.to.y + w.toPort.dy;
+  if (!w.exec && !column) return wirePath(x1, y1, x2, y2);
   // a curve for a wire to a neighbour; one that would cross the canvas on a long slant goes round instead
   if (x2 - x1 >= STUB * 2 && Math.abs(y2 - y1) <= Math.max(140, (x2 - x1) * 1.2) && clearCurve(boxes, x1, y1, x2, y2)) return wirePath(x1, y1, x2, y2);
 
   const from = `${w.from.id}>${w.fromPort.name}`; // wires out of one pin share its lane: they are one value
   const to = `${w.to.id}<${w.toPort.name}`;
-  const g1 = x1 + STUB, g2 = x2 - STUB;
+  // the gutters are a stub out from the boxes' edges, not the pins: a hexagon's pins sit inside its box, on its slanted sides
+  const g1 = w.from.x + w.from.w + STUB, g2 = w.to.x - STUB;
   // the gap to cross in: level with either pin when the wire runs forward, else just above or below a box in its way
   const gaps = new Set<number>(); // boxes in a row give the same gaps
   if (g2 >= g1) gaps.add(y1).add(y2);
@@ -186,5 +190,6 @@ function routeOne(w: VWire, boxes: Boxes, taken: Taken): string {
 export function routeWires(nodes: VNode[], wires: VWire[], only?: (w: VWire) => boolean): void {
   const boxes = new Boxes(nodes);
   const taken = new Taken();
-  for (const w of wires) if (!only || only(w)) w.d = routeOne(w, boxes, taken);
+  const column = new Set(nodes.filter((n) => n.node).map((n) => n.x)).size === 1;
+  for (const w of wires) if (!only || only(w)) w.d = routeOne(w, boxes, taken, column);
 }

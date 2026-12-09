@@ -110,25 +110,35 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const g = demoGraph();
   check("view: every node and the state node is drawn", (await count(page, ".gn")) === g.nodes.length + 1, `${await count(page, ".gn")} of ${g.nodes.length + 1}`);
   check("view: every wire is drawn", (await count(page, ".gc-world path.gw")) === g.wires.length);
-  // the Focus page's wires (fp-we, fp-wd): execution thick and ink, values thinner and in the accent, both solid
+  // the graph design's wires: run order thick and ink, data thinner and blue (its own colour, not the accent), both solid
   const wires = await page.evaluate(() => {
-    const css = getComputedStyle(document.querySelector(".ge")!);
+    const css = getComputedStyle(document.querySelector(".gc")!);
     const probe = document.createElement("i");
-    document.querySelector(".ge")!.append(probe);
+    document.querySelector(".gc")!.append(probe);
     const rgb = (name: string) => ((probe.style.color = css.getPropertyValue(name)), getComputedStyle(probe).color);
     const ws = [...document.querySelectorAll(".gc-world path.gw:not(.side)")].map((p) => {
       const s = getComputedStyle(p);
       return { exec: p.classList.contains("exec"), stroke: s.stroke, dashed: s.strokeDasharray !== "none", width: parseFloat(s.strokeWidth) };
     });
-    return { ws, ink: rgb("--brand-ink"), accent: rgb("--brand-accent") };
+    return { ws, ink: rgb("--brand-ink"), data: rgb("--bf-data") };
   });
   const ex = wires.ws.filter((w) => w.exec);
   const val = wires.ws.filter((w) => !w.exec);
-  check("view: every wire is solid, execution and value alike (fp-we, fp-wd)", wires.ws.every((w) => !w.dashed));
+  check("view: every wire is solid, execution and value alike", wires.ws.every((w) => !w.dashed));
+  // a data wire is a curve that may pass behind a box: it paints under every node and every run-order wire
+  const paint = await page.evaluate(() => {
+    const svg = document.querySelector(".gc-world .gc-wires")!;
+    const paths = [...svg.querySelectorAll("path.gw")];
+    const lastData = paths.findLastIndex((p) => p.classList.contains("data"));
+    const firstExec = paths.findIndex((p) => p.classList.contains("exec"));
+    const nodesAfter = [...document.querySelectorAll(".gn")].every((n) => svg.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return { order: lastData < firstExec, nodesAfter, z: getComputedStyle(svg).zIndex };
+  });
+  check("view: data wires paint under the run-order wires and under every node", paint.order && paint.nodesAfter && paint.z === "auto", JSON.stringify(paint));
   check(
-    "view: execution wires are ink and thicker, value wires the accent (fp-we, fp-wd)",
-    ex.length > 0 && val.length > 0 && ex.every((w) => w.stroke === wires.ink) && val.every((w) => w.stroke === wires.accent) && Math.min(...ex.map((w) => w.width)) > Math.max(...val.map((w) => w.width)),
-    `${wires.ink} ${wires.accent} · ${[...new Set(wires.ws.map((w) => w.stroke))].join(" ")}`,
+    "view: execution wires are ink and thicker, value wires the data blue",
+    ex.length > 0 && val.length > 0 && ex.every((w) => w.stroke === wires.ink) && val.every((w) => w.stroke === wires.data) && Math.min(...ex.map((w) => w.width)) > Math.max(...val.map((w) => w.width)),
+    `${wires.ink} ${wires.data} · ${[...new Set(wires.ws.map((w) => w.stroke))].join(" ")}`,
   );
   check("view: no edit controls", (await count(page, ".gc-bar")) === 0 && (await count(page, ".gp.add")) === 0);
 
@@ -145,7 +155,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await open(page, "graph=linear&mode=view&theme=light");
   const small = await opened(page);
   check("open: a small graph is not wrapped and not blown up past 115%", small.font >= 11 && small.font <= 12.5 * 1.15 + 0.1 && (await allInView(page)) && (await page.evaluate(() => new Set([...document.querySelectorAll(".gn")].map((n) => (n as HTMLElement).style.top)).size)) <= 2, JSON.stringify(small));
-  // names people write: a node grows to fit its name up to 280 px, past that it's cut with the name on hover; its
+  // names people write: a node grows to fit its name up to 280 px, past that it takes two lines, then is cut with the name on hover; its
   // pins move with its edge, so every wire still ends on one
   for (const mode of ["view", "edit"]) {
     await open(page, `graph=long&mode=${mode}&theme=light`);
@@ -167,14 +177,14 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
       const nodes = Object.fromEntries(
         [...document.querySelectorAll<HTMLElement>(".gn")].map((el) => {
           const b = el.querySelector<HTMLElement>(".gn-h b")!;
-          return [el.dataset.node!, { w: el.offsetWidth, cut: b.scrollWidth > b.clientWidth + 1, hover: b.title, name: b.textContent }];
+          return [el.dataset.node!, { w: el.offsetWidth, cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1, hover: b.title, name: b.textContent }];
         }),
       );
       return { off: Math.round(off * 10) / 10, nodes };
     });
     const n = long.nodes;
     const fits = ["merged", "summary", "review", "flag"].filter((id) => !n[id]?.cut && n[id]!.w > 188 && n[id]!.w <= 280);
-    check(`long names (${mode}): a node grows to fit its name, short ones stay 188 px`, fits.length === 4 && n.files?.w === 188, JSON.stringify(Object.fromEntries(Object.entries(n).map(([k, v]) => [k, `${v.w}${v.cut ? " cut" : ""}`]))));
+    check(`long names (${mode}): a node grows to fit its name, short ones stay 188 px (a flow's hexagon 150)`, fits.length === 4 && n.notes?.w === 150, JSON.stringify(Object.fromEntries(Object.entries(n).map(([k, v]) => [k, `${v.w}${v.cut ? " cut" : ""}`]))));
     check(`long names (${mode}): past 280 px a name is cut, the whole of it on hover`, n.ok?.w === 280 && n.ok.cut && n.ok.hover === n.ok.name, JSON.stringify(n.ok));
     check(`long names (${mode}): every wire ends on a pin`, long.off <= 2, `${long.off} px off at worst`);
   }
@@ -207,20 +217,19 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.locator('.gc-zoom [aria-label="Zoom in"]').click({ clickCount: 3, delay: 40 });
   await page.waitForTimeout(250);
   const t2 = await tf(page);
-  const mv = await page.locator(".gc-mini-v").boundingBox();
   const mm = await page.locator(".gc-mini").boundingBox();
-  // on a desktop too it waits behind the Map button whenever it would cover a node
+  // on a desktop too it waits behind the Map button whenever it would cover a node or a wire (a data wire's curve runs anywhere)
   const underMap = () =>
     page.evaluate(() => {
       const o = document.querySelector(".gc-mini")!.getBoundingClientRect();
-      return [...document.querySelectorAll(".gn")].some((n) => {
+      return [...document.querySelectorAll(".gn, .gc-world path.gw")].some((n) => {
         const b = n.getBoundingClientRect();
         return b.right > o.left && b.left < o.right && b.bottom > o.top && b.top < o.bottom;
       });
     });
   const pressed = () => page.locator(".gc-zoom .map").getAttribute("aria-pressed");
   const hid = await underMap();
-  check("minimap: closed while it would cover a node, open while it wouldn't", (await mapShown()) === !hid && (await pressed()) === String(!hid), `a node under it: ${hid}, shown: ${await mapShown()}, pressed: ${await pressed()}`);
+  check("minimap: closed while it would cover a node or a wire, open while it wouldn't", (await mapShown()) === !hid && (await pressed()) === String(!hid), `under it: ${hid}, shown: ${await mapShown()}, pressed: ${await pressed()}`);
   if (!hid) {
     // bring a node under it
     const box = await page.locator(".gn").first().boundingBox();
@@ -233,6 +242,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const closed = (await underMap()) && !(await mapShown()) && (await pressed()) === "false";
   await page.locator(".gc-zoom .map").click();
   check("minimap: the Map button opens it over a node", closed && (await mapShown()) && (await pressed()) === "true", `closed first: ${closed}, shown: ${await mapShown()}`);
+  const mv = await page.locator(".gc-mini-v").boundingBox();
   check("minimap: shows where the view is, once there is more than fits", (await mapShown()) && !!mv && !!mm && mv.width > 10 && mv.height > 10);
   await page.mouse.click(mm!.x + 20, mm!.y + mm!.height / 2);
   check("minimap: a click moves the view there", (await tf(page)) !== t2);
@@ -320,7 +330,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const can = await page.evaluate(() => [...document.querySelectorAll(".gp.can")].map((e) => `${(e.closest(".gn") as HTMLElement).dataset.node}.${(e as HTMLElement).dataset.port}`));
   check("wire: mid-drag, the ports it may land on are marked: object and untyped inputs only", can.includes("ok.in|who") && can.includes("review.in|file") && !can.some((c) => /run|text|channel|query/.test(c)), can.join(" "));
   const who = await pin(page, "ok", "in|who");
-  await page.mouse.move(who.x - 8, who.y + 10, { steps: 5 });
+  await page.mouse.move(who.x - 8, who.y + 4, { steps: 5 });
   await page.waitForTimeout(60);
   check("wire: near a port it snaps to it", (await count(page, '.gn[data-node="ok"] .gp.snap[data-port="in|who"]')) === 1);
   await page.mouse.up();

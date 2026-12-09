@@ -39,11 +39,16 @@ describe("the picture", () => {
     expect(v.byId.get("summary")!.ins.map((p) => p.name)).toEqual(["run", "text", "words"]);
     expect(v.byId.get("ok")!.outs.filter((p) => p.exec).map((p) => p.name)).toEqual(["yes", "no", "timeout", "failed"]);
   });
-  it("puts each pin on its node's edge, one row apart", () => {
+  it("puts each pin on its node's edge: a card's down from its run-order arrow, a hexagon's on its slanted sides", () => {
     const n = v.byId.get("summary")!;
-    expect(n.ins.map((p) => [p.dx, p.dy])).toEqual([[0, 45], [0, 67], [0, 89]]);
+    expect(n.ins.map((p) => [p.dx, p.dy])).toEqual([[0, 16], [0, 31], [0, 46]]);
     expect(n.outs.every((p) => p.dx === n.w)).toBe(true);
-    expect(n.h).toBe(34 + 3 * 22 + 8);
+    expect(n.h).toBe(56);
+    const f = v.byId.get("files")!; // run, items in; each, done, item, index, count out
+    expect(f.h).toBe(10 + 5 * 15);
+    expect(f.outs.map((p) => p.dy)).toEqual([12.5, 27.5, 42.5, 57.5, 72.5]);
+    expect(f.outs[2]!.dx).toBe(f.w); // the point
+    expect(f.outs[0]!.dx).toBeCloseTo(f.w - (20 * 30) / 42.5);
   });
   it("grows a node to fit its name up to NODE_W_MAX, its outputs on the new edge, and names an untitled node by its type's title", () => {
     const g: Graph = {
@@ -115,7 +120,7 @@ describe("auto-layout", () => {
         for (let i = 1; i < col.length; i++) expect(col[i]!.y).toBeGreaterThanOrEqual(col[i - 1]!.y + col[i - 1]!.h + 20);
       }
       const xs = [...byCol.keys()].sort((a, b) => a - b);
-      for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(188 + 60);
+      for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(Math.max(...byCol.get(xs[i - 1]!)!.map((n) => n.w)) + 60);
     }
   });
   it("is the same every time, and puts a value beside what reads it", () => {
@@ -209,8 +214,9 @@ describe("where wires run", () => {
       for (let i = 1; i < pts.length; i++) {
         let [ax, ay] = pts[i - 1]!;
         let [bx, by] = pts[i]!;
-        if (i === 1) ax += 3;
-        if (i === pts.length - 1) bx -= 3;
+        // a wire leaves its pin: on a hexagon's slanted side that is inside its box, so its first run crosses the box's empty corner
+        if (i === 1) ax += 3 + w.from.w - w.fromPort.dx;
+        if (i === pts.length - 1) bx -= 3 + w.toPort.dx;
         for (const n of v.nodes) {
           if (Math.max(ax, bx) > n.x + 1 && Math.min(ax, bx) < n.x + n.w - 1 && Math.max(ay, by) > n.y + 1 && Math.min(ay, by) < n.y + n.h - 1) bad.push(`${w.name} through ${n.id}`);
         }
@@ -223,13 +229,14 @@ describe("where wires run", () => {
     const d = (name: string) => v.wires.find((w) => w.name === name)!.d;
     expect(d("merged.then->summary.run")).toMatch(/^M[-\d.,]+C/);
     expect(d("review.then->risky.run")).toMatch(/^M[-\d.,]+L.*Q/); // from the end of one row to the start of the next
+    for (const w of v.wires.filter((w) => !w.exec)) expect(w.d, w.name).toMatch(/^M[-\d.,]+C[-\d., ]+$/); // a data wire is always one curve
     for (const w of v.wires) {
       const pts = corners(w.d);
       if (!pts) continue;
       for (let i = 1; i < pts.length; i++) expect(pts[i]![0] === pts[i - 1]![0] || pts[i]![1] === pts[i - 1]![1], `${w.name}: ${w.d}`).toBe(true);
     }
   });
-  it("no wire passes through a box: the demo wide and on a phone, every golden graph, 500 nodes", () => {
+  it("no wire that goes round passes through a box (a data wire is a curve, painted behind them, except on a phone): the demo wide and on a phone, every golden graph, 500 nodes", () => {
     expect(through(laid(demoGraph(), DESK))).toEqual([]);
     expect(through(laid(demoGraph(), PHONE))).toEqual([]);
     for (const name of names) {

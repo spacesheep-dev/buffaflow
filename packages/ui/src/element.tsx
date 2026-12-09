@@ -3,6 +3,7 @@
 import { render } from "preact";
 import { Client } from "./api.ts";
 import { App } from "./app.tsx";
+import { graphCss } from "./graph-view.ts";
 import css from "./styles.css?inline";
 import focusCss from "./focus.css?inline";
 import focusRuns from "./focus-runs.css?inline";
@@ -23,7 +24,7 @@ export class GraphRuns extends HTMLElement {
     if (!this.root) {
       this.root = this.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = css + focusCss + focusRuns;
+      style.textContent = css + focusCss + focusRuns + graphCss;
       this.root.append(style);
     }
     this.ro = new ResizeObserver(() => {

@@ -1,8 +1,9 @@
-// Edit mode's side panel: the selected node's settings and input values, or the selected wire's ends.
+// Edit mode's side panel: the selected node's inputs, outputs and settings, or the selected wire's ends.
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
 import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
+import { NodeMark } from "./marks.tsx";
 import { ago, choicesFor, insertRef, jsonSpot, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
@@ -311,7 +312,10 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
   // A ref input ({{ node.port }} in a text) is drawn on the node, but here it's the text that says it.
   const refNames = new Set((node.refInputs ?? []).map((r) => r.name));
   const inputs = v.ins.filter((p) => !p.exec && !p.add && !refNames.has(p.name));
-  const sources = (port: VPort) => view.wires.filter((w) => w.to.id === v.id && w.toPort === port).map((w) => `${w.from.id}.${w.fromPort.name}`);
+  const sources = (port: VPort) => view.wires.filter((w) => w.to.id === v.id && w.toPort === port).map((w) => `${w.from.title} · ${w.fromPort.name}`);
+  const targets = (port: VPort) => view.wires.filter((w) => w.from.id === v.id && w.fromPort === port).map((w) => w.to.title);
+  const after = [...new Set(view.wires.filter((w) => w.exec && w.to.id === v.id).map((w) => w.from.title))];
+  const outputs = v.outs.filter((p) => !p.exec && !p.add);
   const freeInputs = v.ins.some((p) => p.add && !p.exec);
   const routes = Array.isArray(values.routes) ? (values.routes as Json[]) : [];
   const setRoutes = (next: Json[]) => apply(setValue(graph, node.id, "routes", next.length ? next : undefined));
@@ -320,15 +324,17 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
   return (
     <>
       <h2>
-        <span class={`gn k-${v.kind}`} style={{ position: "static", border: 0, boxShadow: "none", background: "none" }}>
-          <i class="gn-k" style={{ display: "block" }} />
-        </span>
-        {(flow ? undefined : info?.title) ?? typeTitle(node.type)}
+        <NodeMark n={v} />
+        {v.title}
         <button class="btn ghost" onClick={close} aria-label="Close panel">
           ✕
         </button>
       </h2>
-      <div class="mono faint">{node.type}{v.known ? "" : " · unknown type"}</div>
+      <div class="gc-sub">
+        {node.type}
+        {v.known ? "" : " · unknown type"}
+        {after.length ? ` · runs after ${after.join(", ")}` : ""}
+      </div>
       {info?.contained && v.kind === "event" && <p class="fx-line">Other people can start this, so its runs can't use your account tools, and pages it publishes stay private.</p>}
       {info?.effect && v.kind !== "flow" && (
         <p class={`fx-line${info.effect === "changes" ? " changes" : ""}`}>
@@ -336,11 +342,71 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
         </p>
       )}
       <Problems list={mine} />
+      {(inputs.length > 0 || freeInputs) && <h3 class="gc-ph">Inputs</h3>}
+      {inputs.map((p) => {
+        const from = sources(p);
+        return (
+          <label key={p.name} class="gc-io">
+            <i class={from.length ? "w" : undefined} />
+            <b>
+              {p.name}
+              {p.required && <span class="req">*</span>}
+            </b>
+            <span class="gc-ty">{p.type ?? "any"}</span>
+            {from.length ? (
+              <span class="gc-src">← {from.join(", ")}</span>
+            ) : (
+              <RefField
+                id={`ref-${node.id}-${p.name}`}
+                value={showValue(values[p.name], p.type)}
+                placeholder={p.required ? "needs a value or a wire" : "no value"}
+                choices={() => refChoices(view, node.id, seen)}
+                picks={choicesFor(p.choices, values)}
+                only={pickOnly(p.type, p.choices)}
+                json={p.type !== "string" && p.type !== "text"}
+                multi={isMulti(p.type) && !p.choices?.length}
+                commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
+              />
+            )}
+          </label>
+        );
+      })}
+      {freeInputs && (
+        <form
+          class="field"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = newInput.trim();
+            if (!name || inputs.some((p) => p.name === name)) return;
+            apply(setValue(graph, node.id, name, ""));
+            setNewInput("");
+          }}
+        >
+          <input type="text" class="mono" aria-label="New input name" placeholder="new input" value={newInput} onInput={(e) => setNewInput(text(e))} />
+          <button class="btn" type="submit" disabled={!newInput.trim()}>
+            Add
+          </button>
+        </form>
+      )}
+      {inputs.length > 0 && <span class="hint">Type {"{{"} to put in another node's output, or {"{{ input }}"} for one of this node's inputs.</span>}
+      {outputs.length > 0 && <h3 class="gc-ph">Outputs</h3>}
+      {outputs.map((p) => {
+        const to = targets(p);
+        return (
+          <div key={p.name} class="gc-io">
+            <i class={to.length ? "w" : undefined} />
+            <b>{p.name}</b>
+            <span class="gc-ty">{p.type ?? "any"}</span>
+            {to.length > 0 && <span class="gc-src">→ {to.join(", ")}</span>}
+          </div>
+        );
+      })}
+      <h3 class="gc-ph">Settings</h3>
+      <label>
+        Name
+        <input type="text" value={node.label ?? ""} placeholder={(flow ? undefined : info?.title) ?? typeTitle(node.type)} onChange={(e) => apply(patchNode(graph, node.id, { label: text(e) || undefined }))} />
+      </label>
       <div class="two">
-        <label>
-          Name
-          <input type="text" value={node.label ?? ""} placeholder={(flow ? undefined : info?.title) ?? typeTitle(node.type)} onChange={(e) => apply(patchNode(graph, node.id, { label: text(e) || undefined }))} />
-        </label>
         <label>
           Id
           <input
@@ -356,12 +422,32 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
             }}
           />
         </label>
+        {!flow && v.kind !== "event" && (
+          <>
+            <label>
+              Timeout
+              <input type="text" value={node.timeout ?? ""} placeholder={info?.timeout ?? "60s"} onChange={(e) => apply(patchNode(graph, node.id, { timeout: text(e).trim() || undefined }))} />
+            </label>
+            <label>
+              Tries
+              <input
+                type="number"
+                min="1"
+                value={node.retry?.maxAttempts ?? 1}
+                onChange={(e) => {
+                  const n = Math.max(1, Math.floor(Number(text(e)) || 1));
+                  apply(patchNode(graph, node.id, { retry: n > 1 ? { ...(node.retry ?? {}), maxAttempts: n } : undefined }));
+                }}
+              />
+            </label>
+          </>
+        )}
       </div>
       {idError && <span class="hint">An id is a small letter, then up to 31 small letters, digits or _, and no other node may have it.</span>}
 
       {flow === "router" && (
         <>
-          <span class="section-label">Routes, tried in order</span>
+          <span class="gc-f">Routes, tried in order</span>
           {routes.map((r, i) => (
             <div class="field" key={i}>
               <div class="two">
@@ -406,77 +492,6 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
           <input type="number" min="1" value={typeof values.concurrency === "number" ? values.concurrency : 1} onChange={(e) => apply(setValue(graph, node.id, "concurrency", Number(text(e)) === 1 ? undefined : Number(text(e))))} />
         </label>
       )}
-      {!flow && v.kind !== "event" && (
-        <div class="two">
-          <label>
-            Timeout
-            <input type="text" value={node.timeout ?? ""} placeholder={info?.timeout ?? "60s"} onChange={(e) => apply(patchNode(graph, node.id, { timeout: text(e).trim() || undefined }))} />
-          </label>
-          <label>
-            Tries
-            <input
-              type="number"
-              min="1"
-              value={node.retry?.maxAttempts ?? 1}
-              onChange={(e) => {
-                const n = Math.max(1, Math.floor(Number(text(e)) || 1));
-                apply(patchNode(graph, node.id, { retry: n > 1 ? { ...(node.retry ?? {}), maxAttempts: n } : undefined }));
-              }}
-            />
-          </label>
-        </div>
-      )}
-
-      {(inputs.length > 0 || freeInputs) && <span class="section-label">Inputs</span>}
-      {inputs.map((p) => {
-        const from = sources(p);
-        return (
-          <label key={p.name}>
-            <span class={`fname ${typeClass(p.type)}`}>
-              <i />
-              {p.name}
-              {p.required && <span style={{ color: "var(--bad-text)" }}>*</span>}
-              {p.type && <em>{p.type}</em>}
-            </span>
-            {from.length ? (
-              <span class="wired">← {from.join(", ")}</span>
-            ) : (
-              <RefField
-                id={`ref-${node.id}-${p.name}`}
-                value={showValue(values[p.name], p.type)}
-                placeholder={p.required ? "needs a value or a wire" : "no value"}
-                choices={() => refChoices(view, node.id, seen)}
-                picks={choicesFor(p.choices, values)}
-                only={pickOnly(p.type, p.choices)}
-                json={p.type !== "string" && p.type !== "text"}
-                multi={isMulti(p.type) && !p.choices?.length}
-                commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
-              />
-            )}
-          </label>
-        );
-      })}
-      {freeInputs && (
-        <form
-          class="field"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const name = newInput.trim();
-            if (!name || inputs.some((p) => p.name === name)) return;
-            apply(setValue(graph, node.id, name, ""));
-            setNewInput("");
-          }}
-        >
-          <input type="text" class="mono" aria-label="New input name" placeholder="new input" value={newInput} onInput={(e) => setNewInput(text(e))} />
-          <button class="btn" type="submit" disabled={!newInput.trim()}>
-            Add
-          </button>
-        </form>
-      )}
-      <span class="hint">Type {"{{"} to put in another node's output, or {"{{ input }}"} for one of this node's inputs.</span>
-      <button class="btn danger" style={{ marginTop: "auto", alignSelf: "flex-start" }} onClick={() => apply(removeNode(graph, node.id), {})}>
-        Delete node <kbd>⌫</kbd>
-      </button>
     </>
   );
 }

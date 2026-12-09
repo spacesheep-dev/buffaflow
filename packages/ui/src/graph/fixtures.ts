@@ -21,7 +21,7 @@ const SESSIONS = [
 ];
 
 export const demoTypes: NodeTypeInfo[] = [
-  { name: "github.pr.merged", kind: "event", inputs: [], outputs: [...ex("then"), { name: "title", type: "string" }, { name: "files", type: "list" }, { name: "author", type: "object" }] },
+  { name: "github.pr.merged", kind: "event", group: "GitHub", inputs: [], outputs: [...ex("then"), { name: "title", type: "string" }, { name: "files", type: "list" }, { name: "author", type: "object" }] },
   { name: "ai.summarise", kind: "action", inputs: [...ex("run"), { name: "text", type: "string", required: true }, { name: "words", type: "number" }], outputs: [...ex("then", "failed"), { name: "summary", type: "string" }], timeout: "120s" },
   { name: "ai.review_file", kind: "action", inputs: [...ex("run"), { name: "file", type: "object", required: true }], outputs: [...ex("then", "failed"), { name: "risk", type: "number" }, { name: "note", type: "string" }] },
   { name: "people.ask", kind: "action", inputs: [...ex("run"), { name: "question", type: "string", required: true }, { name: "who", type: "object" }, { name: "reply_in", type: "session", choices: SESSIONS }], outputs: [...ex("yes", "no", "timeout", "failed"), { name: "answer", type: "string" }] },
