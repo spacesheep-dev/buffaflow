@@ -1,6 +1,6 @@
 // What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
 // graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
-import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type JournalEntry, type Json, type NodeTypeInfo, type PortChoice } from "@buffaflow/core";
+import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type JournalEntry, type Json, type NodeTypeInfo, type PortChoice, type PortFieldsFor } from "@buffaflow/core";
 import { shortType, STATE, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
@@ -261,9 +261,10 @@ export function seenPaths(events: readonly JournalEntry[]): Seen {
  * The outputs a {{ ref }} in `id`'s text may read: the data outputs of every node that runs before it (upstream over
  * execution wires), of value nodes (they run when read), and state fields. Only these pass the check, so a pick never
  * fails it. Nearest node first, each node's outputs as it shows them. A port whose type names its fields offers them as
- * paths; one that doesn't offers the keys seen in the `last` run's output, if any.
+ * paths; else one whose fieldsFor fits its node's `known` values (a record under a picked collection) offers those;
+ * else the keys seen in the `last` run's output, if any.
  */
-export function refChoices(view: View, id: string, last?: Seen): RefChoice[] {
+export function refChoices(view: View, id: string, last?: Seen, known?: (node: string) => Record<string, Json>): RefChoice[] {
   const back = new Map<string, string[]>();
   for (const w of view.wires) if (w.exec) (back.get(w.to.id) ?? back.set(w.to.id, []).get(w.to.id)!).push(w.from.id);
   const order: string[] = [];
@@ -285,7 +286,8 @@ export function refChoices(view: View, id: string, last?: Seen): RefChoice[] {
       if (p.exec || p.add || (iter && (p.name === "item" || p.name === "index"))) continue;
       out.push({ ref: `${n}.${p.name}`, type: p.type, from: v!.title });
       // a record-shaped port whose type lists its fields: each field is a path into it
-      const fields = typeFields(p.type);
+      const typed = typeFields(p.type);
+      const fields = typed.length ? typed : p.fieldsFor && known ? fieldsFor(p.fieldsFor, known(n)) : [];
       for (const f of fields) out.push({ ref: `${n}.${p.name}.${f.name}`, type: f.type, from: v!.title });
       if (!fields.length) for (const [path, type] of last?.get(n)?.get(p.name) ?? []) out.push({ ref: `${n}.${p.name}.${path}`, type, from: v!.title, seen: true });
     }
@@ -509,8 +511,13 @@ export function knownValues(graph: Graph, id: string, lookup: (type: string) => 
  * where the choice names a full name ("b1" for "boards/b1") holds it too: a resource's input takes either.
  */
 export function choicesFor(choices: PortChoice[] | undefined, values: Record<string, Json> | undefined): PortChoice[] {
-  const holds = (v: Json | undefined, want: string) => v === want || (typeof v === "string" && !!v && !v.includes("/") && want.endsWith(`/${v}`));
   return (choices ?? []).filter((c) => !c.for || holds(values?.[c.for.port], c.for.value));
+}
+const holds = (v: Json | undefined, want: string) => v === want || (typeof v === "string" && !!v && !v.includes("/") && want.endsWith(`/${v}`));
+
+/** A port's fields now (PortSpec.fieldsFor): the first entry whose input holds its value, as choicesFor reads `for`. */
+export function fieldsFor(list: PortFieldsFor[] | undefined, values: Record<string, Json> | undefined): { name: string; type: string | undefined }[] {
+  return (list ?? []).find((f) => holds(values?.[f.for.port], f.for.value))?.fields.map((f) => ({ name: f.name, type: f.type })) ?? [];
 }
 
 const PLAIN = new Set(["", "string", "number", "boolean", "list", "object", "json", "any"]);

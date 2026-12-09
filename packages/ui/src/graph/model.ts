@@ -1,7 +1,7 @@
 // What the canvas draws: each node as a box with its ports at known places, each wire between two of them. Sizes are
 // fixed numbers, so wires and hit tests come from this model alone and nothing is measured in the DOM.
 import { routeWires } from "./route.ts";
-import { EXEC_OUTS, FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortChoice, type PortDefault, type PortSpec } from "@buffaflow/core";
+import { EXEC_OUTS, FLOW_PORTS, isExecutionOutput, routePorts, wireName, type Graph, type GraphNode, type GraphWire, type NodeKind, type NodeTypeInfo, type PortChoice, type PortDefault, type PortFieldsFor, type PortSpec } from "@buffaflow/core";
 
 export const NODE_W = 188;
 /** The widest a node grows to fit its name (about 280 px on a 1440 screen at 100%); past that the name takes two lines, then is cut. */
@@ -47,6 +47,8 @@ export interface VPort {
   setting?: boolean;
   /** What the step uses when it's left empty (PortSpec.default): shown in the empty field, greyed. */
   default?: PortDefault;
+  /** A record port's fields under an input's value (PortSpec.fieldsFor): the {{ list's paths into it. */
+  fieldsFor?: PortFieldsFor[];
 }
 
 export interface VNode {
@@ -194,6 +196,7 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
       if (spec?.choices?.length) p.choices = spec.choices;
       if (spec?.description) p.description = spec.description;
       if (spec?.fields?.length) p.fields = spec.fields;
+      if (spec?.fieldsFor?.length) p.fieldsFor = spec.fieldsFor;
       if (spec?.setting) p.setting = true;
       if (spec?.default) p.default = spec.default;
       list.push(p);

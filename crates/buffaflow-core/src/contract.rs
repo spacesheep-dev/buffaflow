@@ -44,6 +44,16 @@ pub struct PortSpec {
     /// What the step uses when this input is left empty, declared so nothing a node does is hidden: the editor shows its
     /// label in the empty field, greyed. A required input has none.
     pub default: Option<PortDefault>,
+    /// A record port's fields while the node's input `for.port` holds `for.value` (a record under a picked collection),
+    /// as PortChoice.for: the editor offers them as {{ }} paths. The port's type is unchanged, so the check is too.
+    pub fields_for: Option<Vec<PortFieldsFor>>,
+}
+
+/// A port's fields while an input of the node holds a value (PortSpec.fields_for).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PortFieldsFor {
+    pub for_: PortChoiceFor,
+    pub fields: Vec<PortSpec>,
 }
 
 /// An input's declared default (PortSpec.default).
@@ -632,7 +642,8 @@ impl FromJson for NodeKind {
     }
 }
 
-codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices", fields: maybe "fields", setting: flag "setting", default: maybe "default" });
+codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices", fields: maybe "fields", setting: flag "setting", default: maybe "default", fields_for: maybe "fieldsFor" });
+codec!(PortFieldsFor, "a port's fields for a value", { for_: need "for", fields: list "fields" });
 codec!(PortDefault, "a port's default", { label: need "label", value: any "value" });
 codec!(PortChoice, "a choice", { value: need "value", label: need "label", detail: maybe "detail", at: maybe "at", for_: maybe "for" });
 codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "value" });

@@ -484,6 +484,14 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
    * @generated from field: buffaflow.v1.PortDefault default = 9;
    */
   default?: PortDefault | undefined;
+
+  /**
+   * A record port's fields while another input of the node holds a value (a record under a picked collection): the
+   * editor offers them as {{ }} paths into the port. The first that fits is used; the port's type is unchanged.
+   *
+   * @generated from field: repeated buffaflow.v1.PortFieldsFor fields_for = 10;
+   */
+  fieldsFor: PortFieldsFor[];
 };
 
 /**
@@ -491,6 +499,29 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
  * Use `create(GraphPortSchema)` to create a new message.
  */
 export declare const GraphPortSchema: GenMessage<GraphPort>;
+
+/**
+ * A port's fields while an input of the node holds a value (GraphPort.fields_for).
+ *
+ * @generated from message buffaflow.v1.PortFieldsFor
+ */
+export declare type PortFieldsFor = Message<"buffaflow.v1.PortFieldsFor"> & {
+  /**
+   * @generated from field: buffaflow.v1.PortChoiceFor for = 1;
+   */
+  for?: PortChoiceFor | undefined;
+
+  /**
+   * @generated from field: repeated buffaflow.v1.GraphPort fields = 2;
+   */
+  fields: GraphPort[];
+};
+
+/**
+ * Describes the message buffaflow.v1.PortFieldsFor.
+ * Use `create(PortFieldsForSchema)` to create a new message.
+ */
+export declare const PortFieldsForSchema: GenMessage<PortFieldsFor>;
 
 /**
  * An input's declared default.

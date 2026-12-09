@@ -129,6 +129,8 @@ fn port_to(p: &Value) -> Value {
     };
     put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
     put(&mut o, "fields", list(p, "fields").iter().map(port_to).collect::<Vec<_>>());
+    let fields_for = |f: &Value| json!({ "for": f.get("for").map(|on| json!({ "port": text(on, "port"), "value": text(on, "value") })).unwrap_or_else(|| json!({ "port": "", "value": "" })), "fields": list(f, "fields").iter().map(port_to).collect::<Vec<_>>() });
+    put(&mut o, "fieldsFor", list(p, "fieldsFor").iter().map(fields_for).collect::<Vec<_>>());
     o.into()
 }
 fn port_from(p: &Value) -> Value {
@@ -150,6 +152,8 @@ fn port_from(p: &Value) -> Value {
     };
     put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
     put(&mut o, "fields", list(p, "fields").iter().map(port_from).collect::<Vec<_>>());
+    let fields_for = |f: &Value| json!({ "for": field(f, "for").map(|on| json!({ "port": text(on, "port"), "value": text(on, "value") })).unwrap_or_else(|| json!({ "port": "", "value": "" })), "fields": list(f, "fields").iter().map(port_from).collect::<Vec<_>>() });
+    put(&mut o, "fieldsFor", list(p, "fieldsFor").iter().map(fields_for).collect::<Vec<_>>());
     o.into()
 }
 fn retry_to(r: &Value) -> Result<Value> {

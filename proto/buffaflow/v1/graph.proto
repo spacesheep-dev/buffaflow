@@ -178,6 +178,15 @@ message GraphPort {
   // What the step uses when this input is left empty, declared so nothing a node does is hidden: the editor shows
   // its label in the empty field, greyed. Unset: empty means empty. A required input has none.
   PortDefault default = 9;
+  // A record port's fields while another input of the node holds a value (a record under a picked collection): the
+  // editor offers them as {{ }} paths into the port. The first that fits is used; the port's type is unchanged.
+  repeated PortFieldsFor fields_for = 10;
+}
+
+// A port's fields while an input of the node holds a value (GraphPort.fields_for).
+message PortFieldsFor {
+  PortChoiceFor for = 1;
+  repeated GraphPort fields = 2;
 }
 
 // An input's declared default.

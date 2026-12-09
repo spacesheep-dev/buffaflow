@@ -104,6 +104,18 @@ export interface PortSpec {
    * "US1"). A required input has none: it can't be left empty.
    */
   default?: PortDefault;
+  /**
+   * A record port's fields while the node's input `for.port` holds `for.value` (a record under a picked collection),
+   * as PortChoice.for: the editor offers them as {{ }} paths into the port. The first that fits is used; the port's
+   * type is unchanged, so its wires and the check are too.
+   */
+  fieldsFor?: PortFieldsFor[];
+}
+
+/** A port's fields while an input of the node holds a value (PortSpec.fieldsFor). */
+export interface PortFieldsFor {
+  for: { port: string; value: string };
+  fields: PortSpec[];
 }
 
 /** An input's declared default (PortSpec.default). */

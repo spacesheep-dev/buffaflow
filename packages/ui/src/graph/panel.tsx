@@ -381,7 +381,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
             id={`ref-${node.id}-${p.name}`}
             value={showValue(values[p.name], p.type)}
             placeholder={emptySays(p, "needs a value")}
-            choices={() => refChoices(view, node.id, seen)}
+            choices={() => refChoices(view, node.id, seen, (n) => knownValues(graph, n, lookup))}
             picks={choicesFor(p.choices, known)}
             only={pickOnly(p.type, p.choices)}
             json={p.type !== "string" && p.type !== "text"}
@@ -408,7 +408,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 id={`ref-${node.id}-${p.name}`}
                 value={showValue(values[p.name], p.type)}
                 placeholder={emptySays(p, "needs a value or a wire")}
-                choices={() => refChoices(view, node.id, seen)}
+                choices={() => refChoices(view, node.id, seen, (n) => knownValues(graph, n, lookup))}
                 picks={choicesFor(p.choices, known)}
                 only={pickOnly(p.type, p.choices)}
                 json={p.type !== "string" && p.type !== "text"}

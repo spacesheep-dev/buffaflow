@@ -14,6 +14,29 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 #[test]
+fn a_record_ports_fields_under_a_picked_value_go_through_as_they_came_and_are_left_out_when_unset() {
+    let fields_for = json!([{ "for": { "port": "collection", "value": "spaces/sp_1/collections/tasks" }, "fields": [{ "name": "assignees", "type": "list" }, { "name": "title", "type": "string" }] }]);
+    let t = json!({ "name": "s.changed", "kind": "event", "inputs": [{ "name": "collection", "type": "collection" }], "outputs": [{ "name": "then", "execution": true }, { "name": "record", "type": "record", "fieldsFor": fields_for }] });
+    let proto = node_type_to(&t).unwrap();
+    assert_eq!(proto["outputs"][1]["fieldsFor"], fields_for);
+    assert!(proto["inputs"][0].get("fieldsFor").is_none());
+    assert!(same(&node_type_from(&proto).unwrap(), &t));
+    // the proto's own snake_case name reads too
+    let mut snake = proto.clone();
+    let port = snake["outputs"][1].as_object_mut().unwrap();
+    let v = port.remove("fieldsFor").unwrap();
+    port.insert("fields_for".into(), v);
+    assert!(same(&node_type_from(&snake).unwrap(), &t));
+
+    // The contract's own JSON, through the typed NodeTypeInfo.
+    let info: NodeTypeInfo = buffaflow_core::json::from_value(t.clone()).unwrap();
+    let f = &info.outputs[1].fields_for.as_ref().unwrap()[0];
+    assert_eq!((f.for_.port.as_str(), f.fields.iter().map(|p| p.name.as_str()).collect::<Vec<_>>()), ("collection", vec!["assignees", "title"]));
+    assert!(info.inputs[0].fields_for.is_none());
+    assert!(same(&buffaflow_core::json::to_value(&info), &t));
+}
+
+#[test]
 fn a_ports_picker_choices_label_detail_and_when_each_optional_part_left_out_when_unset() {
     let choices = json!([{ "value": "ses_1", "label": "buffaflow", "detail": "on mac-m4", "at": 1767225600123u64 }, { "value": "ses_2", "label": "loupe" }, { "value": "tasks", "label": "Tasks", "for": { "port": "space", "value": "sp_1" } }]);
     let t = json!({ "name": "s.message", "kind": "action", "inputs": [{ "name": "run", "execution": true }, { "name": "session", "type": "session", "choices": choices }], "outputs": [{ "name": "then", "execution": true }] });
