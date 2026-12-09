@@ -1,5 +1,5 @@
 // The measuring half of bench/cloud.sh, against a deployed bench Worker. Prints one `CLOUDBENCH {json}` line.
-//   node bench/cloud.ts cold --base https://… --rev <BENCH_REV of the deploy just made> --engine ts|wasm
+//   node bench/cloud.ts cold --base https://… --rev <BENCH_REV of the deploy just made> --engine wasm
 //       [--waited-s S --door-ms D --door-warm-ms W]   (cloud.sh's wait for the new version, carried into the line)
 //       [--limits on|default]   which LIMITS the deploy has, carried into the line (cloud.sh's LIMITS=default)
 //     a new process (so a new connection), right after a deploy (so a new run object on a new version): the first
@@ -7,7 +7,7 @@
 //     new scope each (new limiter and index objects, as before), then in the first run's scope (objects that exist).
 //     Each with the run object's own account (/bench/spent, read once all have ended): ms waited on the limiter, the
 //     host's step calls and the index pushes, and how many calls; what's left of the run's time is the rest.
-//   node bench/cloud.ts foreach --base https://… --engine ts|wasm
+//   node bench/cloud.ts foreach --base https://… --engine wasm
 //     one For each over 10,000 (concurrency 20), end to end and on the Worker's clock, and the run object's own
 //     account of it (/bench/spent): its calls to the limiter and the time it waited for their answers (and how often the
 //     limiter asked for its slots back, pokes: another run waited), the same for
@@ -18,7 +18,7 @@
 //     to a run, so they are asked for only to measure the poller. Either way the line counts the polls answered
 //     mid-run, their time from here and at the bench Worker's door, their bytes, and the whole views the run object
 //     says it gave mid-run (/bench/spent: views).
-//   node bench/cloud.ts pair --base https://… --engine ts|wasm
+//   node bench/cloud.ts pair --base https://… --engine wasm
 //     two For each runs over 2,000 (concurrency 20 each) started together in one scope, so the 20 slots of "*" are
 //     shared and each waits for the other's: both done, how far apart they ended, and their limiter calls and pokes.
 // Polls every 50 ms (not dev.ts's 10): each GET crosses the internet, so end to end carries up to a poll and a round

@@ -1,7 +1,7 @@
-// End to end through `wrangler dev`: HTTP in, the Engine entrypoint, a run object, the host binding, and back, for
-// each engine build. The clock runs from the POST that starts a run to the GET that first sees it ended.
-//   node bench/dev.ts [--engine ts|wasm] [--reps 5] [--poll 10]    a run is asked whether it ended every --poll ms (the cold lines: 1)
-//   node bench/dev.ts --engine ts|wasm --cold 5      cold start: a new wrangler dev each time
+// End to end through `wrangler dev`: HTTP in, the Engine entrypoint, a run object, the host binding, and back. The
+// clock runs from the POST that starts a run to the GET that first sees it ended.
+//   node bench/dev.ts [--reps 5] [--poll 10]    a run is asked whether it ended every --poll ms (the cold lines: 1)
+//   node bench/dev.ts --cold 5                  cold start: a new wrangler dev each time
 // Scenarios: a 1,000-step chain, a For each over 10,000 items (concurrency 20), and a For each over 1,000 at its
 // limiter's cap (4 at once), against a host that answers at once (bench-host.ts). Prints a line a scenario and a `DEVBENCH {json}` line for each.
 // Cold start, on a new wrangler dev (so a new workerd, isolate and objects) each rep: the time from spawning it to
@@ -18,7 +18,8 @@ const arg = (name: string, d: string) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1]! : d;
 };
-const engine = arg("engine", "ts");
+/** Each line's label, as when a TS build ran beside it, so old and new lines compare. */
+const engine = "wasm";
 const reps = Number(arg("reps", "5"));
 const cold = Number(arg("cold", "0"));
 const poll = Number(arg("poll", cold > 0 ? "1" : "10"));
@@ -48,7 +49,7 @@ async function startDev(): Promise<Dev> {
   const port = await freePort();
   const state = mkdtempSync(join(tmpdir(), "bf-devbench-"));
   const t0 = performance.now();
-  const dev = spawn("npx", ["wrangler", "dev", "-c", "bench/wrangler.toml", ...(engine === "ts" ? [] : ["--env", engine]), "--ip", "127.0.0.1", "--port", String(port), "--persist-to", state, "--show-interactive-dev-session=false"], {
+  const dev = spawn("npx", ["wrangler", "dev", "-c", "bench/wrangler.toml", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", state, "--show-interactive-dev-session=false"], {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NO_COLOR: "1" },
   });
