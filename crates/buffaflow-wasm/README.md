@@ -67,6 +67,7 @@ cancels (all below).
 | `check` | `{graph, types}` | `{problems: GraphProblem[]}`. No handle. `types`: a list of `NodeTypeInfo`, or an object by name; the flow types are added, and win |
 | `timeouts` | `{graph, types}` | `{nodes: {id: {type, timeoutMs}}, sharedFields: [name]}`. No handle. The limiter's holds are the longest `timeoutMs` per `type` |
 | `flow_node_types` | `{}` | `NodeTypeInfo[]`. No handle |
+| `node_types_from` | `{set}` | `NodeTypeInfo[]`: a type for each RPC tagged `(buffaflow.v1.node)` in `set`, buf's JSON descriptor set (`buf build -o set.json`). No handle |
 
 There is no `events` op: a watch reads the stored lines from the Worker's own store. `withoutChoices` (EngineCore)
 is three lines of JS over a `NodeTypeInfo` and has no op.

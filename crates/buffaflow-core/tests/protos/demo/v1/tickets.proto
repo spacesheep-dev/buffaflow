@@ -1,0 +1,82 @@
+// A small service for node_types_from's golden: a message port, an enum, repeated fields, REQUIRED, long comments.
+syntax = "proto3";
+
+package demo.v1;
+
+import "buffaflow/v1/node.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+service TicketService {
+  rpc OpenTicket(OpenTicketRequest) returns (OpenTicketResponse) {
+    option (buffaflow.v1.node) = { title: "Open a ticket", effect: NODE_EFFECT_CHANGES, group: "Tickets" };
+  }
+  rpc ListTickets(ListTicketsRequest) returns (ListTicketsResponse) {
+    option (buffaflow.v1.node) = { title: "List tickets", kind: NODE_KIND_VALUE, effect: NODE_EFFECT_READS, group: "Tickets" };
+  }
+  // Not tagged: not a node type.
+  rpc DeleteTicket(DeleteTicketRequest) returns (DeleteTicketResponse);
+}
+
+message OpenTicketRequest {
+  // What the ticket is about, in a line. The rest of this comment goes on to say a great deal more, and none of it
+  // reaches the port.
+  string title = 1 [(google.api.field_behavior) = REQUIRED];
+  Priority priority = 2;
+  // The words to file it under.
+  repeated string labels = 3;
+  // Who it is for: the person the ticket is assigned to and whose queue it lands in, as their account sees it today.
+  Person assignee = 4;
+}
+
+message OpenTicketResponse {
+  // The ticket as it was opened.
+  Ticket ticket = 1;
+}
+
+message ListTicketsRequest {
+  // Only tickets at this priority. Unspecified: every priority.
+  Priority priority = 1;
+  // The most tickets to list.
+  int32 limit = 2;
+}
+
+message ListTicketsResponse {
+  // The tickets found, newest first.
+  repeated Ticket tickets = 1;
+  int64 total = 2;
+}
+
+message DeleteTicketRequest {
+  string id = 1;
+}
+
+message DeleteTicketResponse {}
+
+// A ticket.
+message Ticket {
+  // Its id: "t_123".
+  string id = 1;
+  string title = 2;
+  Priority priority = 3;
+  // Who opened it.
+  Person opened_by = 4;
+  // When it was opened.
+  google.protobuf.Timestamp opened_at = 5;
+  // The ticket it was split from, if any.
+  Ticket parent = 6;
+}
+
+message Person {
+  // Their display name.
+  string name = 1;
+  // Their address, e.g. "ana@example.com".
+  string email = 2;
+}
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  // Whenever there's time.
+  PRIORITY_LOW = 1;
+  PRIORITY_HIGH = 2;
+}

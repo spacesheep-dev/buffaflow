@@ -1,11 +1,11 @@
 // Edit mode's side panel: the selected node's inputs, outputs and settings, or the selected wire's ends.
 // Every field writes on change (leaving the field, or Enter), so one edit is one undo step.
-import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice } from "@buffaflow/core";
+import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type Json, type PortChoice, type PortSpec } from "@buffaflow/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
 import { NodeMark } from "./marks.tsx";
 import { ago, choicesFor, insertRef, jsonSpot, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
-import { STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
+import { shortType, STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
   node?: string;
@@ -301,6 +301,28 @@ function Problems({ list }: { list: GraphProblem[] }) {
   );
 }
 
+/** What a port is, under it, and a message's fields, each `name type` and what it is; a message field opens in turn. */
+function About({ p }: { p: { description?: string | undefined; fields?: PortSpec[] | undefined } }) {
+  return (
+    <>
+      {p.description && <span class="gc-desc">{p.description}</span>}
+      {p.fields && (
+        <details class="gc-fields">
+          <summary>{p.fields.length === 1 ? "1 field" : `${p.fields.length} fields`}</summary>
+          {p.fields.map((f) => (
+            <div key={f.name} class="gc-io">
+              <i />
+              <b>{f.name}</b>
+              <span class="gc-ty">{shortType(f.type) ?? "any"}</span>
+              <About p={f} />
+            </div>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
 function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { graph: Graph; v: VNode; view: View; lookup: TypeLookup; problems: GraphProblem[]; seen?: Seen; apply: Props["apply"]; close: () => void }) {
   const node = v.node!;
   const [newInput, setNewInput] = useState("");
@@ -352,7 +374,8 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
               {p.name}
               {p.required && <span class="req">*</span>}
             </b>
-            <span class="gc-ty">{p.type ?? "any"}</span>
+            <span class="gc-ty">{shortType(p.type) ?? "any"}</span>
+            <About p={p} />
             {from.length ? (
               <span class="gc-src">← {from.join(", ")}</span>
             ) : (
@@ -396,7 +419,8 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
           <div key={p.name} class="gc-io">
             <i class={to.length ? "w" : undefined} />
             <b>{p.name}</b>
-            <span class="gc-ty">{p.type ?? "any"}</span>
+            <span class="gc-ty">{shortType(p.type) ?? "any"}</span>
+            <About p={p} />
             {to.length > 0 && <span class="gc-src">→ {to.join(", ")}</span>}
           </div>
         );

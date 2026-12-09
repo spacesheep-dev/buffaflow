@@ -128,6 +128,7 @@ fn port_to(p: &Value) -> Value {
         Value::Object(o)
     };
     put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
+    put(&mut o, "fields", list(p, "fields").iter().map(port_to).collect::<Vec<_>>());
     o.into()
 }
 fn port_from(p: &Value) -> Value {
@@ -148,6 +149,7 @@ fn port_from(p: &Value) -> Value {
         Value::Object(o)
     };
     put(&mut o, "choices", list(p, "choices").iter().map(choice).collect::<Vec<_>>());
+    put(&mut o, "fields", list(p, "fields").iter().map(port_from).collect::<Vec<_>>());
     o.into()
 }
 fn retry_to(r: &Value) -> Result<Value> {

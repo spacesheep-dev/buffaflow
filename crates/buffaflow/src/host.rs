@@ -1,9 +1,10 @@
 //! The host, over HTTP: HostService (proto/buffaflow/v1/host.proto) as Connect's JSON at a URL. The same three calls
 //! the Worker makes on Spacesheep's GraphSteps: RunStep, CancelJob, ListNodeTypes. Nothing of any host is in here.
+//! Node types made from a host's protos (`--protos`) aren't asked for: each runs as its own RPC, over Connect's JSON.
 use crate::http::{post_json, CallError};
 use crate::util::now_ms;
 use crate::wire;
-use buffaflow_core::{to_json, Host, NodeTypeInfo, StepRequest};
+use buffaflow_core::{to_json, types_fit, Host, NodeTypeInfo, Obj, StepRequest};
 use buffaflow_core::json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -32,6 +33,20 @@ pub struct HttpHost {
     /// Calls sent and not yet answered, by run: a run with none has settled in this process.
     pub out: RefCell<HashMap<String, usize>>,
     jobs: RefCell<Option<Sender<Job>>>,
+    /// The Connect URL that node types from protos are called at, and those types.
+    pub rpcs: RefCell<Option<(String, Vec<NodeTypeInfo>)>>,
+}
+
+/// What proto3's JSON leaves out of an answer for a port of this type: its zero. None: a message, or no type.
+fn zero(ty: &str) -> Option<Value> {
+    match ty {
+        "string" | "bytes" => Some("".into()),
+        "bool" => Some(false.into()),
+        "object" => Some(json!({})),
+        t if t.starts_with("list") => Some(json!([])),
+        t if !t.is_empty() && types_fit(Some(t), Some("number")) => Some(0.into()),
+        _ => None,
+    }
 }
 
 fn failed(message: String, retryable: bool) -> Value {
@@ -40,7 +55,13 @@ fn failed(message: String, retryable: bool) -> Value {
 
 impl HttpHost {
     pub fn new(base: Option<String>, on_answer: impl Fn(Answer) + Send + Sync + 'static) -> Self {
-        HttpHost { base: base.map(|b| b.trim_end_matches('/').to_string()), types: Default::default(), on_answer: Arc::new(on_answer), out: Default::default(), jobs: Default::default() }
+        HttpHost { base: base.map(|b| b.trim_end_matches('/').to_string()), types: Default::default(), on_answer: Arc::new(on_answer), out: Default::default(), jobs: Default::default(), rpcs: Default::default() }
+    }
+    /// Node types from protos (buffaflow_core::node_types_from), each run as its RPC at `base`. Known for good: the
+    /// host is never asked for them.
+    pub fn use_protos(&self, base: &str, types: Vec<NodeTypeInfo>) {
+        self.types.borrow_mut().extend(types.iter().map(|t| (t.name.clone(), (Some(t.clone()), f64::INFINITY))));
+        *self.rpcs.borrow_mut() = Some((base.trim_end_matches('/').to_string(), types));
     }
     /// Run on one of a few threads: a For each of thousands doesn't start thousands.
     fn spawn(&self, job: Job) {
@@ -63,7 +84,10 @@ impl HttpHost {
         let _ = tx.send(job);
     }
     fn call(base: &str, method: &str, body: &Value, timeout: Duration) -> Result<(u16, Value), CallError> {
-        let (status, bytes) = post_json(&format!("{base}/buffaflow.v1.HostService/{method}"), to_json(body).as_bytes(), timeout)?;
+        Self::post(&format!("{base}/buffaflow.v1.HostService/{method}"), body, timeout)
+    }
+    fn post(url: &str, body: &Value, timeout: Duration) -> Result<(u16, Value), CallError> {
+        let (status, bytes) = post_json(url, to_json(body).as_bytes(), timeout)?;
         Ok((status, buffaflow_core::json::from_slice(&bytes).unwrap_or(Value::Null)))
     }
     /// ListNodeTypes for these names (none: every type), kept for `node_type`. Err: why the host couldn't be asked.
@@ -88,6 +112,10 @@ impl HttpHost {
         let mut out = Vec::new();
         for t in body["types"].as_array().into_iter().flatten() {
             let Some(info) = wire::node_type_from(t).ok().and_then(|t| buffaflow_core::json::from_value::<NodeTypeInfo>(t).ok()) else { continue };
+            // a type from protos is that, whatever the host says
+            if types.get(&info.name).is_some_and(|(_, at)| at.is_infinite()) {
+                continue;
+            }
             types.insert(info.name.clone(), (Some(info.clone()), now));
             out.push(info);
         }
@@ -132,21 +160,42 @@ impl Host for HttpHost {
     /// Sent on another thread; the answer comes back through `on_answer`. What a failed call means follows the TS
     /// CLI's HTTP host: unreachable or a 5xx is retried, no answer by the deadline is an unknown outcome.
     fn run_step(&self, req: &StepRequest, run_seq: u64) -> Option<Value> {
-        let Some(base) = self.base.clone() else {
-            return Some(failed(format!("no host for {}: give one with --host <url>", req.node["type"].as_str().unwrap_or("this node")), false));
-        };
-        let body = match wire::step_request_to(&buffaflow_core::json::to_value(req)).map_err(|e| e.to_string()) {
-            Ok(body) => body,
-            Err(e) => return Some(failed(format!("the step can't be sent to a host: {e}"), false)),
+        let name = req.node["type"].as_str().unwrap_or("this node");
+        let rpc = self.rpcs.borrow().as_ref().and_then(|(base, types)| Some((base.clone(), types.iter().find(|t| t.name == name)?.clone())));
+        let (url, body, answered): (String, Value, Box<dyn FnOnce(Value) -> Value + Send>) = match rpc {
+            // A type from protos is its RPC: its data inputs are the request, and the response is its outputs, with
+            // what proto3's JSON leaves out (an empty list, a zero) put back.
+            Some((base, t)) => {
+                let (service, method) = t.name.rsplit_once('.').unwrap_or_default();
+                let request: Obj = t.inputs.iter().filter(|p| !p.execution).filter_map(|p| Some((p.name.clone(), req.input.get(&p.name)?.clone()))).collect();
+                let zeros: Obj = t.outputs.iter().filter_map(|p| Some((p.name.clone(), zero(p.ty.as_deref()?)?))).collect();
+                let answered = move |answer: Value| {
+                    let mut outputs = zeros;
+                    outputs.extend(answer.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
+                    json!({ "done": { "outputs": outputs } })
+                };
+                (format!("{base}/{service}/{method}"), request.into(), Box::new(answered))
+            }
+            None => {
+                let Some(base) = self.base.clone() else {
+                    return Some(failed(format!("no host for {name}: give one with --host <url>"), false));
+                };
+                let body = match wire::step_request_to(&buffaflow_core::json::to_value(req)).map_err(|e| e.to_string()) {
+                    Ok(body) => body,
+                    Err(e) => return Some(failed(format!("the step can't be sent to a host: {e}"), false)),
+                };
+                let answered = |answer: Value| wire::step_result_from(&answer).unwrap_or_else(|e| failed(format!("host answer isn't a step result: {e}"), false));
+                (format!("{base}/buffaflow.v1.HostService/RunStep"), body, Box::new(answered))
+            }
         };
         let (run, step, deadline, on_answer) = (req.run.clone(), req.step.clone(), req.deadline, self.on_answer.clone());
         *self.out.borrow_mut().entry(run.clone()).or_default() += 1;
         self.spawn(Box::new(move || {
             let timeout = (deadline - now_ms()).max(1.0);
-            let result = match Self::call(&base, "RunStep", &body, Duration::from_millis(timeout as u64)) {
+            let result = match Self::post(&url, &body, Duration::from_millis(timeout as u64)) {
                 Err(CallError::Unreachable(e)) => failed(format!("host unreachable: {e}"), true),
                 Err(CallError::NoAnswer) => json!({ "failed": { "message": format!("host gave no answer in {timeout}ms"), "unknownOutcome": true } }),
-                Ok((200, answer)) => wire::step_result_from(&answer).unwrap_or_else(|e| failed(format!("host answer isn't a step result: {e}"), false)),
+                Ok((200, answer)) => answered(answer),
                 Ok((status, answer)) => failed(format!("host answered {status}: {}", answer["message"].as_str().unwrap_or("").chars().take(200).collect::<String>()), status >= 500),
             };
             on_answer(Answer { run, step, run_seq, result });

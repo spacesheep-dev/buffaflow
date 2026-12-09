@@ -1,0 +1,26 @@
+// A host's own RPCs as node types: tag a method with `(buffaflow.v1.node)` and hand Buffaflow the descriptor set
+// (`buf build -o descriptors.json`). Its inputs are the request's fields and its outputs the response's, each
+// described by its field's comment; a node of that type runs as the RPC itself, over Connect.
+syntax = "proto3";
+
+package buffaflow.v1;
+
+import "buffaflow/v1/graph.proto";
+import "google/protobuf/descriptor.proto";
+
+// What a method is as a node type. The type's name is the method's full name ("acme.v1.TicketService.OpenTicket").
+message NodeOptions {
+  // "Open a ticket", for the menu. Empty: the method's name.
+  string title = 1;
+  // Unspecified: an action.
+  NodeKind kind = 2;
+  NodeEffect effect = 3;
+  // Display group: the integration it belongs to ("Tickets").
+  string group = 4;
+  // What its run may wait on. Empty: it never waits.
+  repeated GraphWaitSpec may_wait = 5;
+}
+
+extend google.protobuf.MethodOptions {
+  NodeOptions node = 51700;
+}

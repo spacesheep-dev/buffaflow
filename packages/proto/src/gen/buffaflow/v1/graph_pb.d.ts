@@ -392,7 +392,7 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
   execution: boolean;
 
   /**
-   * A data port's type: "text", "number", "record", "list<record>".
+   * A data port's type: "text", "number", "record", "list<record>"; from a proto, its field's ("int64", "acme.v1.Ticket").
    *
    * @generated from field: string type = 3;
    */
@@ -417,6 +417,13 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
    * @generated from field: repeated buffaflow.v1.PortChoice choices = 6;
    */
   choices: PortChoice[];
+
+  /**
+   * A message-typed port's fields, from its proto (node.proto): what the editor opens it into.
+   *
+   * @generated from field: repeated buffaflow.v1.GraphPort fields = 7;
+   */
+  fields: GraphPort[];
 };
 
 /**

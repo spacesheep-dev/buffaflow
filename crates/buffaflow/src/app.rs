@@ -743,7 +743,7 @@ impl App {
 
     // ---------- the library: saved graphs and node types ----------
 
-    /// Every node type a graph can use here: the core's flow types, then every type the host lists, by name.
+    /// Every node type a graph can use here: the core's flow types, the types from protos, then every type the host lists.
     fn node_types(&mut self) -> Vec<Value> {
         let fresh = self.all_types.as_ref().is_some_and(|(_, at)| now_ms() - at < 5000.0);
         if !fresh {
@@ -755,7 +755,9 @@ impl App {
                 }
             }
         }
+        // first of a name wins: the flow types, then types from protos, then the host's
         let mut all = flow_node_types();
+        all.extend(self.host.rpcs.borrow().iter().flat_map(|(_, types)| types.clone()));
         let host = self.all_types.as_ref().map_or(&[][..], |t| t.0.as_slice());
         all.extend(host.iter().filter(|t| !t.name.starts_with("flow.")).cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));

@@ -37,6 +37,8 @@ pub struct PortSpec {
     pub description: Option<String>,
     /// Values the editor offers in a picker for this input (a host's sessions, say); the field still takes typed text, a {{ ref }} or a wire.
     pub choices: Option<Vec<PortChoice>>,
+    /// A message-typed port's fields, from its proto (protos.rs): what the editor opens it into.
+    pub fields: Option<Vec<PortSpec>>,
 }
 
 /// One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago".
@@ -604,7 +606,7 @@ impl FromJson for NodeKind {
     }
 }
 
-codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices" });
+codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices", fields: maybe "fields" });
 codec!(PortChoice, "a choice", { value: need "value", label: need "label", detail: maybe "detail", at: maybe "at", for_: maybe "for" });
 codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "value" });
 codec!(NodeTypeInfo, "a node type", {

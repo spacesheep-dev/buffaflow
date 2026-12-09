@@ -147,7 +147,7 @@ message GraphPort {
   string name = 1;
   // An execution port; else data.
   bool execution = 2;
-  // A data port's type: "text", "number", "record", "list<record>".
+  // A data port's type: "text", "number", "record", "list<record>"; from a proto, its field's ("int64", "acme.v1.Ticket").
   string type = 3;
   // A data input the save refuses to leave empty (no wire, no typed value, no default).
   bool required = 4;
@@ -155,6 +155,8 @@ message GraphPort {
   // Values the editor offers in a picker for this input; the field still takes typed text, a {{ ref }} or a wire.
   // On a port of type "choice" they are all it takes: a save refuses a typed value that isn't one of them.
   repeated PortChoice choices = 6;
+  // A message-typed port's fields, from its proto (node.proto): what the editor opens it into.
+  repeated GraphPort fields = 7;
 }
 
 // One value a port's picker offers: a session, a machine.

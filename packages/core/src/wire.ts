@@ -99,6 +99,7 @@ function portToProto(p: PortSpec): pb.GraphPort {
     required: p.required ?? false,
     description: p.description ?? "",
     choices: (p.choices ?? []).map((c) => create(pb.PortChoiceSchema, { value: c.value, label: c.label, detail: c.detail ?? "", ...(c.at !== undefined ? { at: timeToProto(c.at) } : {}), ...(c.for ? { for: create(pb.PortChoiceForSchema, c.for) } : {}) })),
+    fields: (p.fields ?? []).map(portToProto),
   });
 }
 function portFromProto(p: pb.GraphPort): PortSpec {
@@ -115,6 +116,7 @@ function portFromProto(p: pb.GraphPort): PortSpec {
       if (c.for) o.for = { port: c.for.port, value: c.for.value };
       return o;
     });
+  if (p.fields.length) out.fields = p.fields.map(portFromProto);
   return out;
 }
 

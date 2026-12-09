@@ -14,3 +14,10 @@ export function engineCheck(graph: Graph, lookup: (name: string) => NodeTypeInfo
   if (a.error) throw new Error(`check: ${a.error.code} ${a.error.message ?? ""}`);
   return a.result!.problems;
 }
+
+/** The node types the engine makes from a descriptor set (buf's JSON): the `node_types_from` op. */
+export function engineNodeTypesFrom(set: unknown): NodeTypeInfo[] {
+  const a = glue.call(undefined, { op: "node_types_from", set }) as { result?: NodeTypeInfo[]; error?: { code: string; message?: string } };
+  if (a.error) throw new Error(`node_types_from: ${a.error.code} ${a.error.message ?? ""}`);
+  return a.result!;
+}

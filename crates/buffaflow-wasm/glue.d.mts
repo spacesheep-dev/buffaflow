@@ -14,7 +14,7 @@ export interface Io {
 
 export interface Glue {
   exports: WebAssembly.Exports;
-  /** One request, one answer (README.md, "The answer"). `forIo`: not needed by new, drop, check, timeouts, flow_node_types. */
+  /** One request, one answer (README.md, "The answer"). `forIo`: not needed by new, drop, check, timeouts, flow_node_types, node_types_from. */
   call(forIo: Io | undefined, request: unknown): unknown;
 }
 

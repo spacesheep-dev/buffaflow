@@ -28,7 +28,9 @@ const USAGE: &str = "buffaflow: run graph workflows on this machine
 
 Every command takes --db <file> (default runs.sqlite, or $BUFFAFLOW_DB) and --json.
 --host is the host's URL (or $BUFFAFLOW_HOST): flow nodes run in here, every other node is sent there
-(HostService over Connect: RunStep, CancelJob, ListNodeTypes).
+(HostService over Connect: RunStep, CancelJob, ListNodeTypes). --protos <set.json> with --connect http://… adds a
+node type for each RPC tagged (buffaflow.v1.node) in buf's descriptor set (buf build -o set.json), run as that RPC
+at the Connect URL; run, resume, signal, cancel, check and dev take them.
 run takes --scope, --workflow and --start-key. run, resume and signal take --wait <duration> (default 60s): how long
 to stay for a retry or a timer before leaving the run to resume or dev. One process drives a run at a time: a
 command is refused while another process has work out on that run. dev takes --workflows <folder> (default workflows) and --ui <folder>
@@ -138,10 +140,11 @@ fn cmd_run(args: &Args, color: bool) -> Result<i32, Failed> {
     let max_wait = wait_ms(args)?;
     let (as_json, host) = (args.on("json"), args.host());
     let quiet = as_json || args.on("quiet");
-    if host.is_none() && !quiet {
+    if host.is_none() && !quiet && !args.on("protos") {
         eprintln!("no host: every node that isn't a flow node fails without one (--host http://…)");
     }
     let mut app = App::open(&args.db(), host)?;
+    use_protos(&app.host, args)?;
     app.color = color;
     let scope = args.flag("scope").unwrap_or("local").to_string();
     app.host.learn(&graph, Some(&scope), None);
@@ -176,7 +179,19 @@ const TERMINAL: [&str; 3] = ["done", "failed", "cancelled"];
 fn open(args: &Args, color: bool) -> Result<App, Failed> {
     let mut app = App::open(&args.db(), args.host())?;
     app.color = color;
+    use_protos(&app.host, args)?;
     Ok(app)
+}
+/// --protos and --connect: node types from a host's protos, each run as its RPC.
+fn use_protos(host: &buffaflow::host::HttpHost, args: &Args) -> Result<(), Usage> {
+    let Some(path) = args.flag("protos") else { return Ok(()) };
+    let base = args.flag("connect").ok_or_else(|| Usage("--protos needs --connect http://…, where its RPCs are called".into()))?;
+    let types = buffaflow_core::node_types_from(&read_json(path, "descriptor set")?);
+    if types.is_empty() {
+        return Err(Usage(format!("{path} has no RPC tagged (buffaflow.v1.node)")));
+    }
+    host.use_protos(base, types);
+    Ok(())
 }
 fn get_run(app: &mut App, run: &str) -> Result<RunView, Failed> {
     app.engine.get_run(run)?.ok_or_else(|| Failed::Other(format!("no run {run} here (runs file: {})", app.db)))
@@ -295,11 +310,12 @@ fn cmd_check(args: &Args) -> Result<i32, Failed> {
         Err(shape) => vec![json!({ "message": shape.message, "severity": "error" })],
         Ok(()) => {
             let host = args.host();
-            if host.is_none() && !args.on("json") {
+            if host.is_none() && !args.on("json") && !args.on("protos") {
                 eprintln!("no host: only flow node types are known, so every other type is reported (--host http://…)");
             }
             let (tx, _rx) = channel::<Msg>();
             let host = buffaflow::host::HttpHost::new(host, move |a| _ = tx.send(Msg::Answer(a)));
+            use_protos(&host, args)?;
             host.learn(&graph, None, None);
             check_graph(&graph, &|name| host.node_type(name)).iter().map(|p| buffaflow_core::json::to_value(p)).collect()
         }
@@ -368,6 +384,7 @@ fn cmd_dev(args: &Args, color: bool) -> Result<i32, Failed> {
     let port = args.flag("port").map(String::from).or_else(|| std::env::var("PORT").ok()).unwrap_or("7420".into());
     let port: u16 = port.parse().map_err(|_| Usage(format!("--port {port} isn't a port")))?;
     let mut app = App::open(&args.db(), args.host())?;
+    use_protos(&app.host, args)?;
     app.color = color;
     app.printing = if args.on("quiet") { Printing::Nothing } else { Printing::Every };
     app.workflows = args.flag("workflows").unwrap_or("workflows").into();

@@ -1,0 +1,220 @@
+[
+  {
+    "name": "demo.v1.TicketService.OpenTicket",
+    "kind": "action",
+    "inputs": [
+      {
+        "name": "run",
+        "execution": true
+      },
+      {
+        "name": "title",
+        "type": "string",
+        "required": true,
+        "description": "What the ticket is about, in a line"
+      },
+      {
+        "name": "priority",
+        "type": "choice",
+        "choices": [
+          {
+            "value": "PRIORITY_LOW",
+            "label": "low",
+            "detail": "Whenever there's time"
+          },
+          {
+            "value": "PRIORITY_HIGH",
+            "label": "high"
+          }
+        ]
+      },
+      {
+        "name": "labels",
+        "type": "list<string>",
+        "description": "The words to file it under"
+      },
+      {
+        "name": "assignee",
+        "type": "demo.v1.Person",
+        "description": "Who it is for: the person the ticket is assigned to and whose queue it lands…",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Their display name"
+          },
+          {
+            "name": "email",
+            "type": "string",
+            "description": "Their address, e.g. \"ana@example.com\""
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "then",
+        "execution": true
+      },
+      {
+        "name": "failed",
+        "execution": true
+      },
+      {
+        "name": "ticket",
+        "type": "demo.v1.Ticket",
+        "description": "The ticket as it was opened",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Its id: \"t_123\""
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "priority",
+            "type": "choice",
+            "choices": [
+              {
+                "value": "PRIORITY_LOW",
+                "label": "low",
+                "detail": "Whenever there's time"
+              },
+              {
+                "value": "PRIORITY_HIGH",
+                "label": "high"
+              }
+            ]
+          },
+          {
+            "name": "openedBy",
+            "type": "demo.v1.Person",
+            "description": "Who opened it",
+            "fields": [
+              {
+                "name": "name",
+                "type": "string",
+                "description": "Their display name"
+              },
+              {
+                "name": "email",
+                "type": "string",
+                "description": "Their address, e.g. \"ana@example.com\""
+              }
+            ]
+          },
+          {
+            "name": "openedAt",
+            "type": "string",
+            "description": "When it was opened"
+          },
+          {
+            "name": "parent",
+            "type": "demo.v1.Ticket",
+            "description": "The ticket it was split from, if any"
+          }
+        ]
+      }
+    ],
+    "title": "Open a ticket",
+    "effect": "changes",
+    "group": "Tickets"
+  },
+  {
+    "name": "demo.v1.TicketService.ListTickets",
+    "kind": "value",
+    "inputs": [
+      {
+        "name": "priority",
+        "type": "choice",
+        "description": "Only tickets at this priority",
+        "choices": [
+          {
+            "value": "PRIORITY_LOW",
+            "label": "low",
+            "detail": "Whenever there's time"
+          },
+          {
+            "value": "PRIORITY_HIGH",
+            "label": "high"
+          }
+        ]
+      },
+      {
+        "name": "limit",
+        "type": "int32",
+        "description": "The most tickets to list"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "tickets",
+        "type": "list<demo.v1.Ticket>",
+        "description": "The tickets found, newest first",
+        "fields": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Its id: \"t_123\""
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "priority",
+            "type": "choice",
+            "choices": [
+              {
+                "value": "PRIORITY_LOW",
+                "label": "low",
+                "detail": "Whenever there's time"
+              },
+              {
+                "value": "PRIORITY_HIGH",
+                "label": "high"
+              }
+            ]
+          },
+          {
+            "name": "openedBy",
+            "type": "demo.v1.Person",
+            "description": "Who opened it",
+            "fields": [
+              {
+                "name": "name",
+                "type": "string",
+                "description": "Their display name"
+              },
+              {
+                "name": "email",
+                "type": "string",
+                "description": "Their address, e.g. \"ana@example.com\""
+              }
+            ]
+          },
+          {
+            "name": "openedAt",
+            "type": "string",
+            "description": "When it was opened"
+          },
+          {
+            "name": "parent",
+            "type": "demo.v1.Ticket",
+            "description": "The ticket it was split from, if any"
+          }
+        ]
+      },
+      {
+        "name": "total",
+        "type": "int64"
+      }
+    ],
+    "title": "List tickets",
+    "effect": "reads",
+    "group": "Tickets"
+  }
+]

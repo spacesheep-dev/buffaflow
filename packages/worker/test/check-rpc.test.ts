@@ -8,8 +8,8 @@ const started: NodeTypeInfo = { name: "t.started", kind: "event", inputs: [], ou
 const graph = (nodes: Graph["nodes"], wires: Graph["wires"] = []): Graph => ({ nodes, wires }) as Graph;
 
 describe("Engine.checkGraph and flowNodeTypes over RPC", () => {
-  it("flowNodeTypes gives the engine's flow types", async () => {
-    expect((await engine.flowNodeTypes()).map((t) => t.name)).toEqual(FLOW_NODE_TYPES.map((t) => t.name));
+  it("flowNodeTypes gives the engine's flow types: the ones the editor draws, port for port, each described", async () => {
+    expect(await engine.flowNodeTypes()).toEqual(FLOW_NODE_TYPES);
   });
 
   it("knows the flow types without the host listing them", async () => {

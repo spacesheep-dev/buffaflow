@@ -120,3 +120,13 @@ fn a_choice_port_takes_only_a_typed_value_it_lists() {
     assert!(types_fit(Some("string"), Some("choice")) && types_fit(Some("choice"), Some("string")) && types_fit(Some("choice"), Some("choice")));
     assert!(!types_fit(Some("number"), Some("choice")) && !types_fit(Some("choice"), Some("session")));
 }
+
+/// Every port of every flow node says what it is, in a line the editor can show under it.
+#[test]
+fn every_flow_port_is_described() {
+    let missing: Vec<String> = buffaflow_core::flow_node_types()
+        .iter()
+        .flat_map(|t| t.inputs.iter().chain(&t.outputs).filter(|p| p.description.as_deref().is_none_or(|d| d.is_empty() || d.chars().count() > 80)).map(move |p| format!("{}.{}", t.name, p.name)))
+        .collect();
+    assert!(missing.is_empty(), "no description of 80 characters or fewer: {missing:?}");
+}

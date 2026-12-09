@@ -91,6 +91,8 @@ export interface PortSpec {
    * On a port of type "choice" they are all it takes: a save refuses a typed value that isn't one of them (a {{ ref }} or a wire still goes).
    */
   choices?: PortChoice[];
+  /** A message-typed port's fields, from its proto: what the editor opens it into. */
+  fields?: PortSpec[];
 }
 
 /** One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago". */

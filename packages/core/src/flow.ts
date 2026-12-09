@@ -18,32 +18,49 @@ interface FlowPorts {
   anyOut?: boolean;
 }
 
-const run: PortSpec = { name: "run", execution: true };
-const ex = (name: string): PortSpec => ({ name, execution: true });
+/** A port: "!run" for an execution port, "items:list" for a data port with its type, and what it is. */
+const port = (spec: string, description: string): PortSpec => {
+  const [name, type] = spec.replace(/^!/, "").split(":") as [string, string?];
+  return { name, ...(spec.startsWith("!") ? { execution: true } : {}), ...(type ? { type } : {}), description };
+};
+const run = (description: string) => port("!run", description);
 
-/** The flow nodes' ports (docs/semantics.md, 4), as the engine knows them. */
+/** The flow nodes' ports (docs/semantics.md, 4), as the engine knows them (crates/buffaflow-core/src/check.rs). */
 export const FLOW_PORTS: Record<string, FlowPorts> = {
   "flow.router": {
     kind: "router",
-    inputs: [run, { name: "value" }],
-    outputs: [ex("else"), { name: "value" }, { name: "route", type: "string" }],
+    inputs: [run("Starts it"), port("value", "The value its routes test")],
+    outputs: [port("!else", "Runs when no route matches"), port("value", "The value it tested, passed on"), port("route:string", "The port of the route it took")],
   },
-  "flow.parallel": { kind: "parallel", inputs: [run], outputs: [], anyOut: true },
+  "flow.parallel": { kind: "parallel", inputs: [run("Starts every wire leaving it, at the same time")], outputs: [], anyOut: true },
   "flow.for_each": {
     kind: "for_each",
-    inputs: [run, { name: "items", type: "list" }],
-    outputs: [ex("each"), ex("done"), { name: "item" }, { name: "index", type: "number" }, { name: "count", type: "number" }],
+    inputs: [run("Starts the loop"), port("items:list", "The list to go through, at most 10,000 items")],
+    outputs: [
+      port("!each", "Runs once for each item"),
+      port("!done", "Runs after the last item"),
+      port("item", "The item this turn is for"),
+      port("index:number", "The item's place in the list, from 0"),
+      port("count:number", "The number of items"),
+    ],
   },
   "flow.collect": {
     kind: "collect",
-    inputs: [run, { name: "value" }],
-    outputs: [ex("then"), { name: "list", type: "list" }, { name: "count", type: "number" }],
+    inputs: [run("Runs in each turn of the For each"), port("value", "The value this turn adds to the list")],
+    outputs: [port("!then", "Runs once, after the For each"), port("list:list", "The values the turns added, in list order"), port("count:number", "The number of values collected")],
   },
-  "flow.join": { kind: "join", inputs: [], outputs: [ex("then"), { name: "arrived", type: "list" }], anyIn: true },
+  "flow.join": { kind: "join", inputs: [], outputs: [port("!then", "Runs once the paths into it have arrived"), port("arrived:list", "The inputs that arrived, in order")], anyIn: true },
   "flow.wait": {
     kind: "wait",
-    inputs: [run, { name: "duration", type: "string" }, { name: "until", type: "number" }, { name: "event", type: "string" }, { name: "where", type: "object" }, { name: "timeout", type: "string" }],
-    outputs: [ex("then"), ex("timeout"), { name: "payload" }, { name: "signal", type: "object" }],
+    inputs: [
+      run("Starts the wait"),
+      port("duration:string", "The time to wait, as 10m or 2h"),
+      port("until:number", "The time to go on at, in ms or as RFC 3339 text"),
+      port("event:string", "The name of the event to wait for"),
+      port("where:object", "The keys and values the event's payload must hold"),
+      port("timeout:string", "The longest to wait for the event"),
+    ],
+    outputs: [port("!then", "Runs when the time comes or the event arrives"), port("!timeout", "Runs when the event doesn't come in time"), port("payload", "The event's payload"), port("signal:object", "The event as it was sent")],
   },
 };
 
@@ -79,17 +96,20 @@ export function isExecutionOutput(node: GraphNode, type: NodeTypeInfo | undefine
 
 /** The port type whose `choices` are all it takes: a typed value must be one of them. A wire into it carries a string. */
 export const CHOICE = "choice";
+const PROTO_NUMBERS = new Set(["double", "float", "int32", "int64", "uint32", "uint64", "sint32", "sint64", "fixed32", "fixed64", "sfixed32", "sfixed64"]);
 
 /**
  * Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
- * the outer type of the other ("list" and "list<number>"). A "choice" is a string to a wire.
+ * the outer type of the other ("list" and "list<number>"). A "choice" is a string to a wire, a proto's numbers
+ * ("int64", "double") are a "number" and its "bool" a "boolean".
  */
 export function typesFit(from: string | undefined, to: string | undefined): boolean {
   // a type the graph gives that isn't a string (a ref input's or a state field's `type: 5`) counts as no type
   const open = (t: string | undefined): t is undefined => typeof t !== "string" || t === "" || t === "any" || t === "json";
   if (open(from) || open(to)) return true;
-  if (from === CHOICE) from = "string";
-  if (to === CHOICE) to = "string";
+  const base = (t: string) => (t === CHOICE ? "string" : t === "bool" ? "boolean" : PROTO_NUMBERS.has(t) ? "number" : t);
+  from = base(from);
+  to = base(to);
   if (from === to) return true;
   const outer = (t: string) => t.split("<")[0]!;
   return (from === outer(from) || to === outer(to)) && outer(from) === outer(to);

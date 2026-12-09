@@ -12,22 +12,32 @@ use crate::util::{js_string, parse_duration, to_json};
 use crate::json::Value;
 use std::collections::{HashMap, HashSet};
 
+/// Each port: "!" for an execution port, then its name, ":type" for a data port's type, and "=" what it is.
 const FLOW_PORTS: [(&str, &str, &str); 6] = [
-    ("flow.router", "!run value", "!else value route:string"),
-    ("flow.parallel", "!run", ""),
-    ("flow.for_each", "!run items:list", "!each !done item index:number count:number"),
-    ("flow.collect", "!run value", "!then list:list count:number"),
-    ("flow.join", "", "!then arrived:list"),
-    ("flow.wait", "!run duration:string until:number event:string where:object timeout:string", "!then !timeout payload signal:object"),
+    ("flow.router", "!run=Starts it; value=The value its routes test", "!else=Runs when no route matches; value=The value it tested, passed on; route:string=The port of the route it took"),
+    ("flow.parallel", "!run=Starts every wire leaving it, at the same time", ""),
+    (
+        "flow.for_each",
+        "!run=Starts the loop; items:list=The list to go through, at most 10,000 items",
+        "!each=Runs once for each item; !done=Runs after the last item; item=The item this turn is for; index:number=The item's place in the list, from 0; count:number=The number of items",
+    ),
+    ("flow.collect", "!run=Runs in each turn of the For each; value=The value this turn adds to the list", "!then=Runs once, after the For each; list:list=The values the turns added, in list order; count:number=The number of values collected"),
+    ("flow.join", "", "!then=Runs once the paths into it have arrived; arrived:list=The inputs that arrived, in order"),
+    (
+        "flow.wait",
+        "!run=Starts the wait; duration:string=The time to wait, as 10m or 2h; until:number=The time to go on at, in ms or as RFC 3339 text; event:string=The name of the event to wait for; where:object=The keys and values the event's payload must hold; timeout:string=The longest to wait for the event",
+        "!then=Runs when the time comes or the event arrives; !timeout=Runs when the event doesn't come in time; payload=The event's payload; signal:object=The event as it was sent",
+    ),
 ];
 
-/// "!run items:list": an execution port, then a data port with its type.
 fn ports(spec: &str) -> Vec<PortSpec> {
     let port = |p: &str| {
-        let (name, ty) = p.trim_start_matches('!').split_once(':').map_or((p.trim_start_matches('!'), None), |(n, t)| (n, Some(t.to_string())));
-        PortSpec { name: name.into(), execution: p.starts_with('!'), ty, ..Default::default() }
+        let (p, description) = p.split_once('=').unwrap_or((p, ""));
+        let name = p.trim_start_matches('!');
+        let (name, ty) = name.split_once(':').map_or((name, None), |(n, t)| (n, Some(t.to_string())));
+        PortSpec { name: name.into(), execution: p.starts_with('!'), ty, description: Some(description.into()).filter(|d: &String| !d.is_empty()), ..Default::default() }
     };
-    spec.split_whitespace().map(port).collect()
+    spec.split("; ").filter(|p| !p.is_empty()).map(port).collect()
 }
 
 /// The flow node types as a registry would list them, with their data ports (docs/semantics.md, 4).
@@ -77,10 +87,19 @@ pub fn is_unwired_ref(p: &GraphProblem) -> bool {
 pub const CHOICE: &str = "choice";
 
 /// Two data types fit when they are the same, or either side doesn't say (unset, "any", "json"), or one says only
-/// the outer type of the other ("list" and "list<number>"). A "choice" is a string to a wire.
+/// the outer type of the other ("list" and "list<number>"). A "choice" is a string to a wire, a proto's numbers
+/// ("int64", "double") are a "number" and its "bool" a "boolean".
 pub fn types_fit(from: Option<&str>, to: Option<&str>) -> bool {
     let open = |t: Option<&str>| matches!(t, None | Some("" | "any" | "json"));
-    let (from, to) = (from.map(|t| if t == CHOICE { "string" } else { t }), to.map(|t| if t == CHOICE { "string" } else { t }));
+    fn base(t: &str) -> &str {
+        match t {
+            CHOICE => "string",
+            "bool" => "boolean",
+            "double" | "float" | "int32" | "int64" | "uint32" | "uint64" | "sint32" | "sint64" | "fixed32" | "fixed64" | "sfixed32" | "sfixed64" => "number",
+            t => t,
+        }
+    }
+    let (from, to) = (from.map(base), to.map(base));
     let outer = |t: &str| t.split('<').next().unwrap_or("").to_string();
     match (from, to) {
         (Some(f), Some(t)) if !open(from) && !open(to) && f != t => (f == outer(f) || t == outer(t)) && outer(f) == outer(t),

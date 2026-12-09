@@ -35,6 +35,10 @@ export interface VPort {
   wired: boolean;
   /** An input's picker: the values its type offers (PortSpec.choices). */
   choices?: PortChoice[];
+  /** What it is, in a line (PortSpec.description). */
+  description?: string;
+  /** A message's fields, from its proto (PortSpec.fields). */
+  fields?: PortSpec[];
 }
 
 export interface VNode {
@@ -175,6 +179,8 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
     if (!p || add) {
       p = { name, side, exec, type: spec?.type, required: !!spec?.required, dx: 0, dy: 0, add, wired: false };
       if (spec?.choices?.length) p.choices = spec.choices;
+      if (spec?.description) p.description = spec.description;
+      if (spec?.fields?.length) p.fields = spec.fields;
       list.push(p);
     }
     return p;
@@ -317,6 +323,16 @@ export function moveView(view: View, to: Map<string, Point>): View {
   // only the moved nodes' wires find a new way while they move; the rest wait for the drop
   routeWires(nodes, wires, (w) => to.has(w.from.id) || to.has(w.to.id));
   return { nodes, byId, wires, bounds: view.bounds };
+}
+
+/** A type as people read it: a proto message's package comes off ("acme.v1.Ticket" → "Ticket", "list<acme.v1.Ticket>" → "list<Ticket>"). */
+export const shortType = (type: string | undefined): string | undefined => type?.replace(/(?:\w+\.)+(?=\w)/g, "");
+
+/** A port's hover text: `name · type`, then what it is, then a message's fields, `name · type · what it is` a line. */
+export function portTitle(q: Pick<VPort, "name" | "exec" | "type" | "description" | "fields">): string {
+  const said = (p: { name: string; type?: string | undefined; description?: string | undefined }) => [p.name, shortType(p.type), p.description].filter(Boolean).join(" · ");
+  const head = q.exec ? `${q.name} · runs next` : said({ name: q.name, type: q.type });
+  return [head, q.description, ...(q.fields ?? []).map((f) => `  ${said(f)}`)].filter(Boolean).join("\n");
 }
 
 /** One colour per kind of value, the same everywhere: the class that sets a data wire's and pin's colour. */

@@ -1,7 +1,7 @@
 // What editing does to a graph, as pure functions: each takes a graph and gives a new one, so undo is a list of
 // graphs. And the one rule the canvas needs while a wire is dragged: may it land here.
 import { FLOW_PORTS, syncRefInputs, typesFit, type Graph, type GraphNode, type GraphWire, type JournalEntry, type Json, type NodeTypeInfo, type PortChoice } from "@buffaflow/core";
-import { STATE, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
+import { shortType, STATE, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
 
@@ -117,7 +117,7 @@ export function canConnect(view: View, graph: Graph, from: End, to: End): string
     if (reaches(view, to.node.id, from.node.id)) return "that would make a loop";
   } else {
     if (to.port.exec) return "a value can't start a node";
-    if (!typesFit(from.port.type, to.port.type)) return `${from.port.type} doesn't fit ${to.port.type}`;
+    if (!typesFit(from.port.type, to.port.type)) return `${shortType(from.port.type)} doesn't fit ${shortType(to.port.type)}`;
     if (from.node.kind === "state" && to.node.kind === "state") return "state can't wire to state";
     if (to.node.kind === "state" && graph.wires.some((w) => w.to.node === STATE && w.to.port === to.port.name)) return "one wire sets a state field";
   }

@@ -88,7 +88,7 @@ pub fn call(input: Vec<u8>) -> String {
     }
     match op.as_str() {
         "new" => return plain(new(&req)),
-        "check" | "timeouts" | "flow_node_types" => return plain(Ok(of_graph(&op, &req))),
+        "check" | "timeouts" | "flow_node_types" | "node_types_from" => return plain(Ok(of_graph(&op, &req))),
         _ => {}
     }
     let at = req["handle"].as_f64().unwrap_or(0.0) as usize;
@@ -107,6 +107,9 @@ pub fn call(input: Vec<u8>) -> String {
 fn of_graph(op: &str, req: &Value) -> String {
     if op == "flow_node_types" {
         return to_json(&flow_node_types());
+    }
+    if op == "node_types_from" {
+        return to_json(&buffaflow_core::node_types_from(&req["set"]));
     }
     let types = &req["types"];
     let by_name = |name: &str| -> Option<NodeTypeInfo> {

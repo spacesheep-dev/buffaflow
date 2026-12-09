@@ -10,7 +10,7 @@ import { stateClass } from "../model.ts";
 import { useGraphCheck, type CheckGraph } from "./check.ts";
 import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History, type Seen } from "./edit.ts";
 import { missingPlaces, type Room } from "./layout.ts";
-import { boxes, buildView, CARD_CHROME, FLOW_CHROME, FX_ROOM, HEX, hasState, moveView, NODE_W, pillText, STATE, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
+import { boxes, buildView, CARD_CHROME, FLOW_CHROME, FX_ROOM, HEX, hasState, moveView, NODE_W, pillText, portTitle, shortType, STATE, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 import { EffectMark } from "./effect.tsx";
 import { NodeMark } from "./marks.tsx";
 import { Inspector, type Selected } from "./panel.tsx";
@@ -1051,14 +1051,17 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
     const full = `${n.id}|${key}`;
     const sev = prob?.ports.get(q.name);
     const cls = `gp ${q.side} ${q.exec ? "exec" : `data ${typeClass(q.type)}`}${q.wired ? " wired" : ""}${q.add ? " add" : ""}${q.required ? " req" : ""}${sev === "error" ? " badp" : sev ? " warnp" : ""}${can?.has(full) ? " can" : ""}${src === full ? " src" : ""}${snap === full ? " snap" : ""}`;
-    const title = q.add ? (q.exec ? "Drop a wire here for a new path" : "Drag for a new value port") : `${q.name}${q.exec ? " · runs next" : q.type ? ` · ${q.type}` : ""}`;
+    // a data port's label says the rest on hover (what it is, a message's fields); an execution port has no label
+    const [, ...about] = q.add ? [] : portTitle(q).split("\n");
+    const title = q.add ? (q.exec ? "Drop a wire here for a new path" : "Drag for a new value port") : q.exec ? portTitle(q) : undefined;
     return (
       <div key={key} class={cls} data-port={key} style={{ left: `${q.dx}px`, top: `${q.dy}px` }} title={title}>
         <i class="pin" />
         {!q.exec && (
           <span>
             {q.add ? "+" : q.name}
-            {q.type && <em> · {q.type}</em>}
+            {q.type && <em> · {shortType(q.type)}</em>}
+            {about.length > 0 && <small>{about.join("\n")}</small>}
           </span>
         )}
       </div>

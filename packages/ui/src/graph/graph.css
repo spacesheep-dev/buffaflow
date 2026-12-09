@@ -86,6 +86,9 @@
 .gp span{position:absolute;top:-8px;padding:0 4px;border-radius:5px;background:var(--brand-ground);color:var(--brand-ink);white-space:pre;opacity:0;pointer-events:none}
 .gp.in span{right:10px} .gp.out span{left:10px}
 .gp em{font-style:normal;font-weight:500;color:var(--brand-muted)}
+.gp span small{display:none;position:absolute;top:calc(100% + 3px);padding:4px 7px;border-radius:5px;background:var(--brand-ground);box-shadow:0 1px 4px rgb(0 0 0/.12);font:400 12px/1.45 var(--font-body);color:var(--brand-muted)}
+.gp.in span small{right:0} .gp.out span small{left:0}
+.gp:hover{z-index:6} .gp:hover span small{display:block}
 .gp:is(.add,.data:not(.wired)){visibility:hidden}
 .gn:is(:hover,.sel) .gp,.gp:is(.badp,.warnp),.gc.linking .gp:is(.can,.src){visibility:visible}
 .gn:is(:hover,.sel) .gp span,.gc.linking .gp.snap span{opacity:1}
@@ -172,6 +175,11 @@
 .gc-io b .req{color:var(--bad-text)}
 .gc-ty{padding:0 6px;border-radius:4px;background:color-mix(in srgb,var(--brand-muted) 14%,transparent);font:500 11px/18px var(--mono);color:var(--brand-muted)}
 .gc-io :is(.gc-src,.gc-ref){grid-column:2/4;font-size:12px;font-weight:400;color:var(--brand-muted)}
+.gc-io .gc-desc{grid-column:2/4;font-size:12px;font-weight:400;line-height:1.35;color:var(--text-muted)}
+.gc-fields{grid-column:2/4;font-size:12px;font-weight:400;color:var(--brand-muted)}
+.gc-fields summary{cursor:pointer;width:max-content}
+.gc-fields .gc-io{margin:6px 0 0 2px}
+.gc-fields .gc-io i{width:7px;height:7px;border-width:1.5px}
 .gc-side h2 .btn{margin-left:auto}
 .gc-side label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--text-subtle)}
 .gc-side label.row{flex-direction:row;align-items:center;gap:8px;font-weight:500;color:var(--text-muted)}
