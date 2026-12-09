@@ -15,6 +15,10 @@ export interface GraphCheck {
   retry(): void;
 }
 
+// One list for "no check": a new [] each render would be a new answer each render to whoever listens (onProblems),
+// and a listener that keeps it in state would render again, for ever.
+const NONE: GraphProblem[] = [];
+
 /** `check` unset: nothing is asked and there are no problems (a canvas with no engine behind it). */
 export function useGraphCheck(graph: Graph, check: CheckGraph | undefined): GraphCheck {
   const [problems, setProblems] = useState<GraphProblem[]>([]);
@@ -37,5 +41,5 @@ export function useGraphCheck(graph: Graph, check: CheckGraph | undefined): Grap
       clearTimeout(t);
     };
   }, [graph, !!check, tries]);
-  return { problems: check ? problems : [], failed: !!check && failed, retry: () => setTries((n) => n + 1) };
+  return { problems: check ? problems : NONE, failed: !!check && failed, retry: () => setTries((n) => n + 1) };
 }
