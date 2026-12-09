@@ -45,7 +45,7 @@
 .gn.k-value,.gn.k-state{--bw:1.5px;--edge:var(--bf-data);background:var(--bf-kind-data);border-radius:15px}
 .gn-hex{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .gn-hex polygon{fill:var(--bf-kind-flow);stroke:var(--edge);stroke-width:2;stroke-linejoin:round}
-.gn-hex .ring{fill:none;stroke:var(--brand-ink);stroke-width:3}
+.gn-hex .ring{fill:none;stroke:var(--brand-accent);stroke-width:3;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--brand-accent) 55%,transparent))}
 .gn-h{position:relative;display:flex;align-items:center;gap:8px;height:100%;box-sizing:border-box;padding:0 12px 0 8px}
 .gn-h b{min-width:0;font-size:14px;font-weight:700;line-height:1.2}
 .gn.k-flow .gn-h{justify-content:center;gap:6px;padding:0 30px}
@@ -70,15 +70,18 @@
 .gn.unknown .gn-h b{color:var(--bad)}
 .gn.warn{--edge:var(--wait)}
 .gn.bad{--edge:var(--bad)}
-/* picked: a black ring around the shape, so purple only ever means an action (a hexagon draws its own, .gn-hex .ring) */
-.gn.sel{outline:3px solid var(--brand-ink);outline-offset:4px}
-.gn.k-flow.sel{outline:0}
+/* picked: Spacesheep's "selected" purple, a ring on the shape and a soft halo past it, so it never reads as a second
+   border (a hexagon draws its own, .gn-hex .ring) */
+.gn.sel{--halo:0 0 0 10px color-mix(in srgb,var(--brand-accent) 20%,transparent);outline:3px solid var(--brand-accent);outline-offset:3px;box-shadow:var(--halo)}
+.gn.sel:is(.k-event,.k-action){box-shadow:4px 4px 0 var(--edge),var(--halo)}
+.gn.k-flow.sel{outline:0;box-shadow:none}
 .gn-b{position:absolute;top:-10px;right:-10px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:10.5px;font-weight:700;line-height:18px;text-align:center;background:var(--bad);color:var(--brand-surface);border:1.5px solid var(--brand-ink)}
 .gn-b.w{background:var(--wait)}
 
 /* ports: a white arrow with a black edge for run order, a circle with a black edge for data, inputs left and outputs
    right (model.ts places them). At rest only wired data ports show, hollow; a hovered or picked node shows every port,
-   wired ones filled blue, each named `name · type` outside the node */
+   wired ones filled blue, and names only the wired ones (`name · type` outside the node): the panel lists the rest, and
+   a port's own hover names it. Dragging a wire names every port it can join */
 .gp{position:absolute;width:0;height:0;margin:calc(-1 * var(--bw)) 0 0 calc(-1 * var(--bw));font:600 11.5px/16px var(--font-mono)}
 .gp .pin{position:absolute;box-sizing:border-box;left:-6px;top:-6px;width:12px;height:12px;border:2.5px solid var(--brand-ink);border-radius:50%;background:var(--brand-surface)}
 .gp.exec .pin{left:-5px;top:-7px;height:14px;border:0;border-radius:0;background:var(--brand-ink);clip-path:polygon(0 0,100% 50%,0 100%)}
@@ -91,7 +94,8 @@
 .gp:hover{z-index:6} .gp:hover span small{display:block}
 .gp:is(.add,.data:not(.wired)){visibility:hidden}
 .gn:is(:hover,.sel) .gp,.gp:is(.badp,.warnp),.gc.linking .gp:is(.can,.src){visibility:visible}
-.gn:is(:hover,.sel) .gp span,.gc.linking .gp.snap span{opacity:1}
+.gn:is(:hover,.sel) .gp.wired span,.gp:hover span,.gc.linking .gp:is(.can,.snap) span{opacity:1}
+.gc.linking .gp:not(.can,.snap) span{opacity:0}
 .gn:is(:hover,.sel) .gp.data.wired .pin{background:var(--bf-data)}
 .gp.add .pin{opacity:.55}
 .gp.req span::after{content:" *";color:var(--bad)}
