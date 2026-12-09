@@ -105,6 +105,7 @@
 .gp.exec.fail .pin{left:-4px;top:-5px;width:9px;height:10px;background:var(--bad)}
 .gp.exec.fail .pin::after{left:1.5px;top:2.5px;width:4px;height:5px}
 .gw.exec.fail{stroke:var(--bad);stroke-dasharray:5 3}
+.gp.fail span{top:-9px;color:var(--bad)}
 .gp.fail:not(.wired){display:none}
 .gn:is(:hover,.sel) .gp.fail.armed,.gc.linking .gp.fail:is(.can,.src),.gp.fail:is(.badp,.warnp){display:block}
 .gp.add .pin{opacity:.55}

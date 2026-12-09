@@ -1051,12 +1051,13 @@ const NodeBox = memo(function NodeBox({ n, sel, status, prob, can, src, snap }: 
     const full = `${n.id}|${key}`;
     const sev = prob?.ports.get(q.name);
     const cls = `gp ${q.side} ${q.exec ? "exec" : `data ${typeClass(q.type)}`}${q.wired ? " wired" : ""}${q.add ? " add" : ""}${q.required ? " req" : ""}${q.fail ? ` fail${q.armed ? " armed" : ""}` : ""}${sev === "error" ? " badp" : sev ? " warnp" : ""}${can?.has(full) ? " can" : ""}${src === full ? " src" : ""}${snap === full ? " snap" : ""}`;
-    // a data port's label says the rest on hover (what it is, a message's fields); an execution port has no label
+    // a data port's label says the rest on hover (what it is, a message's fields); an execution port has none but failed's
     const [, ...about] = q.add ? [] : portTitle(q).split("\n");
     const title = q.add ? (q.exec ? "Drop a wire here for a new path" : "Drag for a new value port") : q.exec ? portTitle(q) : undefined;
     return (
       <div key={key} class={cls} data-port={key} style={{ left: `${q.dx}px`, top: `${q.dy}px` }} title={title}>
         <i class="pin" />
+        {q.fail && <span>failed</span>}
         {!q.exec && (
           <span>
             {q.add ? "+" : q.name}
