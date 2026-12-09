@@ -540,17 +540,41 @@ pub trait Host {
 
 // ---------- the contract's JSON, by hand: the shapes above, key for key ----------
 
-impl ToJson for BlobRef {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("blob", &self.blob).field("bytes", &self.bytes).end();
-    }
+/// A struct's JSON said once: each of its fields, how it is written and read, and its key.
+///   need   always written; reading, it must be there
+///   list   always written; reading, one that isn't there is the type's default (an empty list, false)
+///   flag   written when true; false when it isn't there
+///   maybe  written when there is one; reading, one that isn't there or is null is None
+///   any    as maybe, but null is a value: Some(null)
+///   null   None is written as null; read as maybe
+macro_rules! codec {
+    ($ty:ident, $what:literal, { $($field:ident: $kind:ident $key:literal),* $(,)? }) => {
+        impl ToJson for $ty {
+            fn write_json(&self, out: &mut Vec<u8>) {
+                let mut f = Fields::new(out);
+                $(codec!(@write $kind f, $key, self.$field);)*
+                f.end();
+            }
+        }
+        impl FromJson for $ty {
+            fn from_value(v: Value) -> json::Result<$ty> {
+                let mut t = Taken::of(v, $what)?;
+                Ok($ty { $($field: codec!(@read $kind t, $key)),* })
+            }
+        }
+    };
+    (@write flag $f:ident, $key:literal, $v:expr) => { $f.flag($key, $v) };
+    (@write maybe $f:ident, $key:literal, $v:expr) => { $f.some($key, &$v) };
+    (@write any $f:ident, $key:literal, $v:expr) => { $f.some($key, &$v) };
+    (@write $kind:ident $f:ident, $key:literal, $v:expr) => { $f.field($key, &$v) };
+    (@read need $t:ident, $key:literal) => { $t.need($key)? };
+    (@read any $t:ident, $key:literal) => { $t.any($key) };
+    (@read flag $t:ident, $key:literal) => { $t.or_default($key)? };
+    (@read list $t:ident, $key:literal) => { $t.or_default($key)? };
+    (@read $kind:ident $t:ident, $key:literal) => { $t.maybe($key)? };
 }
-impl FromJson for BlobRef {
-    fn from_value(v: Value) -> json::Result<BlobRef> {
-        let mut t = Taken::of(v, "a blob ref")?;
-        Ok(BlobRef { blob: t.need("blob")?, bytes: t.need("bytes")? })
-    }
-}
+
+codec!(BlobRef, "a blob ref", { blob: need "blob", bytes: need "bytes" });
 
 impl NodeKind {
     pub fn name(&self) -> &'static str {
@@ -580,86 +604,15 @@ impl FromJson for NodeKind {
     }
 }
 
-impl ToJson for PortSpec {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("name", &self.name).flag("execution", self.execution).some("type", &self.ty).flag("required", self.required).some("description", &self.description).some("choices", &self.choices).end();
-    }
-}
-impl FromJson for PortSpec {
-    fn from_value(v: Value) -> json::Result<PortSpec> {
-        let mut t = Taken::of(v, "a port")?;
-        Ok(PortSpec { name: t.need("name")?, execution: t.or_default("execution")?, ty: t.maybe("type")?, required: t.or_default("required")?, description: t.maybe("description")?, choices: t.maybe("choices")? })
-    }
-}
-impl ToJson for PortChoice {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("value", &self.value).field("label", &self.label).some("detail", &self.detail).some("at", &self.at).some("for", &self.for_).end();
-    }
-}
-impl FromJson for PortChoice {
-    fn from_value(v: Value) -> json::Result<PortChoice> {
-        let mut t = Taken::of(v, "a choice")?;
-        Ok(PortChoice { value: t.need("value")?, label: t.need("label")?, detail: t.maybe("detail")?, at: t.maybe("at")?, for_: t.maybe("for")? })
-    }
-}
-impl ToJson for PortChoiceFor {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("port", &self.port).field("value", &self.value).end();
-    }
-}
-impl FromJson for PortChoiceFor {
-    fn from_value(v: Value) -> json::Result<PortChoiceFor> {
-        let mut t = Taken::of(v, "what a choice is for")?;
-        Ok(PortChoiceFor { port: t.need("port")?, value: t.need("value")? })
-    }
-}
-impl ToJson for NodeTypeInfo {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out)
-            .field("name", &self.name)
-            .field("kind", &self.kind)
-            .field("inputs", &self.inputs)
-            .field("outputs", &self.outputs)
-            .some("timeout", &self.timeout)
-            .some("version", &self.version)
-            .some("title", &self.title)
-            .some("mayWait", &self.may_wait)
-            .some("effect", &self.effect)
-            .some("group", &self.group)
-            .flag("contained", self.contained)
-            .end();
-    }
-}
-impl FromJson for NodeTypeInfo {
-    fn from_value(v: Value) -> json::Result<NodeTypeInfo> {
-        let mut t = Taken::of(v, "a node type")?;
-        Ok(NodeTypeInfo {
-            name: t.need("name")?,
-            kind: t.need("kind")?,
-            inputs: t.or_default("inputs")?,
-            outputs: t.or_default("outputs")?,
-            timeout: t.maybe("timeout")?,
-            version: t.maybe("version")?,
-            title: t.maybe("title")?,
-            may_wait: t.maybe("mayWait")?,
-            effect: t.maybe("effect")?,
-            group: t.maybe("group")?,
-            contained: t.or_default("contained")?,
-        })
-    }
-}
+codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices" });
+codec!(PortChoice, "a choice", { value: need "value", label: need "label", detail: maybe "detail", at: maybe "at", for_: maybe "for" });
+codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "value" });
+codec!(NodeTypeInfo, "a node type", {
+    name: need "name", kind: need "kind", inputs: list "inputs", outputs: list "outputs", timeout: maybe "timeout", version: maybe "version",
+    title: maybe "title", may_wait: maybe "mayWait", effect: maybe "effect", group: maybe "group", contained: flag "contained",
+});
 
-impl ToJson for Signal {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("id", &self.id).field("name", &self.name).some("payload", &self.payload).end();
-    }
-}
-impl FromJson for Signal {
-    fn from_value(v: Value) -> json::Result<Signal> {
-        let mut t = Taken::of(v, "a signal")?;
-        Ok(Signal { id: t.need("id")?, name: t.need("name")?, payload: t.any("payload") })
-    }
-}
+codec!(Signal, "a signal", { id: need "id", name: need "name", payload: any "payload" });
 impl ToJson for Resume {
     fn write_json(&self, out: &mut Vec<u8>) {
         match self {
@@ -677,52 +630,11 @@ impl FromJson for Resume {
         t.need("timedOut").map(|timed_out| Resume::TimedOut { timed_out }).map_err(|_| Wrong("data did not match any variant of untagged enum Resume".into()))
     }
 }
-impl ToJson for StepRequest {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out)
-            .field("run", &self.run)
-            .field("step", &self.step)
-            .field("node", &self.node)
-            .field("input", &self.input)
-            .field("key", &self.key)
-            .field("attempt", &self.attempt)
-            .field("deadline", &self.deadline)
-            .field("scope", &self.scope)
-            .some("actor", &self.actor)
-            .some("resume", &self.resume)
-            .some("trace", &self.trace)
-            .end();
-    }
-}
-impl FromJson for StepRequest {
-    fn from_value(v: Value) -> json::Result<StepRequest> {
-        let mut t = Taken::of(v, "a step request")?;
-        Ok(StepRequest {
-            run: t.need("run")?,
-            step: t.need("step")?,
-            node: t.need("node")?,
-            input: t.need("input")?,
-            key: t.need("key")?,
-            attempt: t.need("attempt")?,
-            deadline: t.need("deadline")?,
-            scope: t.need("scope")?,
-            actor: t.any("actor"),
-            resume: t.maybe("resume")?,
-            trace: t.any("trace"),
-        })
-    }
-}
-impl ToJson for WaitSpec {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("on", &self.on).some("match", &self.matching).some("timeout", &self.timeout).some("until", &self.until).some("job", &self.job).end();
-    }
-}
-impl FromJson for WaitSpec {
-    fn from_value(v: Value) -> json::Result<WaitSpec> {
-        let mut t = Taken::of(v, "a wait")?;
-        Ok(WaitSpec { on: t.need("on")?, matching: t.any("match"), timeout: t.maybe("timeout")?, until: t.maybe("until")?, job: t.maybe("job")? })
-    }
-}
+codec!(StepRequest, "a step request", {
+    run: need "run", step: need "step", node: need "node", input: need "input", key: need "key", attempt: need "attempt",
+    deadline: need "deadline", scope: need "scope", actor: any "actor", resume: maybe "resume", trace: any "trace",
+});
+codec!(WaitSpec, "a wait", { on: need "on", matching: any "match", timeout: maybe "timeout", until: maybe "until", job: maybe "job" });
 impl ToJson for Then {
     fn write_json(&self, out: &mut Vec<u8>) {
         match self {
@@ -843,87 +755,17 @@ impl Body {
     }
 }
 
-impl ToJson for RunIndexRow {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out)
-            .field("run", &self.run)
-            .field("scope", &self.scope)
-            .field("workflow", &self.workflow)
-            .field("graphVersion", &self.graph_version)
-            .field("status", &self.status)
-            .field("startedAt", &self.started_at)
-            .field("updatedAt", &self.updated_at)
-            .some("endedAt", &self.ended_at)
-            .some("summary", &self.summary)
-            .some("deadline", &self.deadline)
-            .some("waitingOn", &self.waiting_on)
-            .field("steps", &self.steps)
-            .end();
-    }
-}
-impl FromJson for RunIndexRow {
-    fn from_value(v: Value) -> json::Result<RunIndexRow> {
-        let mut t = Taken::of(v, "a run's index row")?;
-        Ok(RunIndexRow {
-            run: t.need("run")?,
-            scope: t.need("scope")?,
-            workflow: t.need("workflow")?,
-            graph_version: t.need("graphVersion")?,
-            status: t.need("status")?,
-            started_at: t.need("startedAt")?,
-            updated_at: t.need("updatedAt")?,
-            ended_at: t.maybe("endedAt")?,
-            summary: t.maybe("summary")?,
-            deadline: t.maybe("deadline")?,
-            waiting_on: t.maybe("waitingOn")?,
-            steps: t.need("steps")?,
-        })
-    }
-}
-impl ToJson for ListRunsQuery {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("scope", &self.scope).field("workflow", &self.workflow).field("status", &self.status).field("before", &self.before).field("limit", &self.limit).field("cursor", &self.cursor).field("failedFirst", &self.failed_first).some("order", &self.order).some("waitingOn", &self.waiting_on).end();
-    }
-}
-impl FromJson for ListRunsQuery {
-    fn from_value(v: Value) -> json::Result<ListRunsQuery> {
-        let mut t = Taken::of(v, "a runs query")?;
-        Ok(ListRunsQuery { scope: t.maybe("scope")?, workflow: t.maybe("workflow")?, status: t.maybe("status")?, before: t.maybe("before")?, limit: t.maybe("limit")?, cursor: t.maybe("cursor")?, failed_first: t.or_default("failedFirst")?, order: t.maybe("order")?, waiting_on: t.maybe("waitingOn")? })
-    }
-}
-impl ToJson for RunsPage {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("runs", &self.runs).some("cursor", &self.cursor).end();
-    }
-}
-impl FromJson for RunsPage {
-    fn from_value(v: Value) -> json::Result<RunsPage> {
-        let mut t = Taken::of(v, "a page of runs")?;
-        Ok(RunsPage { runs: t.need("runs")?, cursor: t.maybe("cursor")? })
-    }
-}
-impl ToJson for StartRequest {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("scope", &self.scope).some("workflow", &self.workflow).field("graph", &self.graph).some("input", &self.input).some("startKey", &self.start_key).some("actor", &self.actor).some("trace", &self.trace).end();
-    }
-}
-impl FromJson for StartRequest {
-    fn from_value(v: Value) -> json::Result<StartRequest> {
-        let mut t = Taken::of(v, "a start request")?;
-        Ok(StartRequest { scope: t.need("scope")?, workflow: t.maybe("workflow")?, graph: t.need("graph")?, input: t.maybe("input")?, start_key: t.maybe("startKey")?, actor: t.any("actor"), trace: t.any("trace") })
-    }
-}
-impl ToJson for Started {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("run", &self.run).field("existing", &self.existing).end();
-    }
-}
-impl FromJson for Started {
-    fn from_value(v: Value) -> json::Result<Started> {
-        let mut t = Taken::of(v, "a started run")?;
-        Ok(Started { run: t.need("run")?, existing: t.need("existing")? })
-    }
-}
+codec!(RunIndexRow, "a run's index row", {
+    run: need "run", scope: need "scope", workflow: need "workflow", graph_version: need "graphVersion", status: need "status", started_at: need "startedAt",
+    updated_at: need "updatedAt", ended_at: maybe "endedAt", summary: maybe "summary", deadline: maybe "deadline", waiting_on: maybe "waitingOn", steps: need "steps",
+});
+codec!(ListRunsQuery, "a runs query", {
+    scope: null "scope", workflow: null "workflow", status: null "status", before: null "before", limit: null "limit", cursor: null "cursor",
+    failed_first: list "failedFirst", order: maybe "order", waiting_on: maybe "waitingOn",
+});
+codec!(RunsPage, "a page of runs", { runs: need "runs", cursor: maybe "cursor" });
+codec!(StartRequest, "a start request", { scope: need "scope", workflow: maybe "workflow", graph: need "graph", input: maybe "input", start_key: maybe "startKey", actor: any "actor", trace: any "trace" });
+codec!(Started, "a started run", { run: need "run", existing: need "existing" });
 impl ToJson for StepView {
     fn write_json(&self, out: &mut Vec<u8>) {
         Fields::new(out)
@@ -966,25 +808,5 @@ impl FromJson for StepView {
         })
     }
 }
-impl ToJson for RunView {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).field("index", &self.index).field("graph", &self.graph).field("input", &self.input).field("steps", &self.steps).some("outputs", &self.outputs).field("lastSeq", &self.last_seq).end();
-    }
-}
-impl FromJson for RunView {
-    fn from_value(v: Value) -> json::Result<RunView> {
-        let mut t = Taken::of(v, "a run")?;
-        Ok(RunView { index: t.need("index")?, graph: t.need("graph")?, input: t.need("input")?, steps: t.need("steps")?, outputs: t.maybe("outputs")?, last_seq: t.need("lastSeq")? })
-    }
-}
-impl ToJson for GraphProblem {
-    fn write_json(&self, out: &mut Vec<u8>) {
-        Fields::new(out).some("node", &self.node).some("port", &self.port).some("wire", &self.wire).field("message", &self.message).field("severity", &self.severity).end();
-    }
-}
-impl FromJson for GraphProblem {
-    fn from_value(v: Value) -> json::Result<GraphProblem> {
-        let mut t = Taken::of(v, "a problem")?;
-        Ok(GraphProblem { node: t.maybe("node")?, port: t.maybe("port")?, wire: t.maybe("wire")?, message: t.need("message")?, severity: t.need("severity")? })
-    }
-}
+codec!(RunView, "a run", { index: need "index", graph: need "graph", input: need "input", steps: need "steps", outputs: maybe "outputs", last_seq: need "lastSeq" });
+codec!(GraphProblem, "a problem", { node: maybe "node", port: maybe "port", wire: maybe "wire", message: need "message", severity: need "severity" });
