@@ -11,11 +11,6 @@ import { RunSql } from "../src/run-store.ts";
 import { engine, asking, chain, fanOut, handOff, ledger, runObject, sleep, sleepy, slowChain, start, until, untilStatus } from "./helpers.ts";
 
 describe("a run in its Durable Object", () => {
-  it("runs on the core this build was made with", async () => {
-    const { run } = await start(chain, { x: 1 });
-    expect((await runObject(run).status()).engine).toBe(env.TEST_ENGINE ?? "ts");
-  });
-
   it("runs a graph to the end, calls each step once, and writes its index row", async () => {
     const { run, existing } = await start(chain, { x: 40 });
     expect(existing).toBe(false);
@@ -298,19 +293,18 @@ describe("the index row kept in memory, stored as it is pushed", () => {
 });
 
 describe("the journal's one writer", () => {
-  const entry = (i: number) => ({ type: "signal_received", at: i, signal: { id: `s${i}`, name: "n" } }) as never;
+  const lines = (from: number, n: number) => Array.from({ length: n }, (_, i) => JSON.stringify({ seq: from + i, type: "signal_received", at: from + i, signal: { id: `s${from + i}`, name: "n" } })).join("\n");
 
   it("an append of several statements that fails part way leaves none of its rows, and the last seq is read again", async () => {
     const stub = env.RUN.getByName("journal-one-writer");
     await runInDurableObject(stub, async (_o, state) => {
       const db = new RunSql(state.storage);
       db.create();
-      db.append("run_x" as RunId, [entry(1), entry(2), entry(3)], 0);
+      db.appendLines(lines(1, 3), 0);
       expect(db.lastSeq()).toBe(3);
       // a row at 30, written behind the store's back: the next append's second statement (29 to 33) hits it
       state.storage.sql.exec("INSERT INTO journal (seq, type, at, body) VALUES (30, 'x', 0, '{}')");
-      const thirty = Array.from({ length: 30 }, (_, i) => entry(4 + i));
-      expect(() => db.append("run_x" as RunId, thirty, 3)).toThrow();
+      expect(() => db.appendLines(lines(4, 30), 3)).toThrow();
       const count = (sql: string) => state.storage.sql.exec<{ n: number }>(sql).one().n;
       expect(count("SELECT count(*) AS n FROM journal WHERE seq BETWEEN 4 AND 29")).toBe(0); // the first 25 rolled back
       expect(count("SELECT count(*) AS n FROM journal")).toBe(4);

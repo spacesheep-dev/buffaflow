@@ -1,5 +1,4 @@
-import { ConflictError } from "@buffaflow/core";
-import type { BlobRef, JournalEntry, Json, NewEntry, RunId, RunIndexRow } from "@buffaflow/core";
+import type { BlobRef, JournalEntry, Json, RunId, RunIndexRow } from "@buffaflow/core";
 
 /** SQLite in a Durable Object keeps a value up to 2 MB: blobs are kept in parts below that. */
 const BLOB_PART = 1024 * 1024;
@@ -149,24 +148,10 @@ export class RunSql {
   }
 
   /**
-   * All or none; ConflictError when the journal isn't at expectSeq. With the entries, if none is set, a time to look
-   * at the index row (`index_retry_at` = `retryAt`): the row is behind the journal until the engine writes it
-   * (`indexBehind`), and should this object die before then, its alarm rebuilds the row.
-   */
-  append(run: RunId, entries: NewEntry[], expectSeq: number, retryAt?: number): JournalEntry[] {
-    this.need();
-    const actual = this.lastSeq();
-    if (actual !== expectSeq) throw new ConflictError(run, expectSeq, actual);
-    let seq = expectSeq;
-    const written = entries.map((e) => ({ ...e, seq: ++seq }) as JournalEntry);
-    this.insert(written.map((e) => [e.seq, e.type, e.at, JSON.stringify(e)]), retryAt);
-    return written;
-  }
-
-  /**
-   * The wasm core's append: its lines (entries with their seq) kept byte for byte, as `append` keeps its entries.
-   * Every line is read and its order checked before anything is written. The entries as written, or the journal's
-   * last seq on a conflict.
+   * The core's append: its lines (entries with their seq) kept byte for byte. Every line is read and its order checked
+   * before anything is written. The entries as written, or the journal's last seq on a conflict. With the entries, if
+   * none is set, a time to look at the index row (`index_retry_at` = `retryAt`): the row is behind the journal until
+   * the engine writes it (`indexBehind`), and should this object die before then, its alarm rebuilds the row.
    */
   appendLines(lines: string, expectSeq: number, retryAt?: number): JournalEntry[] | { conflict: number } {
     this.need();
@@ -239,22 +224,7 @@ export class RunSql {
 
   // ---------- blobs ----------
 
-  async putBlob(data: Uint8Array): Promise<BlobRef> {
-    this.need();
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-    const id = "sha256:" + [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const have = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM blobs WHERE id = ?", id).one().n;
-    if (have === 0) {
-      this.storage.transactionSync(() => {
-        for (let i = 0, part = 0; i < data.length || part === 0; i += BLOB_PART, part++) {
-          this.sql.exec("INSERT INTO blobs (id, part, bytes) VALUES (?, ?, ?)", id, part, data.slice(i, i + BLOB_PART));
-        }
-      });
-    }
-    return { blob: id, bytes: data.length };
-  }
-
-  /** A blob under the ref its writer hashed (the wasm core hashes its own: crypto.subtle is async). */
+  /** A blob under the ref its writer hashed (the core hashes its own: crypto.subtle is async). */
   putBlobAt(id: string, data: Uint8Array): void {
     this.need();
     const have = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM blobs WHERE id = ?", id).one().n;

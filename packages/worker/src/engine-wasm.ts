@@ -1,14 +1,42 @@
 import { EngineError, checkListQuery } from "@buffaflow/core";
-import type { EngineApi, EngineOptions, Graph, GraphProblem, Json, NodeTypeInfo, PortSpec, RunId, RunIndexRow, StepRequest, StepResult } from "@buffaflow/core";
+import type { EngineApi, EngineOptions, Graph, RunStore, GraphProblem, Json, NodeTypeInfo, PortSpec, RunId, RunIndexRow, StepRequest, StepResult } from "@buffaflow/core";
 import { instantiate, type Glue, type Io } from "../../../crates/buffaflow-wasm/glue.mjs";
 import wasm from "../../../crates/target/wasm32-unknown-unknown/wasm/buffaflow_wasm.wasm";
-import type { EngineCore, RunSide } from "./engine-core.ts";
 
 /**
- * The Rust core as wasm: `ENGINE = "wasm"`, the default (`wrangler deploy`). The module is crates/buffaflow-wasm (its
+ * The Worker's engine: the Rust core as wasm. The module is crates/buffaflow-wasm (its
  * README is the API): one request, one answer, nothing inside it waits. What takes an await here (a host step, a
  * limiter slot, the run's shared state) comes back as a need, and this file answers it with another call.
  */
+
+/**
+ * The run object as the wasm core sees it (crates/buffaflow-wasm/README.md): its store's calls, which never await (a
+ * Durable Object's SQLite), and its limiter, asked for `count` slots of a type at once and given them back by type.
+ */
+export interface RunSide {
+  /** The lines as the core wrote them (entries with their seq), kept byte for byte. The last seq, or -(actual + 1) on a conflict. */
+  append(run: RunId, lines: string, expectSeq: number): number;
+  /** Stored lines after `afterSeq`, joined by "\n"; `limit` 0: to the end. */
+  readLines(run: RunId, afterSeq: number, limit: number): string;
+  lastSeq(run: RunId): number;
+  putIndex(row: string): void;
+  getIndex(run: RunId): string | undefined;
+  putBlob(ref: string, bytes: Uint8Array): void;
+  getBlob(ref: string): Uint8Array | undefined;
+  /** `count` slots of `type` (LimiterObject.acquireMany): the first `granted`, then when to ask for the next. */
+  acquire(scope: string, type: string, count: number): Promise<{ granted: number; retryAt?: number }>;
+  /** One slot of `type` back: any lease of that type will do. */
+  release(scope: string, type: string): void;
+  /** The node types the limiter is asked about ("*": all). */
+  limited: string[];
+  /** W3C trace context on (TRACE_CONTEXT isn't "0"). */
+  trace: boolean;
+}
+
+/** What the core asks of the run object beside RunSide: reads, shared state, its timer and host. */
+export interface WasmOptions extends Pick<EngineOptions, "clock" | "host" | "ids" | "timer" | "maxJournalEntries"> {
+  store: Pick<RunStore, "read" | "listRuns" | "getSharedState" | "setSharedState">;
+}
 
 type Need =
   | { id: string; kind: "step"; request: StepRequest }
@@ -86,10 +114,10 @@ class WasmEngine implements EngineApi {
   private flushing = false;
   private waiters: (() => void)[] = [];
 
-  private opts: EngineOptions;
+  private opts: WasmOptions;
   private side: RunSide;
 
-  constructor(opts: EngineOptions, side: RunSide) {
+  constructor(opts: WasmOptions, side: RunSide) {
     this.opts = opts;
     this.side = side;
     this.io = ioOf(side, opts);
@@ -335,12 +363,11 @@ function withoutChoices(t: NodeTypeInfo): NodeTypeInfo {
   return { ...t, inputs: strip(t.inputs)!, outputs: strip(t.outputs)! };
 }
 
-export const wasmCore: EngineCore = {
-  name: "wasm",
-  createEngine: (opts, side) => new WasmEngine(opts, side),
+export const wasmCore = {
+  createEngine: (opts: WasmOptions, side: RunSide) => new WasmEngine(opts, side),
   checkGraph: (graph: Graph, types: NodeTypeInfo[]) => plain<{ problems: GraphProblem[] }>({ op: "check", graph, types }).problems,
   flowNodeTypes: () => plain<NodeTypeInfo[]>({ op: "flow_node_types" }),
-  indexRow(run, _page, side) {
+  indexRow(run: RunId, side: RunSide): RunIndexRow | undefined {
     // A handle of its own, reading the stored lines; nothing is written.
     const io = ioOf(side, { clock: { now: () => Date.now() }, host: { runStep: () => Promise.reject(new Error("no steps")), nodeType: () => undefined } });
     const handle = plain<{ handle: number }>({ op: "new", run }).handle;
@@ -352,7 +379,7 @@ export const wasmCore: EngineCore = {
       module_().call(undefined, { op: "drop", handle });
     }
   },
-  holds(graph, types) {
+  holds(graph: Graph, types: (name: string) => NodeTypeInfo | undefined): Map<string, number> {
     const list = [...new Set(graph.nodes.map((n) => n.type))].map((name) => types(name)).filter((t): t is NodeTypeInfo => t !== undefined);
     const { nodes } = plain<{ nodes: Record<string, { type: string; timeoutMs: number }> }>({ op: "timeouts", graph, types: list });
     const holds = new Map<string, number>();

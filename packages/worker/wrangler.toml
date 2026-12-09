@@ -2,9 +2,8 @@
 # (RPC, and fetch() for the runs UI's HTTP routes, which Spacesheep proxies). No public route, no D1, no R2,
 # no secrets: every run's journal lives in its own Durable Object's SQLite.
 name = "buffaflow"
-# ENGINE = "wasm", the default: the Rust core as wasm (crates/buffaflow-wasm; `pnpm wasm` at the top builds the module
-# this imports from crates/target). ENGINE = "ts" is `--env ts` below.
-main = "src/index-wasm.ts"
+# The Rust core as wasm (crates/buffaflow-wasm; `pnpm wasm` at the top builds the module this imports from crates/target).
+main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 minify = true
@@ -35,35 +34,4 @@ new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
 # Per scope and node type: at most `concurrent` steps at once and `perMinute` starts a minute. "*" is the default.
 LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}}'
 # A run whose object stops mid-step (a crash, a deploy) is woken again after this long without progress.
-RESUME_AFTER_MS = "10000"
-
-# ENGINE = "ts": the same Worker on the TypeScript core (@buffaflow/core), chosen at build time (`wrangler deploy --env ts`),
-# so the bundle carries one core. Bindings aren't inherited by an env: repeated here.
-[env.ts]
-name = "buffaflow-ts"
-main = "src/index.ts"
-
-[[env.ts.services]]
-binding = "HOST"
-service = "spacesheep-app"
-entrypoint = "GraphSteps"
-
-[[env.ts.durable_objects.bindings]]
-name = "RUN"
-class_name = "RunObject"
-
-[[env.ts.durable_objects.bindings]]
-name = "INDEX"
-class_name = "IndexObject"
-
-[[env.ts.durable_objects.bindings]]
-name = "LIMITER"
-class_name = "LimiterObject"
-
-[[env.ts.migrations]]
-tag = "v1"
-new_sqlite_classes = ["RunObject", "IndexObject", "LimiterObject"]
-
-[env.ts.vars]
-LIMITS = '{"*": {"concurrent": 20, "perMinute": 300}}'
 RESUME_AFTER_MS = "10000"

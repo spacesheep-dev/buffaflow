@@ -1,21 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
 import { connectHost, fetchTransport, type ConnectHost } from "@buffaflow/connect";
-import { ConflictError, EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, entryLine } from "@buffaflow/core";
-import { core, type RunSide } from "./engine-core.ts";
+import { EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, entryLine } from "@buffaflow/core";
+import { wasmCore as core, type RunSide, type WasmOptions } from "./engine-wasm.ts";
 import type {
   CannedHost,
   EngineApi,
-  EngineOptions,
   HostFile,
   Graph,
   JournalEntry,
   Json,
-  Limiter,
-  Lock,
   NodeTypeInfo,
   RunId,
   RunIndexRow,
-  RunStore,
   RunView,
   Signal,
   StartRequest,
@@ -24,9 +20,8 @@ import type {
 } from "@buffaflow/core";
 import type { Env, Remote } from "./env.ts";
 import type { IndexObject } from "./index-object.ts";
-import { firstStepType, limitFor, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
+import { firstStepType, parseLimits, type Grant, type LimiterObject } from "./limiter-object.ts";
 import { RunSql } from "./run-store.ts";
-import { traceContextTelemetry } from "@buffaflow/otel/propagate";
 
 /** A node type fetched from the host is fetched again after this long, so a long-lived run sees new versions. */
 const NODE_TYPE_TTL_MS = 5 * 60_000;
@@ -113,7 +108,6 @@ export class RunObject extends DurableObject<Env> {
   /** Live views open, catching up or caught up: capped at WATCHERS_PER_RUN_MAX. */
   private watching = 0;
   private watchPingMs: number;
-  private lockTail: Promise<unknown> = Promise.resolve();
   private working = 0;
   private lastProgress = 0;
   private pushing: Promise<void> | undefined;
@@ -121,7 +115,6 @@ export class RunObject extends DurableObject<Env> {
   private testClock: boolean;
   private testCut: string | undefined;
   private testDropPushes = 0;
-  private testStoreApi: RunStore | undefined;
   /** Limiter slots to give back, per scope, and whether a send is on its way. */
   private owed = new Map<string, string[]>();
   private owedSoon = false;
@@ -158,7 +151,7 @@ export class RunObject extends DurableObject<Env> {
     this.limits = parseLimits(env.LIMITS);
     this.testClock = env.ALLOW_TEST_CLOCK === "1" && this.db.getNum("test_now") !== undefined;
     for (const [name, t] of this.db.nodeTypes()) this.types.set(name, t.info as unknown as NodeTypeInfo);
-    this.engine = core().createEngine(this.options(), this.side());
+    this.engine = core.createEngine(this.options(), this.side());
   }
 
   // ---------- the engine's calls, for the Engine entrypoint ----------
@@ -284,9 +277,8 @@ export class RunObject extends DurableObject<Env> {
 
   // ---------- for tests and operators ----------
 
-  status(): { engine: "ts" | "wasm"; run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept: number; limiterGranted: number; pokes: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
+  status(): { run?: RunId; lastSeq: number; watching: number; timerAt?: number; leaseAt?: number; indexPending: boolean; indexBehind?: number; indexRebuilds: number; runStatus?: string; spent: { host: number; hostCalls: number; limiter: number; limiterCalls: number; limiterKept: number; limiterGranted: number; pokes: number; index: number; indexCalls: number }; alarmAt: number | null; bytes: number; tables: number } {
     return {
-      engine: core().name,
       bytes: this.ctx.storage.sql.databaseSize,
       tables: this.db.tables(),
       ...(this.run ? { run: this.run } : {}),
@@ -384,33 +376,6 @@ export class RunObject extends DurableObject<Env> {
     this.testDropPushes = n;
   }
 
-  /**
-   * One call on this object's RunStore, for the conformance suite. A ConflictError comes back as data: an error's
-   * class doesn't cross an RPC call. `putIndex` also waits for the row to reach the IndexObject.
-   */
-  async testStore(method: string, args: unknown[]): Promise<{ value?: unknown; conflict?: { expected: number; actual: number } }> {
-    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("the test store is off");
-    const store = (this.testStoreApi ??= this.options().store) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-    const run = method === "putIndex" ? (args[0] as RunIndexRow).run : typeof args[0] === "string" ? args[0] : undefined;
-    // The suite writes to a store with no run started (a blob, a journal of its own): its setup makes the tables.
-    this.db.create();
-    if (run !== undefined && method !== "getBlob") {
-      this.bind(run);
-      if (this.db.get("run") === undefined) this.db.set("run", run);
-    }
-    try {
-      const value = await store[method]!(...args);
-      if (method === "putIndex") {
-        await this.pushIndex();
-        if (this.db.unpushed()) throw new Error("the index row was not pushed");
-      }
-      return { value };
-    } catch (err) {
-      if (err instanceof ConflictError) return { conflict: { expected: err.expected, actual: err.actual } };
-      throw err;
-    }
-  }
-
   /** Die as a crash or a deploy would: memory gone, storage kept. */
   testAbort(): void {
     this.ctx.abort("test abort");
@@ -456,7 +421,7 @@ export class RunObject extends DurableObject<Env> {
   /** The index row again, from the journal alone. */
   private rebuildIndex(): void {
     try {
-      const row = this.run ? core().indexRow(this.run, (afterSeq) => this.db.read(afterSeq, 2000), this.side()) : undefined;
+      const row = this.run ? core.indexRow(this.run, this.side()) : undefined;
       if (row) {
         this.db.putIndex(row);
         this.db.set("index_rebuilds", (this.db.getNum("index_rebuilds") ?? 0) + 1);
@@ -612,7 +577,7 @@ export class RunObject extends DurableObject<Env> {
         : await this.env.HOST.nodeTypes(stale, actor, scope);
       for (const got of infos) {
         // a port's picker choices are the editor's: the run doesn't keep them
-        const info = core().withoutChoices(got);
+        const info = core.withoutChoices(got);
         this.db.putNodeType(info.name, info as unknown as Json, now);
         this.types.set(info.name, info);
       }
@@ -622,54 +587,19 @@ export class RunObject extends DurableObject<Env> {
     }
   }
 
-  private options(): EngineOptions {
+  private options(): WasmOptions {
     const db = this.db;
     const self = this;
     const index = (scope: string) => this.env.INDEX.getByName(scope) as unknown as Remote<IndexObject>;
 
-    const store: RunStore = {
-      async append(run, entries, expectSeq) {
-        self.bind(run);
-        if (db.get("run") === undefined) db.set("run", run);
-        const written = db.append(run, entries, expectSeq, self.now() + INDEX_RETRY_MS);
-        // No await since the append: the alarm is set in the same write as the journal.
-        void self.schedule();
-        self.lastProgress = Date.now();
-        if (self.testCut && written.some((e) => e.type === self.testCut)) {
-          self.testCut = undefined;
-          await self.ctx.storage.sync();
-          self.ctx.abort("test cut after append");
-          throw new Error("test cut after append");
-        }
-        self.notify(written);
-        return written[written.length - 1]?.seq ?? expectSeq;
-      },
+    // The core writes through side() (below); here only what it reads back and the run's shared state.
+    const store: WasmOptions["store"] = {
       async read(run, afterSeq, limit) {
         return run === self.run ? db.read(afterSeq ?? 0, limit) : [];
-      },
-      async lastSeq(run) {
-        return run === self.run ? db.lastSeq() : 0;
-      },
-      async putIndex(row: RunIndexRow) {
-        db.putIndex(row);
-        self.pushIndexSoon();
-      },
-      async getIndex(run) {
-        const row = run === self.run ? db.getIndex(run) : undefined;
-        return row ? { ...row } : undefined; // the store's own copy stays as it was put
       },
       async listRuns(q) {
         if (!q.scope) throw new Error("listRuns needs a scope");
         return index(q.scope).listRuns(q);
-      },
-      async claimStartKey(scope, startKey, run) {
-        return index(scope).claimStartKey(startKey, run);
-      },
-      async putBlob(data) {
-        return db.putBlob(data);
-      },
-      async getBlob(ref) {
-        return db.getBlob(ref);
       },
       async getSharedState(scope, workflow) {
         return index(scope).getSharedState(workflow);
@@ -692,56 +622,9 @@ export class RunObject extends DurableObject<Env> {
       },
     };
 
-    // One object per run, and one engine per object: a queue in memory is the run's lock.
-    const lock: Lock = {
-      withRun<T>(_run: RunId, fn: () => Promise<T>): Promise<T> {
-        const next = self.lockTail.then(fn, fn);
-        self.lockTail = next.catch(() => {});
-        return next;
-      },
-    };
-
-    // A slot given back is told to the limiter with the next acquire (one call a step, and in that order), or by
-    // itself when the tick ends with no acquire. Lost with a crash: the slot's lease runs out, as for any dead holder.
-    const limiter: Limiter = {
-      async acquire(scope, nodeType) {
-        // No limit for this type, and none for "*": nothing to ask. (Tests set limits on the limiter object itself.)
-        if (!self.limited(nodeType) || self.isFree(scope, nodeType)) return { ok: true, release: async () => {} };
-        const held = self.useGrant(scope, nodeType) ?? self.takeKept(scope, nodeType);
-        if (held) return { ok: true, release: async () => self.giveBack(scope, nodeType, held) };
-        const stub = self.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
-        const owed = self.owed.get(scope);
-        if (owed) self.owed.delete(scope);
-        const t0 = Date.now();
-        let got: Awaited<ReturnType<typeof stub.acquire>>;
-        try {
-          got = await stub.acquire(nodeType, self.now(), owed, self.holdMs(nodeType), self.run);
-        } catch (err) {
-          if (owed) self.owe(scope, owed); // not told: tell it again
-          throw err;
-        }
-        self.spent.limiter += Date.now() - t0;
-        self.spent.limiterCalls++;
-        if (!got.ok) return { ok: false, retryAt: got.retryAt };
-        if (got.free) self.free.set(`${scope}\0${nodeType}`, self.now());
-        const slot: Slot = { lease: got.lease, ...(got.keepUntil !== undefined ? { keepUntil: got.keepUntil } : {}), contended: !!got.contended, since: self.now(), uses: 1 };
-        return {
-          ok: true,
-          release: async () => {
-            if (slot.lease) self.giveBack(scope, nodeType, slot);
-          },
-        };
-      },
-    };
-
     return {
       store,
       timer,
-      lock,
-      limiter,
-      // W3C trace context only, no export: each host call gets its own span id in the run's trace (StepRequest.trace),
-      // so Spacesheep's spans join it. TRACE_CONTEXT=0 turns it off.
-      ...(this.env.TRACE_CONTEXT === "0" ? {} : { telemetry: traceContextTelemetry() }),
       clock: { now: () => this.now() },
       ids: {
         run() {
@@ -781,8 +664,8 @@ export class RunObject extends DurableObject<Env> {
   }
 
   /**
-   * The run object as the wasm core sees it: the same store, its SQLite synchronous as it is, and the limiter asked
-   * for slots of a type by count (the TS core ignores this). An append does what the RunStore's does around it.
+   * The run object as the wasm core sees it: its SQLite, synchronous as it is, and the limiter asked for slots of a
+   * type by count.
    */
   private side(): RunSide {
     const db = this.db;
@@ -899,11 +782,6 @@ export class RunObject extends DurableObject<Env> {
     }
   }
 
-  private limited(nodeType: string): boolean {
-    if (this.env.ALLOW_TEST_CLOCK === "1") return true;
-    return limitFor(this.limits, nodeType) !== undefined;
-  }
-
   /**
    * How long a slot for this node type is held at most: the longest timeout of this run's steps of that type. The
    * limiter lets the slot run out a little after that, whatever becomes of this object.
@@ -912,7 +790,7 @@ export class RunObject extends DurableObject<Env> {
     if (!this.holds) {
       const first = this.db.first();
       if (first?.type !== "run_started") return undefined;
-      this.holds = core().holds(first.graph, (name) => this.types.get(name));
+      this.holds = core.holds(first.graph, (name) => this.types.get(name));
     }
     return this.holds.get(nodeType);
   }
@@ -931,7 +809,7 @@ export class RunObject extends DurableObject<Env> {
     this.grant = { scope: req.scope, type: grant.type, slot };
     let holdMs: number | undefined;
     try {
-      holdMs = core().holds(req.graph, (name) => this.types.get(name)).get(grant.type);
+      holdMs = core.holds(req.graph, (name) => this.types.get(name)).get(grant.type);
     } catch {} // a graph that doesn't compile fails at start, and gives the slot back
     if (this.dropExtends > 0) return void this.dropExtends--;
     const stub = this.env.LIMITER.getByName(req.scope) as unknown as Remote<LimiterObject>;

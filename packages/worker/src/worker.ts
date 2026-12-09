@@ -5,7 +5,7 @@ import type { IndexObject } from "./index-object.ts";
 import { firstStepType, parseLimits, type LimiterObject } from "./limiter-object.ts";
 import type { RunObject } from "./run-object.ts";
 import { checkListQuery, signalRequest, startRequest, type Graph, type GraphProblem, type NodeTypeInfo } from "@buffaflow/core";
-import { core } from "./engine-core.ts";
+import { wasmCore } from "./engine-wasm.ts";
 import { engineRoutes, fetchHandler, isConnectPath } from "@buffaflow/connect";
 import { serveHttp, HttpError } from "./http.ts";
 import { newRunId, RUN_ID } from "./ids.ts";
@@ -72,12 +72,12 @@ export class Engine extends WorkerEntrypoint<Env> {
   /** The engine's own check of a graph against the host's node types, with the flow types added (and winning over a
    *  host type of the same name), so a host that saves workflows never copies core. Pure: no run, no storage. */
   checkGraph(graph: Graph, types: NodeTypeInfo[]): GraphProblem[] {
-    return core().checkGraph(graph, types);
+    return wasmCore.checkGraph(graph, types);
   }
 
   /** The engine's flow node types (if, for each, wait...), for a host's node catalog. */
   flowNodeTypes(): NodeTypeInfo[] {
-    return core().flowNodeTypes();
+    return wasmCore.flowNodeTypes();
   }
 
   async start(req: StartRequest): Promise<{ run: RunId; existing: boolean }> {

@@ -33,24 +33,14 @@ interface Steps {
 The engine needs a node type synchronously, so a run fetches the types its graph uses before each engine call and
 keeps them in its SQLite. It fetches again when one is missing, five minutes old, or not the version the run started on.
 
-## The engine: ENGINE = "ts" | "wasm"
+## The engine: the Rust core as wasm
 
-The Worker runs one core, chosen when it is built, never both:
+`src/engine-wasm.ts` is the Worker's engine; `src/index.ts` is the entry (`pnpm run deploy` builds the module, then
+`wrangler deploy`). From `@buffaflow/core` the rest of the Worker takes only types, request parsing (`requests.ts`),
+the proto converters (`wire.ts`) and small helpers (`util.ts`). The test Worker hands core's `cannedHost` to the run
+objects (`useTestHosts`), so no deployed build carries it.
 
-| Build | Entry | Core |
-|---|---|---|
-| `pnpm run deploy` (default: builds the module, then `wrangler deploy`) | `src/index-wasm.ts` | the Rust core as wasm (`crates/buffaflow-wasm`) |
-| `pnpm run deploy:ts` (`wrangler deploy --env ts`) | `src/index.ts` | the TypeScript core (`@buffaflow/core`) |
-
-Everything else (`src/worker.ts`, the run, index and limiter objects) reaches the engine only through
-`EngineCore` in `src/engine-core.ts`, which the entry sets. From `@buffaflow/core` the rest of the Worker takes only
-types, request parsing (`requests.ts`), the proto converters (`wire.ts`) and small helpers (`util.ts`):
-`node bench/bundle.ts` builds both, prints their upload size, and fails if any TS engine module (engine, plan,
-check, state, refs, telemetry, memory, testing) reaches the wasm build. `@buffaflow/core` is `"sideEffects": false`
-for this. The test Worker hands core's `cannedHost` to the run objects (`useTestHosts`), so no deployed build
-carries it.
-
-The wasm build imports the module from `crates/target` (build it first: `pnpm wasm` at the top). `src/engine-wasm.ts`
+The Worker imports the module from `crates/target` (build it first: `pnpm wasm` at the top). `src/engine-wasm.ts`
 drives its API (`crates/buffaflow-wasm/README.md`): the module never waits, so each host step, limiter ask and
 shared-state read comes back as a need that the run object answers with another call. One queue in it carries every
 change call and every batch of step answers, in order, and holds through a call left `open` (waiting on limiter slots
@@ -59,9 +49,8 @@ replays on a new one. The run object hands the core its store synchronously (`Ru
 the core wrote them. The limiter is asked for a type's slots by count (`LimiterObject.acquireMany`). Slots come back
 by type, so the run object keeps its leases per scope and type and gives back the oldest.
 
-The Worker suite runs on both: `vitest.config.ts` (TS) and `vitest.wasm.config.ts` (wasm, `test/wrangler.wasm.toml`),
-both in the top-level `pnpm test`. A test checks each runs the core it means to (`status().engine`).
-`node bench/dev.ts --engine wasm` benches the wasm build.
+The Worker suite (`vitest.config.ts`, `test/wrangler.toml`) is in the top-level `pnpm test`.
+`node bench/dev.ts --engine wasm` benches the Worker.
 
 ## The alarm
 
