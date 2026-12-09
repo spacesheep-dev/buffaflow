@@ -387,7 +387,7 @@ fn cmd_dev(args: &Args, color: bool) -> Result<i32, Failed> {
         None => "placeholder page (no --ui folder)".to_string(),
     };
     let host = app.host.base.clone().unwrap_or("none (--host http://…)".into());
-    println!("buffaflow dev on {url}  ({ui}; API at {url}/v1/runs; runs file {}; workflows in {}; host {host})", app.db, app.workflows.display());
+    println!("buffaflow dev on {url}  ({ui}; the API is Connect at {url}/buffaflow.v1.EngineService; runs file {}; workflows in {}; host {host})", app.db, app.workflows.display());
     println!("Ctrl-C to stop. Waiting runs wake on time while this runs.");
     app.serve()
 }

@@ -13,7 +13,7 @@ ListNodeTypes; the contract of `GraphSteps`).
     buffaflow dev --port 7420 --host http://127.0.0.1:7450 --workflows workflows --ui ../packages/ui/dist
 
 The runs file (`--db`, default `runs.sqlite`) has the schema of `packages/store-sqlite`: either CLI opens the other's.
-`dev` serves `/v1/...`, `buffaflow.v1.EngineService` and `LibraryService` (Connect, JSON only), and the UI's build.
+`dev` serves `buffaflow.v1.EngineService` and `LibraryService` (Connect, JSON only) and the UI's build.
 
 Checks, beside the core's:
 

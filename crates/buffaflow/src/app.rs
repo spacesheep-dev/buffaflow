@@ -50,18 +50,9 @@ type Answered<T> = std::result::Result<T, Fail>;
 /// Open live views a run may have at once, as the TS server's.
 const WATCHERS_PER_RUN_MAX: usize = 32;
 const SIGNAL_MAX: usize = 1024 * 1024;
-const CHANGE_MAX: usize = 64 * 1024;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Wire {
-    /// The /v1 routes: the contract's JSON, live views as Server-Sent Events.
-    Json,
-    /// Connect: the protos' JSON, streams in envelopes.
-    Connect,
-}
 struct Watcher {
     to: Sender<Vec<u8>>,
-    wire: Wire,
     gone: Arc<AtomicBool>,
     /// The run has ended and not been reset since.
     ended: bool,
@@ -125,14 +116,6 @@ fn is_local(header: &str, origin: bool) -> bool {
     let host = host.split('/').next().unwrap_or("");
     let name = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.split(':').next().unwrap_or("").to_string() };
     matches!(name.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "[::1]")
-}
-fn whole(textual: Option<String>, name: &str, min: u64) -> Answered<Option<u64>> {
-    let Some(t) = textual.filter(|t| !t.is_empty()) else { return Ok(None) };
-    let n: u64 = t.trim().parse().map_err(|_| invalid(format!("{name}: must be a whole number")))?;
-    if n < min {
-        return Err(invalid(format!("{name}: must be at least {min}")));
-    }
-    Ok(Some(n))
 }
 fn body_object(bytes: &[u8], limit: usize) -> Answered<Value> {
     if bytes.len() > limit {
@@ -309,18 +292,18 @@ impl App {
                     if w.gone.load(Ordering::Relaxed) {
                         return false;
                     }
-                    for (line, v) in lines.iter().zip(&values) {
+                    for v in &values {
                         match v["type"].as_str() {
                             Some("run_ended") => w.ended = true,
                             Some("step_reset") => w.ended = false,
                             _ => {}
                         }
-                        if w.to.send(watch_message(w.wire, line, v)).is_err() {
+                        if w.to.send(watch_message(v)).is_err() {
                             return false;
                         }
                     }
                     if w.ended {
-                        let _ = w.to.send(watch_end(w.wire));
+                        let _ = w.to.send(envelope(2, b"{}"));
                     }
                     !w.ended
                 });
@@ -493,8 +476,6 @@ impl App {
             Ok(Reply::Full { status: 204, headers: vec![], body: vec![] })
         } else if connect {
             self.connect(&req)
-        } else if req.path == "/v1" || req.path.starts_with("/v1/") {
-            self.api(&req)
         } else if req.method != "GET" && req.method != "HEAD" {
             Err(fail(404, "not_found", format!("no {} {}", req.method, req.path)))
         } else {
@@ -581,7 +562,7 @@ impl App {
     }
 
     /// A run's entries from `after` on, then each new one as it is appended, until the run has ended.
-    fn watch(&mut self, run: &str, after: u64, wire: Wire) -> Answered<Reply> {
+    fn watch(&mut self, run: &str, after: u64) -> Answered<Reply> {
         self.must_exist(run)?;
         let open = self.watchers.get_mut(run).map_or(0, |list| {
             list.retain(|w| !w.gone.load(Ordering::Relaxed));
@@ -593,9 +574,6 @@ impl App {
         let (to, chunks) = channel();
         let gone = Arc::new(AtomicBool::new(false));
         let mut ended = false;
-        if wire == Wire::Json {
-            let _ = to.send(format!(": watching {run}\n\n").into_bytes());
-        }
         let mut seq = after;
         loop {
             let mut got = 0;
@@ -608,7 +586,7 @@ impl App {
                 }
                 seq = v["seq"].as_u64().unwrap_or(seq + 1);
                 got += 1;
-                let _ = to.send(watch_message(wire, line, &v));
+                let _ = to.send(watch_message(&v));
                 Ok(())
             })?;
             if got == 0 {
@@ -616,138 +594,11 @@ impl App {
             }
         }
         if ended {
-            let _ = to.send(watch_end(wire));
+            let _ = to.send(envelope(2, b"{}"));
         } else {
-            self.watchers.entry(run.into()).or_default().push(Watcher { to, wire, gone: gone.clone(), ended });
+            self.watchers.entry(run.into()).or_default().push(Watcher { to, gone: gone.clone(), ended });
         }
-        let (kind, ping) = match wire {
-            Wire::Json => ("text/event-stream", b": ping\n\n".to_vec()),
-            Wire::Connect => ("application/connect+json", envelope(0, b"{}")),
-        };
-        Ok(Reply::Stream { headers: vec![("content-type".into(), kind.into()), ("cache-control".into(), "no-cache".into())], chunks, ping, gone })
-    }
-
-    // ---------- the /v1 routes (the contract's JSON) ----------
-
-    fn api(&mut self, req: &Request) -> Answered<Reply> {
-        let parts: Vec<String> = req.path["/v1".len()..].split('/').filter(|p| !p.is_empty()).map(|p| percent_decode(p, false)).collect();
-        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-        let run = parts.get(1).copied().unwrap_or("");
-        let ok = |v: Value| Ok(json_reply(200, to_json(&v)));
-        match (req.method.as_str(), parts.as_slice()) {
-            ("GET", ["runs"]) => {
-                let mut q = ListRunsQuery { scope: req.param("scope"), workflow: req.param("workflow"), cursor: req.param("cursor"), ..Default::default() };
-                if let Some(status) = req.param("status").filter(|s| !s.is_empty()) {
-                    let list: Vec<String> = status.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
-                    if let Some(bad) = list.iter().find(|s| !["running", "waiting", "done", "failed", "cancelled"].contains(&s.as_str())) {
-                        return Err(invalid(format!("status: {:?} isn't one of running, waiting, done, failed, cancelled", bad.chars().take(40).collect::<String>())));
-                    }
-                    q.status = Some(list);
-                }
-                q.before = whole(req.param("before"), "before", 0)?.map(|n| n as f64);
-                q.limit = whole(req.param("limit"), "limit", 1)?.map(|n| n as f64);
-                q.failed_first = matches!(req.param("failedFirst").as_deref(), Some("1" | "true"));
-                // order=waiting and waitingOn=answer,event: what they may be is the engine's to say (check_list_query)
-                q.order = req.param("order").filter(|s| !s.is_empty());
-                q.waiting_on = req.param("waitingOn").filter(|s| !s.is_empty()).map(|s| s.split(',').filter(|s| !s.is_empty()).map(String::from).collect());
-                Ok(json_reply(200, to_json(&self.engine.list_runs(&q)?)))
-            }
-            ("POST", ["runs"]) => {
-                let started = self.start(&body_object(&req.body, crate::http::BODY_MAX)?)?;
-                Ok(json_reply(200, to_json(&started)))
-            }
-            ("GET", ["runs", _]) => {
-                let view = self.engine.get_run(run)?.ok_or_else(|| fail(404, "not_found", format!("no run {run}")))?;
-                Ok(json_reply(200, to_json(&view)))
-            }
-            ("GET", ["runs", _, "events"]) => {
-                let mut lines: Vec<String> = Vec::new();
-                self.events(run, whole(req.param("after"), "after", 0)?.unwrap_or(0), whole(req.param("limit"), "limit", 1)?, &mut |line| Ok(lines.push(line.into())))?;
-                Ok(json_reply(200, format!("{{\"events\":[{}]}}", lines.join(","))))
-            }
-            ("GET", ["runs", _, "payload", seq]) => {
-                self.must_exist(run)?;
-                let seq = whole(Some(seq.to_string()), "seq", 1)?.ok_or_else(|| invalid("seq: is required"))?;
-                ok(self.engine.get_payload(run, seq)?)
-            }
-            ("GET", ["runs", _, "watch"]) => {
-                // A reconnecting EventSource sends the last id it saw; one that isn't a number is ignored.
-                let last = req.header("last-event-id").filter(|id| !id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).and_then(|id| id.parse().ok());
-                let after = match last {
-                    Some(n) => n,
-                    None => whole(req.param("after"), "after", 0)?.unwrap_or(0),
-                };
-                self.watch(run, after, Wire::Json)
-            }
-            ("GET", ["runs", _, "journal"]) => {
-                self.must_exist(run)?;
-                let headers = vec![("content-type".into(), "application/x-ndjson".into()), ("content-disposition".into(), format!("attachment; filename=\"{}.jsonl\"", run.replace(['"', '\r', '\n'], "")))];
-                Ok(Reply::Full { status: 200, headers, body: self.engine.export_journal(run)?.into_bytes() })
-            }
-            ("POST", ["runs", _, "signal"]) => {
-                let id = self.signal(run, &body_object(&req.body, SIGNAL_MAX)?)?;
-                ok(json!({ "ok": true, "id": id }))
-            }
-            ("POST", ["runs", _, "cancel"]) => {
-                self.cancel(run, &body_object(&req.body, CHANGE_MAX)?)?;
-                ok(json!({ "ok": true }))
-            }
-            ("POST", ["runs", _, "retry"]) => {
-                let body = body_object(&req.body, CHANGE_MAX)?;
-                let step = name_of(body.get("step"), "step")?;
-                self.must_exist(run)?;
-                self.own(run)?;
-                self.engine.retry_step(run, &step, body.get("actor").cloned())?;
-                ok(json!({ "ok": true }))
-            }
-            ("POST", ["runs", _, "reset"]) => {
-                let body = body_object(&req.body, CHANGE_MAX)?;
-                let node = name_of(body.get("node"), "node")?;
-                self.must_exist(run)?;
-                self.own(run)?;
-                self.engine.reset_to_node(run, &node, body.get("actor").cloned())?;
-                ok(json!({ "ok": true }))
-            }
-            ("GET", ["node-types"]) => ok(json!({ "types": self.node_types() })),
-            ("GET", ["workflows"]) => {
-                let archived = matches!(req.param("includeArchived").as_deref(), Some("1" | "true"));
-                ok(json!({ "workflows": self.workflow_summaries(req.param("scope").as_deref(), archived)? }))
-            }
-            ("GET", ["workflows", id]) => {
-                let w = self.read_workflow(id)?.ok_or_else(|| fail(404, "not_found", format!("no workflow {id}")))?;
-                let mut out = json!({ "id": id });
-                if let Some(name) = w.name {
-                    out["name"] = name.into();
-                }
-                out["graph"] = w.graph;
-                out["updatedAt"] = w.updated_at.into();
-                if let Some(at) = w.archived_at {
-                    out["archivedAt"] = at.into();
-                }
-                ok(out)
-            }
-            ("POST", ["workflows", id, "archive"]) => {
-                let body = body_object(&req.body, crate::http::BODY_MAX)?;
-                let archived = body.get("archived").and_then(Value::as_bool).ok_or_else(|| invalid("archived: must be true or false"))?;
-                let mut out = json!({ "id": id });
-                if let Some(at) = self.archive_workflow(id, archived)? {
-                    out["archivedAt"] = at.into();
-                }
-                ok(out)
-            }
-            ("PUT", ["workflows", id]) => {
-                let body = body_object(&req.body, crate::http::BODY_MAX)?;
-                graph_shape(body.get("graph"), "graph")?;
-                ok(self.save_workflow(id, &body["graph"], body.get("name"))?)
-            }
-            ("POST", ["graphs", "check"]) => {
-                let body = body_object(&req.body, crate::http::BODY_MAX)?;
-                graph_shape(body.get("graph"), "graph")?;
-                ok(json!({ "problems": self.check(&body["graph"]) }))
-            }
-            ("GET", ["settings"]) => ok(json!({ "limits": {}, "telemetry": telemetry() })),
-            _ => Err(fail(404, "not_found", format!("no route {} {}", req.method, req.path))),
-        }
+        Ok(Reply::Stream { headers: vec![("content-type".into(), "application/connect+json".into()), ("cache-control".into(), "no-cache".into())], chunks, ping: envelope(0, b"{}"), gone })
     }
 
     // ---------- Connect (the protos' JSON) ----------
@@ -855,7 +706,7 @@ impl App {
                 self.must_exist(run)?;
                 ok(json!({ "payload": self.engine.get_payload(run, seq)? }))
             }
-            ("EngineService", "WatchRun") => self.watch(run, number(&m, "afterSeq") as u64, Wire::Connect),
+            ("EngineService", "WatchRun") => self.watch(run, number(&m, "afterSeq") as u64),
             ("EngineService", "ExportJournal") => {
                 self.must_exist(run)?;
                 let journal = self.engine.export_journal(run)?;
@@ -1103,21 +954,11 @@ impl App {
     }
 }
 
-/// One entry for a live view: a Server-Sent Event, or a WatchRunResponse in its envelope.
-fn watch_message(wire: Wire, line: &str, entry: &Value) -> Vec<u8> {
-    match wire {
-        Wire::Json => format!("id: {}\ndata: {line}\n\n", entry["seq"]).into_bytes(),
-        Wire::Connect => match wire::entry_to(entry) {
-            Ok(e) => envelope(0, to_json(&json!({ "entry": e })).as_bytes()),
-            Err(e) => envelope(2, to_json(&json!({ "error": { "code": "invalid_argument", "message": e.to_string() } })).as_bytes()),
-        },
-    }
-}
-/// What ends a live view: nothing for Server-Sent Events (the answer just ends), Connect's end-of-stream message.
-fn watch_end(wire: Wire) -> Vec<u8> {
-    match wire {
-        Wire::Json => Vec::new(),
-        Wire::Connect => envelope(2, b"{}"),
+/// One entry for a live view: a WatchRunResponse in its envelope.
+fn watch_message(entry: &Value) -> Vec<u8> {
+    match wire::entry_to(entry) {
+        Ok(e) => envelope(0, to_json(&json!({ "entry": e })).as_bytes()),
+        Err(e) => envelope(2, to_json(&json!({ "error": { "code": "invalid_argument", "message": e.to_string() } })).as_bytes()),
     }
 }
 
@@ -1151,7 +992,6 @@ code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}@media(prefers-color
 </head><body>
 <h1>buffaflow dev</h1>
 <p>The API is up. No runs UI is being served: build it (<code>pnpm --filter @buffaflow/ui build</code>) and start again with <code>--ui packages/ui/dist</code>.</p>
-<p>Meanwhile: <a href="/v1/runs?failedFirst=1">/v1/runs</a></p>
 </body></html>
 "#;
 
@@ -1159,9 +999,9 @@ code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}@media(prefers-color
 mod tests {
     use super::*;
 
-    fn call(app: &mut App, method: &str, path: &str, body: Value) -> (u16, Value) {
-        let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        let req = Request { method: method.into(), path: path.into(), query: query.into(), headers: vec![("content-type".into(), "application/json".into())], body: to_json(&body).into_bytes() };
+    /// One LibraryService call over Connect, with its JSON answer.
+    fn call(app: &mut App, name: &str, body: Value) -> (u16, Value) {
+        let req = Request { method: "POST".into(), path: format!("/buffaflow.v1.LibraryService/{name}"), query: String::new(), headers: vec![("content-type".into(), "application/json".into())], body: to_json(&body).into_bytes() };
         match app.handle(req) {
             Reply::Full { status, body, .. } => (status, parse_js(std::str::from_utf8(&body).unwrap()).unwrap()),
             _ => panic!("a stream"),
@@ -1171,60 +1011,54 @@ mod tests {
         list["workflows"].as_array().into_iter().flatten().map(|w| w["id"].as_str().unwrap()).collect()
     }
 
-    /// Archive and restore, as `buffaflow dev` in TypeScript does them (packages/cli/test/library-connect.test.ts):
-    /// out of the list unless asked, nothing deleted, the file's time kept, over HTTP and over Connect.
+    /// Archive and restore: out of the list unless asked, nothing deleted, the file's time kept.
     #[test]
     fn archives_a_workflow_and_restores_it() {
         let dir = std::env::temp_dir().join(format!("buffaflow-archive-{}-{}", std::process::id(), crate::util::ulid(now_ms())));
         let mut app = App::open(":memory:", None).unwrap();
         app.workflows = dir.clone();
         let graph = json!({ "nodes": [{ "id": "a", "type": "flow.nobody" }], "wires": [] });
-        let lib = "/buffaflow.v1.LibraryService";
         for id in ["keep", "old"] {
-            assert_eq!(call(&mut app, "PUT", &format!("/v1/workflows/{id}"), json!({ "graph": graph, "name": "Named" })).0, 200);
+            assert_eq!(call(&mut app, "SaveWorkflow", json!({ "id": id, "graph": graph, "name": "Named" })).0, 200);
         }
-        let saved = call(&mut app, "GET", "/v1/workflows/old", json!({})).1["updatedAt"].clone();
+        let saved = call(&mut app, "GetWorkflow", json!({ "id": "old" })).1["updatedAt"].clone();
 
-        let (status, done) = call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "old", "archived": true }));
+        let (status, done) = call(&mut app, "ArchiveWorkflow", json!({ "workflow": "old", "archived": true }));
         assert_eq!(status, 200);
         assert_eq!(done["id"], json!("old"));
         let when = done["archivedAt"].as_str().expect("a Timestamp").to_string();
-        assert_eq!(ids(&call(&mut app, "POST", &format!("{lib}/ListWorkflows"), json!({})).1), ["keep"]);
-        assert_eq!(ids(&call(&mut app, "GET", "/v1/workflows", json!({})).1), ["keep"]);
-        let all = call(&mut app, "POST", &format!("{lib}/ListWorkflows"), json!({ "includeArchived": true })).1;
+        assert_eq!(ids(&call(&mut app, "ListWorkflows", json!({})).1), ["keep"]);
+        let all = call(&mut app, "ListWorkflows", json!({ "includeArchived": true })).1;
         assert_eq!(ids(&all), ["keep", "old"]);
         assert_eq!(all["workflows"][1]["archivedAt"], json!(when));
         assert!(all["workflows"][0].get("archivedAt").is_none());
-        let all = call(&mut app, "GET", "/v1/workflows?includeArchived=1", json!({})).1;
-        let at = all["workflows"][1]["archivedAt"].as_f64().expect("milliseconds");
-        assert_eq!(wire::time_to(at), json!(when));
 
-        // Nothing deleted: the graph, the name and the file's time are as they were; the file says when.
-        let got = call(&mut app, "GET", "/v1/workflows/old", json!({})).1;
-        assert_eq!(got, json!({ "id": "old", "name": "Named", "graph": graph, "updatedAt": saved, "archivedAt": at }));
-        assert_eq!(call(&mut app, "POST", &format!("{lib}/GetWorkflow"), json!({ "id": "old" })).1["archivedAt"], json!(when));
+        // Nothing deleted: the name and the file's time are as they were; the file says when, in milliseconds (a graph
+        // that came over Connect has its version, here none).
+        let got = call(&mut app, "GetWorkflow", json!({ "id": "old" })).1;
+        assert_eq!((&got["name"], &got["updatedAt"], &got["archivedAt"]), (&json!("Named"), &saved, &json!(when)));
         let file = parse_js(&std::fs::read_to_string(dir.join("old.json")).unwrap()).unwrap();
-        assert_eq!(file, json!({ "name": "Named", "archivedAt": at, "nodes": graph["nodes"], "wires": [] }));
+        let at = file["archivedAt"].as_f64().expect("milliseconds");
+        assert_eq!(wire::time_to(at), json!(when));
+        assert_eq!(file, json!({ "name": "Named", "archivedAt": at, "nodes": graph["nodes"], "wires": [], "version": "" }));
 
         // Asked again: the first time is kept. A save keeps it archived.
-        assert_eq!(call(&mut app, "POST", "/v1/workflows/old/archive", json!({ "archived": true })).1, json!({ "id": "old", "archivedAt": at }));
-        assert_eq!(call(&mut app, "PUT", "/v1/workflows/old", json!({ "graph": graph })).0, 200);
-        assert_eq!(call(&mut app, "GET", "/v1/workflows/old", json!({})).1["archivedAt"], json!(at));
-        assert_eq!(ids(&call(&mut app, "GET", "/v1/workflows", json!({})).1), ["keep"]);
+        assert_eq!(call(&mut app, "ArchiveWorkflow", json!({ "workflow": "old", "archived": true })).1, json!({ "id": "old", "archivedAt": when }));
+        assert_eq!(call(&mut app, "SaveWorkflow", json!({ "id": "old", "graph": graph })).0, 200);
+        assert_eq!(call(&mut app, "GetWorkflow", json!({ "id": "old" })).1["archivedAt"], json!(when));
+        assert_eq!(ids(&call(&mut app, "ListWorkflows", json!({})).1), ["keep"]);
 
         // Restore, twice: back in the list, no time in the answer or the file, the name kept.
         for _ in 0..2 {
-            assert_eq!(call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "old" })).1, json!({ "id": "old" }));
+            assert_eq!(call(&mut app, "ArchiveWorkflow", json!({ "workflow": "old" })).1, json!({ "id": "old" }));
         }
-        assert_eq!(ids(&call(&mut app, "GET", "/v1/workflows", json!({})).1), ["keep", "old"]);
+        assert_eq!(ids(&call(&mut app, "ListWorkflows", json!({})).1), ["keep", "old"]);
         let file = parse_js(&std::fs::read_to_string(dir.join("old.json")).unwrap()).unwrap();
-        assert_eq!(file, json!({ "name": "Named", "nodes": graph["nodes"], "wires": [] }));
+        assert_eq!(file, json!({ "name": "Named", "nodes": graph["nodes"], "wires": [], "version": "" }));
 
-        // One that isn't there, an id that can't be one, and a body that doesn't say which.
-        assert_eq!(call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "nope", "archived": true })).0, 404);
-        assert_eq!(call(&mut app, "POST", &format!("{lib}/ArchiveWorkflow"), json!({ "workflow": "No Such", "archived": true })).0, 400);
-        assert_eq!(call(&mut app, "POST", "/v1/workflows/old/archive", json!({})).0, 400);
-        assert_eq!(call(&mut app, "POST", "/v1/workflows/old/archive", json!({ "archived": "yes" })).0, 400);
+        // One that isn't there, and an id that can't be one.
+        assert_eq!(call(&mut app, "ArchiveWorkflow", json!({ "workflow": "nope", "archived": true })).0, 404);
+        assert_eq!(call(&mut app, "ArchiveWorkflow", json!({ "workflow": "No Such", "archived": true })).0, 400);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

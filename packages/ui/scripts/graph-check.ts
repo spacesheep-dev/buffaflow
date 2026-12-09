@@ -3,6 +3,9 @@
 //   node scripts/graph-check.ts [outDir]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { create, toJson } from "@bufbuild/protobuf";
+import { graphToProto, nodeTypeToProto, type Graph, type NodeTypeInfo } from "@buffaflow/core";
+import { GetWorkflowResponseSchema, ListAllNodeTypesResponseSchema } from "@buffaflow/proto";
 import type { Page } from "playwright-core";
 import { demoGraph, demoTypes } from "../src/graph/fixtures.ts";
 import { OUT, startPage } from "./graph-page.ts";
@@ -22,6 +25,19 @@ async function open(page: Page, query: string): Promise<void> {
   await page.goto(`${base}?${query}`);
   await page.waitForSelector(".gc .gn");
   await page.waitForTimeout(200);
+}
+/** An engine at http://engine.test: its LibraryService gives this workflow ("notes") and these node types; any other call is `other`'s. */
+async function engineAt(page: Page, graph: Graph, types: NodeTypeInfo[], other: (call: string, body: unknown) => { status?: number; body: unknown }): Promise<void> {
+  await page.route("http://engine.test/**", (route) => {
+    const req = route.request();
+    const call = new URL(req.url()).pathname.replace("/buffaflow.v1.LibraryService/", "");
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "*" } });
+    if (call === "ListAllNodeTypes") return json(toJson(ListAllNodeTypesResponseSchema, create(ListAllNodeTypesResponseSchema, { types: types.map(nodeTypeToProto) })));
+    if (call === "GetWorkflow") return json(toJson(GetWorkflowResponseSchema, create(GetWorkflowResponseSchema, { id: "notes", graph: graphToProto(graph) })));
+    const answer = other(call, req.postDataJSON());
+    return json(answer.body, answer.status);
+  });
 }
 const count = (page: Page, sel: string) => page.locator(sel).count();
 const tf = (page: Page) => page.evaluate(() => (document.querySelector(".gc-world") as HTMLElement).style.transform);
@@ -435,10 +451,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
     const choices = t.inputs.find((p) => p.name === "reply_in")?.choices;
     return t.name === "people.ask" ? { ...t, inputs: [...t.inputs, { name: "hold", type: "record", choices }, { name: "shape", type: "object", choices }] } : t;
   });
-  await page.route("http://engine.test/**", (route) => {
-    const json = (body: unknown) => route.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
-    return new URL(route.request().url()).pathname === "/v1/node-types" ? json({ types }) : json({ id: "notes", graph: g, updatedAt: 1 });
-  });
+  await engineAt(page, g, types, () => ({ body: {} }));
   await open(page, "base=http://engine.test&workflow=notes&mode=edit&theme=light");
   await page.locator('.gn[data-node="ok"] .gn-h').click();
   const who = page.locator(".gc-side label", { hasText: "who" }).locator("textarea");
@@ -520,34 +533,27 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await ctx.close();
 }
 
-// ---------- save over HTTP: PUT /v1/workflows/:id ----------
+// ---------- save to an engine: LibraryService over Connect ----------
 {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  const puts: { url: string; body: { graph: { nodes: unknown[] } } }[] = [];
+  const saves: { call: string; body: { id: string; graph: { nodes: unknown[] } } }[] = [];
   let fail = true;
-  await page.route("http://engine.test/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
-    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "PUT", "access-control-allow-headers": "content-type" } });
-    if (url.pathname === "/v1/node-types") return json({ types: demoTypes });
-    if (req.method() === "GET") return json({ id: "notes", graph: demoGraph(), updatedAt: 1 });
-    puts.push({ url: `${req.method()} ${url.pathname}`, body: req.postDataJSON() as { graph: { nodes: unknown[] } } });
-    if (fail) return json({ error: { code: "bad", message: "the disk is full" } }, 500);
-    return json({ id: "notes", updatedAt: 2, problems: [] });
+  await engineAt(page, demoGraph(), demoTypes, (call, body) => {
+    saves.push({ call, body: body as { id: string; graph: { nodes: unknown[] } } });
+    return fail ? { status: 500, body: { code: "internal", message: "the disk is full" } } : { body: {} };
   });
   await open(page, "base=http://engine.test&workflow=notes&mode=edit&theme=light");
   await page.locator('.gn[data-node="owner"] .gn-h').click();
   await page.keyboard.press("Delete");
   await page.locator(".gc-bar .btn.primary").click();
   await page.waitForTimeout(150);
-  check("PUT: a save the server refuses says why and stays unsaved", /Not saved: the disk is full/.test(await page.locator(".gc-bar .note").innerText()) && (await page.locator(".gc-bar .btn.primary").isEnabled()));
+  check("save: a save the server refuses says why and stays unsaved", /Not saved: the disk is full/.test(await page.locator(".gc-bar .note").innerText()) && (await page.locator(".gc-bar .btn.primary").isEnabled()));
   fail = false;
   await page.locator(".gc-bar .btn.primary").click();
   await page.waitForTimeout(150);
-  check("PUT: Save sends {graph} to PUT /v1/workflows/:id", puts.length === 2 && puts[1]!.url === "PUT /v1/workflows/notes" && puts[1]!.body.graph.nodes.length === demoGraph().nodes.length - 1, puts.map((p) => p.url).join(", "));
-  check("PUT: then it says Saved and Save is off", (await page.locator(".gc-bar .note").innerText()) === "Saved" && !(await page.locator(".gc-bar .btn.primary").isEnabled()));
+  check("save: Save sends the graph to SaveWorkflow", saves.length === 2 && saves[1]!.call === "SaveWorkflow" && saves[1]!.body.id === "notes" && saves[1]!.body.graph.nodes.length === demoGraph().nodes.length - 1, saves.map((p) => p.call).join(", "));
+  check("save: then it says Saved and Save is off", (await page.locator(".gc-bar .note").innerText()) === "Saved" && !(await page.locator(".gc-bar .btn.primary").isEnabled()));
   await ctx.close();
 }
 

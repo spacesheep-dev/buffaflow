@@ -20,7 +20,7 @@ export const NODE_TYPE_DRAG = "application/x-buffaflow-node-type";
 
 export interface GraphCanvasProps {
   graph: Graph;
-  /** The host's node types (GET /v1/node-types). The flow types are built in. */
+  /** The host's node types (LibraryService's ListAllNodeTypes). The flow types are built in. */
   types: NodeTypeInfo[];
   /** Default "view". View and run never change the graph. */
   mode?: GraphMode;

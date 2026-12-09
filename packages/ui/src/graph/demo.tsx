@@ -1,6 +1,6 @@
 // The canvas on a page of its own: `vite` then /graph.html. For building it, for stills and for the speed test.
 //   ?graph=<name in testdata/graphs | demo | big>  &mode=view|edit|run  &theme=light|dark  &n=500 (big)
-//   &base=<engine url>&workflow=<id>: load GET /v1/workflows/:id and /v1/node-types, and Save with PUT
+//   &base=<engine url>&workflow=<id>: load the workflow and the node types from its LibraryService, and Save there
 import { testNodeTypes, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -8,13 +8,15 @@ import focusCss from "../focus.css?inline";
 import styles from "../styles.css?inline";
 import type { Seen } from "./edit.ts";
 import { demoGraph, demoSeen, demoStates, demoTypes, gridGraph, longNamesGraph } from "./fixtures.ts";
-import { GraphCanvas, graphCss, putWorkflow, type GraphMode } from "./index.ts";
+import { libraryOverConnect } from "../library-client.ts";
+import { GraphCanvas, graphCss, type GraphMode } from "./index.ts";
 
 const q = new URLSearchParams(location.search);
 const name = q.get("graph") ?? "demo";
 const theme = q.get("theme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 const base = q.get("base");
 const workflow = q.get("workflow");
+const lib = base && workflow ? libraryOverConnect(base.replace(/\/+$/, "")) : undefined;
 const golden = import.meta.glob("../../../../testdata/graphs/*.json", { eager: true, import: "default" }) as Record<string, unknown>;
 const file = (n: string) => golden[`../../../../testdata/graphs/${n}.json`];
 
@@ -53,12 +55,12 @@ function Demo() {
   const [sel, setSel] = useState<string | undefined>(q.get("select") ?? undefined);
   const phone = innerWidth <= 720;
   useEffect(() => {
-    if (!base || !workflow) return;
-    Promise.all([fetch(`${base}/v1/workflows/${workflow}`).then((r) => r.json()), fetch(`${base}/v1/node-types`).then((r) => r.json())])
-      .then(([w, t]) => setData({ graph: (w as { graph: Graph }).graph, types: (t as { types: NodeTypeInfo[] }).types }))
+    if (!lib || !workflow) return;
+    Promise.all([lib.getWorkflow(workflow), lib.nodeTypes()])
+      .then(([w, types]) => setData({ graph: w.graph, types: types ?? [] }))
       .catch((e: Error) => setError(e.message));
   }, []);
-  const save = base && workflow ? putWorkflow(base, workflow) : async (g: Graph): Promise<GraphProblem[]> => (window.geDemo.saved.push(g), []);
+  const save = lib && workflow ? async (g: Graph) => (await lib.saveWorkflow(workflow, g)).problems : async (g: Graph): Promise<GraphProblem[]> => (window.geDemo.saved.push(g), []);
   return (
     <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} style={{ gridTemplateRows: "48px 1fr" }}>
       <div class="top">
