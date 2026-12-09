@@ -1,5 +1,5 @@
 // The canvas on a page of its own: `vite` then /graph.html. For building it, for stills and for the speed test.
-//   ?graph=<name in testdata/graphs | demo | big>  &mode=view|edit|run  &theme=light|dark  &n=500 (big)
+//   ?graph=<name in testdata/graphs | demo | big | long | values>  &mode=view|edit|run  &theme=light|dark  &n=500 (big)
 //   &base=<engine url>&workflow=<id>: load the workflow and the node types from its LibraryService, and Save there
 import { testNodeTypes, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { render } from "preact";
@@ -7,7 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import focusCss from "../focus.css?inline";
 import styles from "../styles.css?inline";
 import type { Seen } from "./edit.ts";
-import { demoGraph, demoSeen, demoStates, demoTypes, gridGraph, longNamesGraph } from "./fixtures.ts";
+import { demoGraph, demoSeen, demoStates, demoTypes, gridGraph, longNamesGraph, valuesGraph, valueTypes } from "./fixtures.ts";
 import { libraryOverConnect } from "../library-client.ts";
 import { GraphCanvas, graphCss, type GraphMode } from "./index.ts";
 
@@ -31,6 +31,7 @@ function local(): Loaded {
   if (name === "big") return { graph: gridGraph(Number(q.get("n") ?? 500)), types: demoTypes };
   if (name === "demo") return { graph: demoGraph(q.get("placed") === "1"), types: demoTypes, states: demoStates, seen: demoSeen() };
   if (name === "long") return { graph: longNamesGraph(), types: demoTypes, states: demoStates };
+  if (name === "values") return { graph: valuesGraph(), types: valueTypes };
   const graph = file(name) as Graph | undefined;
   if (!graph) throw new Error(`no graph called ${name}`);
   const host = (file(`${name}.host`) ?? {}) as { nodeTypes?: Record<string, Partial<NodeTypeInfo>> };

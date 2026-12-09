@@ -124,3 +124,37 @@ export function gridGraph(count: number): Graph {
   }
   return { version: "1", nodes, wires };
 }
+
+/** Value nodes whose own value is a setting, as Spacesheep lists them: a Space, a Collection under it (its collections
+ *  offered under the space it's in), and a step that takes a collection. For the stills of settings and their pickers. */
+const SPACE = "string<acme.dev/Space>", COLLECTION = "string<acme.dev/Collection>";
+const SPACES = [
+  { value: "spaces/s1", label: "Projects", detail: "You", at: NOW - 3 * 60_000 },
+  { value: "spaces/s2", label: "Hiring", detail: "You", at: NOW - 5 * 3_600_000 },
+];
+const COLLECTIONS = [
+  ...["tasks", "milestones", "notes"].map((c) => ({ value: `spaces/s1/collections/${c}`, label: c, detail: "Projects", for: { port: "space", value: "spaces/s1" } })),
+  ...["candidates", "roles"].map((c) => ({ value: `spaces/s2/collections/${c}`, label: c, detail: "Hiring", for: { port: "space", value: "spaces/s2" } })),
+];
+export const valueTypes: NodeTypeInfo[] = [
+  { name: "acme.record.changed", kind: "event", title: "Record changed", inputs: [{ name: "collection", type: COLLECTION, required: true, choices: COLLECTIONS.map(({ for: _, ...c }) => c) }], outputs: [...ex("then"), { name: "record", type: "record" }] },
+  { name: "acme.space", kind: "value", title: "Space", inputs: [{ name: "space", type: SPACE, required: true, setting: true, description: "A space you can edit: pick one.", choices: SPACES }], outputs: [{ name: "space", type: SPACE }] },
+  { name: "acme.collection", kind: "value", title: "Collection", inputs: [{ name: "space", type: SPACE, description: "The space the collection is in: pick one, or wire it.", choices: SPACES }, { name: "collection", type: COLLECTION, required: true, setting: true, description: "One of the space's collections: pick one, or type a new one.", choices: COLLECTIONS }], outputs: [{ name: "collection", type: COLLECTION }] },
+  { name: "acme.record.list", kind: "action", title: "List records", inputs: [...ex("run"), { name: "collection", type: COLLECTION, required: true, choices: COLLECTIONS.map(({ for: _, ...c }) => c) }], outputs: [...ex("then", "failed"), { name: "records", type: "list<record>" }] },
+];
+export function valuesGraph(): Graph {
+  return {
+    version: "1",
+    nodes: [
+      { id: "changed", type: "acme.record.changed", values: { collection: "spaces/s1/collections/tasks" }, at: { x: 40, y: 40 } },
+      { id: "space", type: "acme.space", values: { space: "spaces/s1" }, at: { x: 40, y: 240 } },
+      { id: "collection", type: "acme.collection", values: { collection: "spaces/s1/collections/milestones" }, at: { x: 300, y: 240 } },
+      { id: "list", type: "acme.record.list", at: { x: 560, y: 60 } },
+    ],
+    wires: [
+      { from: { node: "changed", port: "then" }, to: { node: "list", port: "run" } },
+      { from: { node: "space", port: "space" }, to: { node: "collection", port: "space" } },
+      { from: { node: "collection", port: "collection" }, to: { node: "list", port: "collection" } },
+    ],
+  };
+}
