@@ -4,7 +4,7 @@ import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type J
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
 import { NodeMark } from "./marks.tsx";
-import { ago, choicesFor, insertRef, jsonSpot, knownValues, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
+import { ago, choicesFor, emptySays, insertRef, jsonSpot, knownValues, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, usesDefault, type RefChoice, type Seen } from "./edit.ts";
 import { shortType, STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -160,7 +160,7 @@ function RefField({ id, value, placeholder, choices, picks, only, json, multi, c
         ref={el}
         {...(multi ? { rows: Math.min(MULTI_LINES, text.split("\n").length), wrap: "off", spellcheck: false } : { type: "text", role: "combobox", "aria-expanded": shown })}
         class={picks?.length && !isRef(text) ? undefined : "mono"}
-        placeholder={only && value && !known && !isRef(value) ? "picked before: pick to change" : only ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
+        placeholder={only && value && !known && !isRef(value) ? "picked before: pick to change" : only && !usesDefault(placeholder) ? `pick one${placeholder.startsWith("needs") ? "" : " (optional)"}, or wire one` : placeholder}
         aria-autocomplete="list"
         // a combobox may name its list while closed; a plain box only while the list is there
         aria-controls={multi && !shown ? undefined : `${id}-list`}
@@ -380,7 +380,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
           <RefField
             id={`ref-${node.id}-${p.name}`}
             value={showValue(values[p.name], p.type)}
-            placeholder={p.required ? "needs a value" : "no value"}
+            placeholder={emptySays(p, "needs a value")}
             choices={() => refChoices(view, node.id, seen)}
             picks={choicesFor(p.choices, known)}
             only={pickOnly(p.type, p.choices)}
@@ -407,7 +407,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
               <RefField
                 id={`ref-${node.id}-${p.name}`}
                 value={showValue(values[p.name], p.type)}
-                placeholder={p.required ? "needs a value or a wire" : "no value"}
+                placeholder={emptySays(p, "needs a value or a wire")}
                 choices={() => refChoices(view, node.id, seen)}
                 picks={choicesFor(p.choices, known)}
                 only={pickOnly(p.type, p.choices)}

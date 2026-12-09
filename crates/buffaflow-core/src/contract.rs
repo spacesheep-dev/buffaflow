@@ -41,6 +41,18 @@ pub struct PortSpec {
     pub fields: Option<Vec<PortSpec>>,
     /// The node's own setting, not a port: a typed or picked value, never a wire (a value node's own value).
     pub setting: bool,
+    /// What the step uses when this input is left empty, declared so nothing a node does is hidden: the editor shows its
+    /// label in the empty field, greyed. A required input has none.
+    pub default: Option<PortDefault>,
+}
+
+/// An input's declared default (PortSpec.default).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PortDefault {
+    /// What the panel shows, in a person's words: "you", "primary", "first connected (Tavily)".
+    pub label: String,
+    /// The value the step uses, when it's a fixed one. None: worked out at run time (the maker).
+    pub value: Option<Value>,
 }
 
 /// One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago".
@@ -620,7 +632,8 @@ impl FromJson for NodeKind {
     }
 }
 
-codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices", fields: maybe "fields", setting: flag "setting" });
+codec!(PortSpec, "a port", { name: need "name", execution: flag "execution", ty: maybe "type", required: flag "required", description: maybe "description", choices: maybe "choices", fields: maybe "fields", setting: flag "setting", default: maybe "default" });
+codec!(PortDefault, "a port's default", { label: need "label", value: any "value" });
 codec!(PortChoice, "a choice", { value: need "value", label: need "label", detail: maybe "detail", at: maybe "at", for_: maybe "for" });
 codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "value" });
 codec!(NodeTypeInfo, "a node type", {

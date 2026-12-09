@@ -132,3 +132,18 @@ fn contract_readers_refuse_what_serde_refused() {
     assert!(json::from_str::<StepView>(r#"{"step":"a","node":"n","status":"s","attempts":4294967296}"#).is_err());
     assert_eq!(json::from_str::<StepView>(r#"{"step":"a","node":"n","status":"s","attempts":4294967295}"#).unwrap().attempts, u32::MAX);
 }
+
+#[test]
+fn a_ports_declared_default_is_kept_label_and_value() {
+    use buffaflow_core::contract::{PortDefault, PortSpec};
+    let text = r#"{"name":"calendar","type":"string","setting":true,"default":{"label":"primary","value":"primary"}}"#;
+    let p: PortSpec = json::from_str(text).unwrap();
+    assert_eq!(p.default, Some(PortDefault { label: "primary".into(), value: Some(Value::from("primary")) }));
+    assert_eq!(json::to_string(&p), text);
+    // worked out at run time: a label and no value
+    let to: PortSpec = json::from_str(r#"{"name":"to","default":{"label":"you"}}"#).unwrap();
+    assert_eq!(to.default, Some(PortDefault { label: "you".into(), value: None }));
+    assert_eq!(json::to_string(&to), r#"{"name":"to","default":{"label":"you"}}"#);
+    // a port with none says nothing about it
+    assert_eq!(json::to_string(&json::from_str::<PortSpec>(r#"{"name":"since"}"#).unwrap()), r#"{"name":"since"}"#);
+}

@@ -515,3 +515,11 @@ export function marked(text: string, query: string): [string, string, string] {
   const i = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
   return i < 0 ? [text, "", ""] : [text.slice(0, i), text.slice(i, i + query.length), text.slice(i + query.length)];
 }
+
+/**
+ * What an empty field says. A required one asks for a value; one whose step fills a default (PortSpec.default) shows that
+ * default greyed, as the value it will use ("primary · default"), so nothing a node does is hidden; else "no value".
+ */
+export const emptySays = (p: { required: boolean; default?: { label: string } }, needs: string): string => (p.required ? needs : p.default?.label ? `${p.default.label}${DEFAULT_MARK}` : "no value");
+export const DEFAULT_MARK = " · default";
+export const usesDefault = (placeholder: string) => placeholder.endsWith(DEFAULT_MARK);

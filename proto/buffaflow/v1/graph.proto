@@ -175,6 +175,17 @@ message GraphPort {
   // A data input that is the node's own setting, not a port: it takes a typed or picked value (the same choices)
   // but no wire, so the editor draws no dot for it. A value node's own value is one (a Collection's collection).
   bool setting = 8;
+  // What the step uses when this input is left empty, declared so nothing a node does is hidden: the editor shows
+  // its label in the empty field, greyed. Unset: empty means empty. A required input has none.
+  PortDefault default = 9;
+}
+
+// An input's declared default.
+message PortDefault {
+  // What the panel shows, in a person's words: "you", "primary", "first connected (Tavily)".
+  string label = 1;
+  // The value the step uses, when it's a fixed one ("datadoghq.com", 25). Unset: worked out at run time (the maker).
+  google.protobuf.Value value = 2;
 }
 
 // One value a port's picker offers: a session, a machine.

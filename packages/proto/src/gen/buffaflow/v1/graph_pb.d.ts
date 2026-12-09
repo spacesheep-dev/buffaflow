@@ -476,6 +476,14 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
    * @generated from field: bool setting = 8;
    */
   setting: boolean;
+
+  /**
+   * What the step uses when this input is left empty, declared so nothing a node does is hidden: the editor shows
+   * its label in the empty field, greyed. Unset: empty means empty. A required input has none.
+   *
+   * @generated from field: buffaflow.v1.PortDefault default = 9;
+   */
+  default?: PortDefault | undefined;
 };
 
 /**
@@ -483,6 +491,33 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
  * Use `create(GraphPortSchema)` to create a new message.
  */
 export declare const GraphPortSchema: GenMessage<GraphPort>;
+
+/**
+ * An input's declared default.
+ *
+ * @generated from message buffaflow.v1.PortDefault
+ */
+export declare type PortDefault = Message<"buffaflow.v1.PortDefault"> & {
+  /**
+   * What the panel shows, in a person's words: "you", "primary", "first connected (Tavily)".
+   *
+   * @generated from field: string label = 1;
+   */
+  label: string;
+
+  /**
+   * The value the step uses, when it's a fixed one ("datadoghq.com", 25). Unset: worked out at run time (the maker).
+   *
+   * @generated from field: google.protobuf.Value value = 2;
+   */
+  value?: Value | undefined;
+};
+
+/**
+ * Describes the message buffaflow.v1.PortDefault.
+ * Use `create(PortDefaultSchema)` to create a new message.
+ */
+export declare const PortDefaultSchema: GenMessage<PortDefault>;
 
 /**
  * One value a port's picker offers: a session, a machine.

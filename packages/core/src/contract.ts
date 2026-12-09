@@ -98,6 +98,20 @@ export interface PortSpec {
    * editor draws no dot for it and lists it first in the panel. A value node's own value is one (a Collection's collection).
    */
   setting?: boolean;
+  /**
+   * What the step does with this input when it's left empty: the value it uses instead, declared so nothing a node
+   * does is hidden. The editor shows `label` in the empty field, greyed, as the value it will use ("you", "primary",
+   * "US1"). A required input has none: it can't be left empty.
+   */
+  default?: PortDefault;
+}
+
+/** An input's declared default (PortSpec.default). */
+export interface PortDefault {
+  /** What the panel shows, in a person's words: "you", "primary", "first connected (Tavily)". */
+  label: string;
+  /** The value the step uses, when it's a fixed one ("datadoghq.com", 25). Unset: worked out at run time (the maker, the account's live one). */
+  value?: Json;
 }
 
 /** One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago". */
