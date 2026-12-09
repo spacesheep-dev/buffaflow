@@ -22,7 +22,9 @@ export function wirePath(x1: number, y1: number, x2: number, y2: number): string
   const d = bend(x1, x2);
   return `M${r(x1)},${r(y1)}C${r(x1 + d)},${r(y1)} ${r(x2 - d)},${r(y2)} ${r(x2)},${r(y2)}`;
 }
-const bend = (x1: number, x2: number) => Math.max(36, Math.min(160, Math.abs(x2 - x1) / 2)) + (x2 < x1 ? Math.min(120, (x1 - x2) / 4) : 0);
+// a wire back to the left leaves and enters with a short stub and stays between its two nodes: its curve bulges at most
+// a quarter of its bend past either end, so no loop out past them
+const bend = (x1: number, x2: number) => (x2 < x1 ? 3 * STUB : Math.max(36, Math.min(160, (x2 - x1) / 2)));
 
 /** Corner to corner, each corner rounded. */
 export function roundedPath(points: [number, number][]): string {

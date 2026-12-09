@@ -188,6 +188,28 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
     check(`long names (${mode}): past 280 px a name is cut, the whole of it on hover`, n.ok?.w === 280 && n.ok.cut && n.ok.hover === n.ok.name, JSON.stringify(n.ok));
     check(`long names (${mode}): every wire ends on a pin`, long.off <= 2, `${long.off} px off at worst`);
   }
+  // a data wire back to the left stays between its two nodes: its box reaches no further past them than the stub (14 px)
+  for (const graph of ["long", "demo"]) {
+    await open(page, `graph=${graph}&mode=view&theme=light`);
+    const loops = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll<HTMLElement>(".gn")].map((el) => ({ id: el.dataset.node!, x: el.offsetLeft, y: el.offsetTop, r: el.offsetLeft + el.offsetWidth, b: el.offsetTop + el.offsetHeight }));
+      const at = (x: number, y: number) => boxes.find((n) => x >= n.x - 2 && x <= n.r + 2 && y >= n.y - 2 && y <= n.b + 2)!;
+      return [...document.querySelectorAll<SVGPathElement>(".gc-wires path.gw.data")].flatMap((w) => {
+        const xy = w.getAttribute("d")!.match(/-?[\d.]+/g)!.map(Number);
+        const [a, z] = [at(xy[0]!, xy[1]!), at(xy.at(-2)!, xy.at(-1)!)];
+        const g = w.getBBox();
+        const past = Math.max(Math.min(a.x, z.x) - g.x, g.x + g.width - Math.max(a.r, z.r), Math.min(a.y, z.y) - g.y, g.y + g.height - Math.max(a.b, z.b));
+        return past > 14 + 0.5 ? [`${a.id}->${z.id} ${Math.round(past)} px`] : [];
+      });
+    });
+    check(`${graph}: no data wire loops out past its two nodes`, loops.length === 0, loops.join(", "));
+  }
+  // data flow is quiet at rest and comes forward on a hovered node's wires
+  const strength = () => page.evaluate(() => [...document.querySelectorAll(".gc-wires path.gw.data")].map((p) => `${p.classList.contains("hot") ? "hot" : "rest"}:${getComputedStyle(p).opacity}`));
+  const rest = await strength();
+  await page.hover('.gn[data-node="review"]');
+  const hovered = await strength();
+  check("view: data wires are at 40% at rest, full on a hovered node's wires", rest.every((o) => o === "rest:0.4") && hovered.some((o) => o === "hot:1") && hovered.every((o) => o === "hot:1" || o === "rest:0.4"), `${rest} / ${hovered}`);
   await open(page, "graph=demo&mode=view&theme=light");
   const t0 = await tf(page);
   await page.mouse.move(700, 250);

@@ -23,10 +23,12 @@
 .gw.side{stroke-width:1.5;opacity:.6}
 .gw.bad{stroke:var(--bad)}
 .gw.sel{stroke-width:4.5;opacity:1} .gw.data.sel{stroke-width:3.2}
+/* data flow is quiet at rest, full strength when an end node is hovered or selected */
+.gc-wires .gw.data:not(.hot,.sel,.bad,.temp){opacity:.4}
 .gw.temp{pointer-events:none}
 .gw.temp.no{opacity:.45}
 .gw-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer}
-.gw-hit:hover+.gw{stroke-width:4}
+.gc-wires .gw-hit:hover+.gw{stroke-width:4;opacity:1}
 /* a node being dragged in a large graph: see canvas.tsx */
 .gc.dragging .gc-wires{shape-rendering:optimizeSpeed}
 

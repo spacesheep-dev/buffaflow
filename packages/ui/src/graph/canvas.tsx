@@ -115,6 +115,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
   const graph = hist.now;
 
   const [sel, setSel] = useState<Selected>(p.selected ? { node: p.selected } : {});
+  // the node under the pointer: its data wires come forward, as the selected node's do
+  const [hot, setHot] = useState<string>();
   const selRef = useRef(sel);
   selRef.current = sel;
   useEffect(() => {
@@ -789,6 +791,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
       aria-label={edit ? "Graph editor" : "Graph"}
       onPointerDown={onDown}
       onPointerMove={onMove}
+      onPointerOver={(e) => setHot((e.target as Element).closest<HTMLElement>("[data-node]")?.dataset.node)}
+      onPointerLeave={() => setHot(undefined)}
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onKeyDown={onKey}
@@ -798,7 +802,7 @@ export function GraphCanvas(p: GraphCanvasProps) {
       <div class="gc-grid" ref={grid} />
       <div class="gc-world" ref={world}>
         <div class="gc-scale" ref={scaled}>
-        <Wires view={view} sel={sel.wire} edit={edit} byWire={byWire} states={mode === "run" ? p.states : undefined} />
+        <Wires view={view} sel={sel.wire} hot={hot} selNode={sel.node} edit={edit} byWire={byWire} states={mode === "run" ? p.states : undefined} />
         {link && (
           <svg class="gc-wires">
             <path class={`gw temp ${link.exec ? "exec" : `data ${typeClass(link.type)}`}${link.snap ? "" : " no"}`} d={wirePath(link.x1, link.y1, link.x2, link.y2)} />
@@ -923,6 +927,14 @@ export function GraphCanvas(p: GraphCanvasProps) {
           </svg>
           value
         </span>
+        {view.wires.some((w) => w.side) && (
+          <span>
+            <svg width="22" height="6">
+              <path d="M1 3H21" class="gw exec side" />
+            </svg>
+            side step, may fail alone
+          </span>
+        )}
         {view.nodes.some((n) => n.effect === "changes") && (
           <span>
             <EffectMark t={{ effect: "changes" }} />
@@ -955,14 +967,14 @@ export function GraphCanvas(p: GraphCanvasProps) {
   );
 }
 
-const Wires = memo(function Wires({ view, sel, edit, byWire, states }: { view: View; sel: number | undefined; edit: boolean; byWire: Map<string, GraphProblem["severity"]>; states: GraphCanvasProps["states"] }) {
+const Wires = memo(function Wires({ view, sel, hot, selNode, edit, byWire, states }: { view: View; sel: number | undefined; hot: string | undefined; selNode: string | undefined; edit: boolean; byWire: Map<string, GraphProblem["severity"]>; states: GraphCanvasProps["states"] }) {
   const ran = (w: VWire) => !!states && w.exec && states[w.from.id] === "done" && !!states[w.to.id] && states[w.to.id] !== "not_run";
   return (
     <svg class="gc-wires">
       {/* data wires first, so they paint under the run-order wires (and, as the svg comes first, under every node) */}
       {[...view.wires.filter((w) => !w.exec), ...view.wires.filter((w) => w.exec)].map((w) => {
         const d = w.d;
-        const cls = `gw ${w.exec ? "exec" : `data ${typeClass(w.type)}`}${w.side ? " side" : ""}${ran(w) ? " ran" : ""}${byWire.get(w.name) === "error" ? " bad" : ""}${sel === w.index ? " sel" : ""}`;
+        const cls = `gw ${w.exec ? "exec" : `data ${typeClass(w.type)}`}${w.side ? " side" : ""}${ran(w) ? " ran" : ""}${byWire.get(w.name) === "error" ? " bad" : ""}${sel === w.index ? " sel" : ""}${[w.from.id, w.to.id].some((id) => id === hot || id === selNode) ? " hot" : ""}`;
         return edit ? (
           <g key={w.index}>
             <path class="gw-hit" d={d} data-wire={w.index} />
