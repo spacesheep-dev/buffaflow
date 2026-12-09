@@ -258,6 +258,11 @@ export class Client {
    * Save a workflow's graph (the editor), and its name when given: no name keeps the one it has. The server's problems
    * come back; the saved graph is cached as the workflow.
    */
+  /** The engine's problems with a graph (CheckGraph): not cached, the editor asks again as the graph changes. */
+  checkGraph(graph: Graph): Promise<GraphProblem[]> {
+    return this.library.checkGraph(graph);
+  }
+
   async saveWorkflow(id: string, graph: Graph, name?: string): Promise<GraphProblem[]> {
     const r = await this.library.saveWorkflow(id, graph, name);
     const was = this.cache.get(`workflow:${id}`) as WorkflowDetail | undefined;

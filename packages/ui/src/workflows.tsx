@@ -1,6 +1,6 @@
 // Workflows (every-view screens 4, 5, 6): the list as cards, one workflow in the editor, and the screen that starts a run of it.
-import { checkGraph, FLOW_NODE_TYPES, type Graph, type GraphNode, type Json, type NodeTypeInfo, type PortSpec, type RunIndexRow, type RunStatus, type WorkflowSummary } from "@buffaflow/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { FLOW_NODE_TYPES, type Graph, type GraphNode, type GraphProblem, type Json, type NodeTypeInfo, type PortSpec, type RunIndexRow, type RunStatus, type WorkflowSummary } from "@buffaflow/core";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, errorText, type Client, type WorkflowDetail } from "./api.ts";
 import { GraphCanvas, NODE_TYPE_DRAG, seenPaths } from "./graph-view.ts";
 import { EffectMark } from "./graph/effect.tsx";
@@ -368,11 +368,9 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
     if (wf.data && !dirty && wf.data.graph !== graph && (!saved || wf.data.updatedAt > saved.at)) setGraph(wf.data.graph);
   }, [wf.data]);
   const now_ = edited ?? graph;
-  const problems = useMemo(() => {
-    if (!now_) return [];
-    const lookup = new Map([...FLOW_NODE_TYPES, ...types].map((t) => [t.name, t]));
-    return checkGraph(now_, (n) => lookup.get(n));
-  }, [now_, types]);
+  // The canvas asks the engine (CheckGraph) as the graph changes, and says what it answered.
+  const [problems, setProblems] = useState<GraphProblem[]>([]);
+  const check = useCallback((g: Graph) => client.checkGraph(g), [client]);
   const [said, setSaid] = useState("");
   const [whole, setWhole] = useState<number | undefined>();
   // On a phone the graph's box ends above the fold as the page opens, so its zoom bar is in view without a scroll:
@@ -514,7 +512,7 @@ export function WorkflowPage(p: PageProps & { id: string; start: boolean; fresh?
             </div>
             {/* a graph shown whole on a phone is a short strip: the box is as tall as it, not a tall box around it */}
             <div ref={box} class={whole ? "ed-canvas ed-whole" : "ed-canvas"} style={{ ...(whole ? { "--whole": `${whole}px` } : {}), ...(room ? { "--room": `${room}px` } : {}) }}>
-              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onWhole={setWhole} onChange={setEdited} onSave={save} unsaved={unsaved} seen={seen} />
+              <GraphCanvas graph={graph!} types={types} mode="edit" phone={p.phone} onWhole={setWhole} onChange={setEdited} onSave={save} unsaved={unsaved} seen={seen} check={check} onProblems={setProblems} />
             </div>
           </div>
           {!p.phone && <p class="ed-hint ed-foot">Click a step to open it · Drag from a port to wire it · Delete removes the picked step</p>}

@@ -14,6 +14,8 @@ export interface LibraryCalls {
   getWorkflow(id: string): Promise<WorkflowDetail>;
   /** Saved even with problems: they come back with it. No name (or an empty one) keeps the name it has. */
   saveWorkflow(id: string, graph: Graph, name?: string): Promise<{ updatedAt: number; problems: GraphProblem[] }>;
+  /** The engine's problems with a graph, against the host's node types: what the editor shows as it is changed. */
+  checkGraph(graph: Graph): Promise<GraphProblem[]>;
   /** undefined: the host keeps no library (the Worker), so the graph is drawn from its wires alone. */
   nodeTypes(): Promise<NodeTypeInfo[] | undefined>;
   /** undefined: the host has no settings to show. */
@@ -59,6 +61,7 @@ export function libraryOverConnect(base: string): LibraryCalls {
         const r = await lib.saveWorkflow({ id, graph: graphToProto(graph), name: name ?? "" });
         return { updatedAt: r.updatedAt ? timeFromProto(r.updatedAt) : Date.now(), problems: r.problems.map(problemIn) };
       }),
+    checkGraph: (graph) => call("CheckGraph", async () => (await lib.checkGraph({ graph: graphToProto(graph) })).problems.map(problemIn)),
     nodeTypes: () => absent("ListAllNodeTypes", async () => (await lib.listAllNodeTypes({})).types.map(nodeTypeFromProto)),
     settings: () =>
       absent("GetSettings", async () => {

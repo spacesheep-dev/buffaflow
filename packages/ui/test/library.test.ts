@@ -1,7 +1,7 @@
 // The library's logic: routes, the start form's fields, Waiting on you's order and answers, and paging a run's events.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { create, fromJson, toJson } from "@bufbuild/protobuf";
-import { journalEntryToProto, listRunsFromProto, MemoryStore, runIndexRowToProto, runViewToProto, type Json, type JournalEntry, type ListRunsQuery, type NodeTypeInfo, type RunIndexRow, type RunView, type StepView } from "@buffaflow/core";
+import { compareWaiting, journalEntryToProto, listRunsFromProto, runIndexRowToProto, waitingCursor, waitingKey, runViewToProto, type Json, type JournalEntry, type ListRunsQuery, type NodeTypeInfo, type RunIndexRow, type RunView, type StepView } from "@buffaflow/core";
 import { GetRunResponseSchema, ListRunEventsResponseSchema, ListRunsRequestSchema, ListRunsResponseSchema } from "@buffaflow/proto";
 import { Client, errorText, MAX_EVENTS, WAITING_PAGE, waitKind } from "../src/api.ts";
 import { nodeStates } from "../src/canvas.tsx";
@@ -249,6 +249,21 @@ describe("a run's events", () => {
   });
 });
 
+/** ListRuns as the engine's stores answer it: the waiting order paged by its cursor, else newest first. */
+function listRunsOf(all: RunIndexRow[], q: ListRunsQuery): { runs: RunIndexRow[]; cursor?: string } {
+  const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 50)), 500);
+  if (q.order !== "waiting") return { runs: [...all].sort((a, b) => b.startedAt - a.startedAt).slice(0, limit) };
+  const after = q.cursor ? waitingCursor(q.cursor) : undefined;
+  const kinds = q.waitingOn?.length ? new Set<string | undefined>(q.waitingOn) : undefined;
+  const keys = all
+    .filter((r) => r.status === "waiting" && (!kinds || kinds.has(r.waitingOn)))
+    .map(waitingKey)
+    .filter((k) => !after || compareWaiting(k, after) > 0)
+    .sort(compareWaiting);
+  const page = keys.slice(0, limit);
+  return { runs: page.map((k) => all.find((r) => r.run === k.r)!), ...(keys.length > limit ? { cursor: JSON.stringify(page[page.length - 1]) } : {}) };
+}
+
 describe("the calls a long list costs: 300 runs", () => {
   afterEach(() => vi.unstubAllGlobals());
   const KINDS = ["answer", "time", "event", "job"] as const;
@@ -257,7 +272,7 @@ describe("the calls a long list costs: 300 runs", () => {
     Array.from({ length: 300 }, (_, i): RunIndexRow => ({ run: `run_${i}`, scope: "x", workflow: "w", graphVersion: "1", status: "waiting", startedAt: i, updatedAt: at(i), summary: `s: waiting on ${KINDS[i % 4]}`, waitingOn: KINDS[i % 4]!, steps: 1 }));
   /**
    * EngineService over a stubbed fetch: counts each method's calls; `hold` leaves GetRun unanswered until aborted.
-   * ListRuns is answered as a store answers it (the memory store, through the wire), so the order is the store's.
+   * ListRuns is answered as the engine's stores answer it (listRunsOf, through the wire).
    */
   const serve = (list: () => ReturnType<typeof rows>, hold = false) => {
     const calls: Record<string, number> = {};
@@ -269,11 +284,9 @@ describe("the calls a long list costs: 300 runs", () => {
       calls[method] = (calls[method] ?? 0) + 1;
       const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as { run?: string; limit?: number; status?: string[] };
       if (method === "ListRuns") {
-        const store = new MemoryStore();
-        for (const r of list()) await store.putIndex(r);
         const q = listRunsFromProto(fromJson(ListRunsRequestSchema, body as never));
         asked.push(q);
-        const page = await store.listRuns(q);
+        const page = listRunsOf(list(), q);
         return json(toJson(ListRunsResponseSchema, create(ListRunsResponseSchema, { runs: page.runs.map(runIndexRowToProto), cursor: page.cursor ?? "" })));
       }
       if (method === "GetRun") {

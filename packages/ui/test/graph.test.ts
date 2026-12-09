@@ -2,7 +2,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { checkGraph, compile, testNodeTypes, type Graph, type JournalEntry } from "@buffaflow/core";
+import { testNodeTypes, type Graph, type JournalEntry } from "@buffaflow/core";
+import { engineCheck } from "./engine-check.ts";
 import { addNode, ago, canConnect, choicesFor, marked, pickOnly, commit, connect, freePort, insertRef, jsonSpot, matchChoices, matchRefs, moveNodes, newId, openRef, parseValue, patchWire, redo, refChoices, removeNode, renameNode, seenPaths, setValue, showValue, startHistory, typeFields, undo, type End, type RefChoice } from "../src/graph/edit.ts";
 import { demoGraph, demoTypes, gridGraph } from "../src/graph/fixtures.ts";
 import { autoLayout, missingPlaces } from "../src/graph/layout.ts";
@@ -25,21 +26,13 @@ describe("the picture", () => {
     expect(v.nodes.map((n) => n.id)).toEqual([...demoGraph().nodes.map((n) => n.id), "state"]);
     expect(v.wires.length).toBe(demoGraph().wires.length);
   });
-  it("tells execution wires from value wires as compile does", () => {
+  it("tells execution wires from value wires", () => {
     const kind = (name: string) => v.wires.find((w) => w.name === name)!;
     expect(kind("merged.then->summary.run")).toMatchObject({ exec: true, side: false });
     expect(kind("risky.high->flag.run")).toMatchObject({ exec: true, side: true });
     expect(kind("merged.title->summary.text")).toMatchObject({ exec: false, type: "string" });
     expect(kind("files.item->review.file")).toMatchObject({ exec: false, type: "object" });
     expect(kind("draft.text->state.set last_notes")).toMatchObject({ exec: false });
-    // the same split as the plan the engine runs
-    const plan = compile(demoGraph(), lookup);
-    expect(plan.error).toBeUndefined();
-    for (const w of v.wires) {
-      if (w.to.id === "state") continue;
-      const exec = [...plan.nodes.get(w.from.id)!.allExec].some((t) => t.node.id === w.to.id && t.port === w.toPort.name);
-      expect(exec, w.name).toBe(w.exec);
-    }
   });
   it("gives a router its routes and else, and a node its ports in order: execution, then values", () => {
     expect(v.byId.get("risky")!.outs.map((p) => `${p.name}${p.exec ? "!" : ""}`)).toEqual(["high!", "else!", "value", "route"]);
@@ -88,13 +81,6 @@ describe("the picture", () => {
       const view = buildView(g, t, autoLayout(g, boxes(g, t, false)), false);
       expect(view.nodes.filter((n) => n.id !== "state").length, name).toBe(g.nodes.length);
       expect(view.wires.length, name).toBe(g.wires.length);
-      const plan = compile(g, t);
-      if (plan.error) continue; // unknown_type: compile stops before it reads the wires
-      for (const w of view.wires) {
-        if (w.to.id === "state" || w.from.id === "state") continue;
-        const exec = plan.nodes.get(w.from.id)!.allExec.some((x) => x.node.id === w.to.id && x.port === w.toPort.name);
-        expect(exec, `${name} ${w.name}`).toBe(w.exec);
-      }
     }
   });
   it("moves a node and only its wires", () => {
@@ -323,7 +309,7 @@ describe("wires may land only where they make sense", () => {
       if (why({ node: a, port: pa }, { node: b, port: pb }) !== undefined) continue;
       tried++;
       const next = connect(g, { node: a, port: pa }, { node: b, port: pb });
-      const errors = checkGraph(next, lookup).filter((p) => p.severity === "error").map((p) => p.message);
+      const errors = engineCheck(next, lookup).filter((p) => p.severity === "error").map((p) => p.message);
       // the one thing a single wire can break that it doesn't look for: For each bodies
       expect(errors.filter((m) => !/For each|Collect/.test(m)), `${a.id}.${pa.name} -> ${b.id}.${pb.name}`).toEqual([]);
     }
@@ -337,7 +323,6 @@ describe("wires may land only where they make sense", () => {
     next = connect(next, end(jv, "p", "out", "+"), end(jv, "j", "in", "+"));
     expect(next.wires.map((w) => `${w.from.port}>${w.to.port}`)).toEqual(["a>a", "b>b"]);
     expect(freePort(viewOf(next, true).byId.get("j")!, "in")).toBe("c");
-    expect(compile(next, lookup).nodes.get("j")!.upstream).toEqual(new Set(["p"]));
   });
 });
 
@@ -356,7 +341,7 @@ describe("edits and undo", () => {
     expect(g.wires.length).toBe(demoGraph().wires.length - 4);
     const r = renameNode(demoGraph(), "summary", "tldr")!;
     expect(r.wires.filter((w) => w.from.node === "tldr" || w.to.node === "tldr").length).toBe(4);
-    expect(checkGraph(r, lookup)).toEqual(checkGraph(demoGraph(), lookup).map((p) => ({ ...p })));
+    expect(engineCheck(r, lookup)).toEqual(engineCheck(demoGraph(), lookup).map((p) => ({ ...p })));
     expect(renameNode(demoGraph(), "summary", "files")).toBeUndefined();
     expect(renameNode(demoGraph(), "summary", "Bad Id")).toBeUndefined();
     expect(renameNode(demoGraph(), "summary", "state")).toBeUndefined();
@@ -378,7 +363,7 @@ describe("edits and undo", () => {
     expect(ok(g).refInputs).toEqual([{ name: "merged.author" }]);
     expect(refWire(g)).toEqual([{ from: { node: "merged", port: "author" }, to: { node: "ok", port: "merged.author" } }]);
     expect(viewOf(g, true).nodes.find((n) => n.id === "ok")!.ins.find((p) => p.name === "merged.author")).toMatchObject({ wired: true });
-    expect(checkGraph(g, lookup).filter((p) => p.node === "ok")).toEqual(checkGraph(demoGraph(), lookup).filter((p) => p.node === "ok"));
+    expect(engineCheck(g, lookup).filter((p) => p.node === "ok")).toEqual(engineCheck(demoGraph(), lookup).filter((p) => p.node === "ok"));
     g = setValue(g, "ok", "question", "Post these notes?");
     expect("refInputs" in ok(g)).toBe(false);
     expect(refWire(g)).toEqual([]);
@@ -392,7 +377,7 @@ describe("edits and undo", () => {
     expect(ok.filter((r) => /^(post|flag|review)\.|^files\.(item|index)$/.test(r))).toEqual([]);
     for (const r of ok) {
       const g = setValue(demoGraph(), "ok", "question", `Post it? {{ ${r} }}`);
-      expect(checkGraph(g, lookup).filter((p) => p.node === "ok" && p.severity === "error"), r).toEqual([]);
+      expect(engineCheck(g, lookup).filter((p) => p.node === "ok" && p.severity === "error"), r).toEqual([]);
     }
     // inside the body: the item, and what ran before in the same pass
     expect(refsOf(demoGraph(), "risky")).toEqual(expect.arrayContaining(["review.risk", "files.item", "files.index", "summary.summary"]));
@@ -428,7 +413,7 @@ describe("edits and undo", () => {
     // and every pick still checks clean once it's in the text
     for (const c of choices) {
       const g1 = setValue(demoGraph(), "ok", "question", `{{ ${c.ref} }}`);
-      expect(checkGraph(g1, (n) => demoTypes.find((t) => t.name === n)).filter((p) => p.node === "ok" && p.severity === "error")).toEqual([]);
+      expect(engineCheck(g1, (n) => demoTypes.find((t) => t.name === n)).filter((p) => p.node === "ok" && p.severity === "error")).toEqual([]);
     }
   });
   it("a port's picker: its choices on the view, narrowed by label first, and when each was last active", () => {

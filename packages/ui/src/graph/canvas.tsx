@@ -2,10 +2,11 @@
 // Nodes are Focus cards with their ports, execution wires thick and ink, value wires thinner in the accent (graph.css).
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
-import { checkGraph, FLOW_NODE_TYPES, syncRefInputs, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
+import { FLOW_NODE_TYPES, syncRefInputs, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
 import { memo } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { stateClass } from "../model.ts";
+import { useGraphCheck, type CheckGraph } from "./check.ts";
 import { addNode, canConnect, commit, connect, moveNodes, redo, removeNode, removeWire, startHistory, undo, type End, type History, type Seen } from "./edit.ts";
 import { missingPlaces, type Room } from "./layout.ts";
 import { boxes, buildView, FX_ROOM, HEAD_CHROME, hasState, kindTag, moveView, NODE_W, STATE, TAG_PX, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
@@ -43,6 +44,10 @@ export interface GraphCanvasProps {
   onWhole?: (height: number | undefined) => void;
   /** Edit mode: what the workflow's last run gave (seenPaths), so a {{ ref can offer keys its types don't name. */
   seen?: Seen;
+  /** Edit mode: the engine's check of the graph (CheckGraph). Unset: no problems are shown. */
+  check?: CheckGraph;
+  /** Edit mode: each answer of `check`. */
+  onProblems?: (problems: GraphProblem[]) => void;
 }
 
 const EMPTY: View = { nodes: [], byId: new Map(), wires: [], bounds: { x: 0, y: 0, w: 0, h: 0 } };
@@ -156,7 +161,9 @@ export function GraphCanvas(p: GraphCanvasProps) {
   /** Edit mode's side panel is open: something that is still in the graph is selected. */
   const side = edit && (sel.node !== undefined || sel.wire !== undefined) && (sel.wire !== undefined ? still.wires.some((w) => w.index === sel.wire) : still.byId.has(sel.node!));
 
-  const problems = useMemo(() => (edit ? checkGraph(graph, lookup) : []), [graph, lookup, edit]);
+  const checked = useGraphCheck(graph, edit ? p.check : undefined);
+  const problems = checked.problems;
+  useEffect(() => p.onProblems?.(problems), [problems]);
   const { byNode, byWire } = useMemo(() => {
     const byNode = new Map<string, NodeProblems>();
     const byWire = new Map<string, GraphProblem["severity"]>();
@@ -822,8 +829,8 @@ export function GraphCanvas(p: GraphCanvasProps) {
           <button class="btn" disabled={!hist.future.length} onClick={() => setGraph(redo(histRef.current), {})} title="Redo (⇧⌘Z)">
             Redo
           </button>
-          <button class={`btn${errorCount ? " has-bad" : problems.length ? " has-warn" : ""}`} onClick={() => setPop(pop === "problems" ? null : "problems")} aria-expanded={pop === "problems"}>
-            {problems.length === 0 ? "No problems" : `${problems.length} problem${problems.length === 1 ? "" : "s"}`}
+          <button class={`btn${errorCount ? " has-bad" : problems.length || checked.failed ? " has-warn" : ""}`} onClick={() => setPop(pop === "problems" ? null : "problems")} aria-expanded={pop === "problems"}>
+            {problems.length ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : checked.failed ? "Can't check" : "No problems"}
           </button>
           {p.onSave && (
             <button class="btn primary" disabled={!dirty || saving === "saving"} onClick={() => void save()}>
@@ -871,7 +878,15 @@ export function GraphCanvas(p: GraphCanvasProps) {
       {edit && pop === "problems" && (
         <div class="gc-pop">
           <div class="items">
-            {problems.length === 0 && <div class="none">Nothing is wrong with this graph.</div>}
+            {checked.failed && (
+              <div class="none">
+                Can't check right now{problems.length ? ": these are from the last check" : ""}.{" "}
+                <button class="btn" onClick={checked.retry}>
+                  Retry
+                </button>
+              </div>
+            )}
+            {problems.length === 0 && !checked.failed && <div class="none">Nothing is wrong with this graph.</div>}
             {problems.map((pr, i) => (
               <button
                 key={i}

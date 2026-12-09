@@ -5,9 +5,8 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createContextKey, createContextValues, type ServiceImpl } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { LibraryService } from "@buffaflow/proto";
-import { ArchiveWorkflowResponseSchema, GetSettingsResponseSchema, GetWorkflowResponseSchema, GraphProblemSeverity, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema, SaveWorkflowResponseSchema } from "@buffaflow/proto";
+import { ArchiveWorkflowResponseSchema, CheckGraphResponseSchema, GetSettingsResponseSchema, GetWorkflowResponseSchema, ListAllNodeTypesResponseSchema, ListWorkflowsResponseSchema, SaveWorkflowResponseSchema } from "@buffaflow/proto";
 import type { RunIndexRow } from "../../core/src/contract.ts";
-import { checkGraph } from "../../core/src/check.ts";
 import { graphFromProto, graphToProto, nodeTypeToProto, runStatusToProto, timeToProto } from "../../core/src/wire.ts";
 import { nodeTypes, settings, type MockWorkflow } from "./library.ts";
 
@@ -68,9 +67,10 @@ export function mockLibrary(library: MockWorkflow[], newestRun: (workflow: strin
       // no name keeps the one it has
       if (w) Object.assign(w, { graph, updatedAt, ...(req.name ? { name: req.name } : {}) });
       else library.push({ id: req.id, ...(req.name ? { name: req.name } : {}), graph, updatedAt });
-      const problems = checkGraph(graph, (n) => nodeTypes.find((t) => t.name === n)).map((p) => ({ node: p.node ?? "", port: p.port ?? "", wire: p.wire ?? "", message: p.message, severity: p.severity === "error" ? GraphProblemSeverity.ERROR : GraphProblemSeverity.WARNING }));
-      return create(SaveWorkflowResponseSchema, { id: req.id, updatedAt: timeToProto(updatedAt), problems });
+      // The mock checks nothing: the engine does (`buffaflow dev` for a library that does).
+      return create(SaveWorkflowResponseSchema, { id: req.id, updatedAt: timeToProto(updatedAt), problems: [] });
     },
+    checkGraph: () => create(CheckGraphResponseSchema, { problems: [] }),
     getSettings: (_, ctx) => {
       const flags = gate(ctx.values.get(FLAGS), "fail-list");
       if (flags.has("empty")) return create(GetSettingsResponseSchema, { telemetry: {} });
