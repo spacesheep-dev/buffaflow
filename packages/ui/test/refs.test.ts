@@ -98,3 +98,15 @@ describe("syncRefInputs", () => {
     expect(refWires(g).length).toBe(1);
   });
 });
+
+describe("the {{ list's rows (James, ch_90837 [95039])", () => {
+  it("show only what's left to pick once the text reaches a dot", async () => {
+    const { refTail } = await import("../src/graph/edit.ts");
+    expect(refTail("moved.record.assignees", "moved.record.")).toBe(".assignees");
+    expect(refTail("moved.record.state", "moved.record.st")).toBe(".state");
+    expect(refTail("moved.record", "moved.")).toBe(".record");
+    // nothing typed past a dot yet, or a row from another node: the whole ref
+    expect(refTail("moved.record", "mov")).toBe("moved.record");
+    expect(refTail("find.record.title", "moved.record.")).toBe("find.record.title");
+  });
+});

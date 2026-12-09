@@ -4,7 +4,7 @@ import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type J
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
 import { NodeMark } from "./marks.tsx";
-import { ago, choicesFor, emptySays, insertRef, jsonSpot, knownValues, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, usesDefault, type RefChoice, type Seen } from "./edit.ts";
+import { ago, choicesFor, emptySays, insertRef, jsonSpot, knownValues, marked, matchChoices, matchRefs, refTail, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, usesDefault, type RefChoice, type Seen } from "./edit.ts";
 import { shortType, STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -87,6 +87,7 @@ function RefField({ id, value, placeholder, choices, picks, only, json, multi, c
     // (on the value and the labels on offer, not the list itself: a new list each render would put the text back as you type)
   }, [value, picks?.map((c) => `${c.value}\u0000${c.label}`).join("\u0001")]);
   const refs = open ? matchRefs(choices(), open.query) : [];
+  const tail = (ref: string) => refTail(ref, open?.query ?? "");
   const offers = !open && listing && picks?.length ? matchChoices(picks, text) : [];
   const count = refs.length || offers.length;
   const shown = count > 0;
@@ -216,9 +217,8 @@ function RefField({ id, value, placeholder, choices, picks, only, json, multi, c
             <li key={c.ref} {...row(n)} class={`${typeClass(c.type)}${n === on ? " on" : ""}`} title={c.seen ? `${c.from}: seen in the last run's output` : c.from}>
               <i />
               <span class="ref" key={open!.query}>
-                {hl(c.ref, open!.query)}
+                {hl(tail(c.ref), tail(open!.query))}
               </span>
-              {c.seen && <em class="seen">last run</em>}
               <em class="type">{c.type ?? ""}</em>
             </li>
           ))}
