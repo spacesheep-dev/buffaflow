@@ -46,6 +46,9 @@ describe("node types from protos", () => {
     );
     expect(portTitle(end("open", "in", "run").port)).toBe("run · runs next");
     expect(shortType("list<demo.v1.Ticket>")).toBe("list<Ticket>");
+    expect(shortType("string<collection>")).toBe("collection");
+    expect(shortType("list<string<field>>")).toBe("list<field>");
+    expect(shortType("string<spacesheep.dev/Collection>")).toBe("Collection");
   });
 
   it("a wire takes only the message its input says, and a proto's number is a number", () => {

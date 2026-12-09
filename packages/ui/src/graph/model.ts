@@ -325,8 +325,11 @@ export function moveView(view: View, to: Map<string, Point>): View {
   return { nodes, byId, wires, bounds: view.bounds };
 }
 
-/** A type as people read it: a proto message's package comes off ("acme.v1.Ticket" → "Ticket", "list<acme.v1.Ticket>" → "list<Ticket>"). */
-export const shortType = (type: string | undefined): string | undefined => type?.replace(/(?:\w+\.)+(?=\w)/g, "");
+/** A type as people read it: a proto message's package comes off ("acme.v1.Ticket" → "Ticket", "list<acme.v1.Ticket>" →
+ *  "list<Ticket>"), and a named string is its name ("string<collection>" → "collection", a resource's
+ *  "string<acme.dev/Ticket>" → "Ticket"; it still wires as a string). */
+export const shortType = (type: string | undefined): string | undefined =>
+  type?.replace(/\bstring<(?:[\w.-]+\/)?(\w+)>/g, "$1").replace(/(?:\w+\.)+(?=\w)/g, "");
 
 /** A port's hover text: `name · type`, then what it is, then a message's fields, `name · type · what it is` a line. */
 export function portTitle(q: Pick<VPort, "name" | "exec" | "type" | "description" | "fields">): string {
