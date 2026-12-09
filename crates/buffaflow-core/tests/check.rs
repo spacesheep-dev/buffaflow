@@ -32,6 +32,8 @@ fn typed() -> Value {
             { "name": "later", "type": "choice" },
             { "name": "session", "type": "session", "choices": [{ "value": "stripe", "label": "Stripe" }, { "value": "github", "label": "GitHub" }] },
         ], "outputs": [{ "name": "then", "execution": true }] },
+        // a value node whose own value is a setting, under a parent that stays a port
+        "v.column": { "kind": "value", "inputs": [{ "name": "board", "type": "string" }, { "name": "column", "type": "string", "required": true, "setting": true }], "outputs": [{ "name": "column", "type": "string" }] },
     })
 }
 fn check(graph: &Value) -> (Vec<GraphProblem>, Option<String>) {
@@ -129,4 +131,17 @@ fn every_flow_port_is_described() {
         .flat_map(|t| t.inputs.iter().chain(&t.outputs).filter(|p| p.description.as_deref().is_none_or(|d| d.is_empty() || d.chars().count() > 80)).map(move |p| format!("{}.{}", t.name, p.name)))
         .collect();
     assert!(missing.is_empty(), "no description of 80 characters or fewer: {missing:?}");
+}
+
+#[test]
+fn a_setting_takes_a_value_but_a_wire_into_it_is_refused() {
+    let at = |values: Value, more: Vec<Value>| g(vec![n("s", "c.src", json!({})), n("col", "v.column", values), n("c", "t.typed", json!({}))], [vec![w("ev.then", "s.run"), w("s.then", "c.run"), w("col.column", "c.to")], more].concat());
+    let errors = |graph: &Value| check(graph).0.into_iter().filter(|p| p.severity == "error").map(|p| (p.node.unwrap_or_default(), p.port.unwrap_or_default(), p.message)).collect::<Vec<_>>();
+    // set, with its parent set or wired: fine
+    assert_eq!(errors(&at(json!({ "column": "todo", "board": "b1" }), vec![])), vec![]);
+    assert_eq!(errors(&at(json!({ "column": "todo" }), vec![w("s.id", "col.board")])), vec![]);
+    // a graph saved before it was a setting, with a wire into it: the save says so, at that port; a run still compiles
+    let old = at(json!({}), vec![w("s.id", "col.column")]);
+    assert_eq!(errors(&old), vec![("col".into(), "column".into(), "col.column is a setting of the node, not a port: set its value instead of wiring s.id into it".into())]);
+    assert_eq!(check(&old).1, None);
 }

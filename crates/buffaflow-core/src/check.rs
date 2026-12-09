@@ -283,6 +283,10 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
             let message = match spec {
                 _ if !n.known => return,
                 Some(s) if s.execution => format!("{said} is a value, but {}.{to_port} starts the node: use an execution output", n.id),
+                // a setting takes a typed or picked value, never a wire (a graph saved before it became one)
+                Some(s) if s.setting => {
+                    return out.err(format!("{}.{to_port} is a setting of the node, not a port: set its value instead of wiring {said} into it", n.id), Some(n.id), Some(to_port), wire);
+                }
                 None if n.flow == Some(Flow::Join) => format!("{said} is a value, and a Join takes only execution wires"),
                 None if declares(&n.ty.inputs, false) => format!("{} has no input called {to_port}", n.id),
                 Some(s) if !types_fit(from_type, s.ty.as_deref()) => {

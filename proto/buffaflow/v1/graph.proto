@@ -168,6 +168,9 @@ message GraphPort {
   repeated PortChoice choices = 6;
   // A message-typed port's fields, from its proto (node.proto): what the editor opens it into.
   repeated GraphPort fields = 7;
+  // A data input that is the node's own setting, not a port: it takes a typed or picked value (the same choices)
+  // but no wire, so the editor draws no dot for it. A value node's own value is one (a Collection's collection).
+  bool setting = 8;
 }
 
 // One value a port's picker offers: a session, a machine.

@@ -39,6 +39,8 @@ export interface VPort {
   description?: string;
   /** A message's fields, from its proto (PortSpec.fields). */
   fields?: PortSpec[];
+  /** The node's own setting (PortSpec.setting): a picked or typed value, never a wire, so it has no dot. */
+  setting?: boolean;
 }
 
 export interface VNode {
@@ -59,6 +61,8 @@ export interface VNode {
   h: number;
   ins: VPort[];
   outs: VPort[];
+  /** Its settings: inputs that take a value but no wire, listed in the panel and never drawn on the canvas. */
+  settings: VPort[];
 }
 
 export interface VWire {
@@ -169,13 +173,14 @@ export function indexGraph(graph: Graph): GraphIndex {
 }
 
 /** The ports a node shows: its type's, the ones its wires and values use, and in edit mode the "+" ones. */
-export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean, ix: GraphIndex = indexGraph(graph)): { ins: VPort[]; outs: VPort[]; kind: NodeKind; known: boolean } {
+export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean, ix: GraphIndex = indexGraph(graph)): { ins: VPort[]; outs: VPort[]; settings: VPort[]; kind: NodeKind; known: boolean } {
   const flow = FLOW_PORTS[node.type];
   const info = flow ? undefined : lookup(node.type);
   const known = !!flow || (!!info && info.kind !== "flow");
   const kind: NodeKind = flow ? "flow" : known ? info!.kind : "action";
   const ins: VPort[] = [];
   const outs: VPort[] = [];
+  const settings: VPort[] = [];
   const port = (list: VPort[], side: "in" | "out", name: string, exec: boolean, spec?: PortSpec, add = false): VPort => {
     let p = list.find((x) => x.name === name && !x.add);
     if (!p || add) {
@@ -183,17 +188,20 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
       if (spec?.choices?.length) p.choices = spec.choices;
       if (spec?.description) p.description = spec.description;
       if (spec?.fields?.length) p.fields = spec.fields;
+      if (spec?.setting) p.setting = true;
       list.push(p);
     }
     return p;
   };
-  for (const i of (flow ?? (known ? info : undefined))?.inputs ?? []) port(ins, "in", i.name, !!i.execution, i);
+  // a setting takes a value, never a wire: it has no dot, so it isn't one of the ports
+  for (const i of (flow ?? (known ? info : undefined))?.inputs ?? []) port(i.setting && !i.execution ? settings : ins, "in", i.name, !!i.execution, i);
   if (flow?.kind === "router") for (const r of routePorts(node)) port(outs, "out", r, true);
   for (const o of (flow ?? (known ? info : undefined))?.outputs ?? []) port(outs, "out", o.name, !!o.execution, o);
   // every action goes on at "then"; shown unless the type lists its own ways out (an approval's yes and no)
   if (!flow && kind !== "value" && !outs.some((o) => o.exec)) port(outs, "out", "then", true);
   for (const name of Object.keys(node.values ?? {})) {
     if (flow && (name === "routes" || name === "mode" || name === "concurrency")) continue; // settings, not inputs
+    if (settings.some((p) => p.name === name)) continue;
     port(ins, "in", name, false);
   }
   for (const w of ix.from.get(node.id) ?? []) {
@@ -203,9 +211,10 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
     const src = ix.nodes.get(w.from.node);
     const exec = !!src && isExecutionOutput(src, FLOW_PORTS[src.type] ? undefined : lookup(src.type), w.from.port);
     const had = ins.find((x) => x.name === w.to.port && !x.add);
-    // a port the type lists keeps its kind; one only wires name is whatever its first wire is
+    // a port the type lists keeps its kind; one only wires name is whatever its first wire is. A wire into a setting
+    // (saved before it was one) still shows, at a dot of its own, so the check's problem on it can be seen and the wire removed.
     if (had) had.wired = true;
-    else port(ins, "in", w.to.port, exec).wired = true;
+    else port(ins, "in", w.to.port, exec, settings.find((x) => x.name === w.to.port && !exec)).wired = true;
   }
   if (edit) {
     if (flow?.anyIn) port(ins, "in", "+", true, undefined, true);
@@ -215,7 +224,7 @@ export function nodePorts(node: GraphNode, graph: Graph, lookup: TypeLookup, edi
     if (!flow && kind !== "event" && !lists(info?.inputs)) port(ins, "in", "+", false, undefined, true);
     if (!flow && !lists(info?.outputs)) port(outs, "out", "+", false, undefined, true);
   }
-  return { ins: order(ins), outs: order(outs), kind, known };
+  return { ins: order(ins), outs: order(outs), settings, kind, known };
 }
 
 /** Execution ports first, then values, then the "+" ones: stable otherwise. */
@@ -244,11 +253,11 @@ function place(n: VNode): void {
 
 /** A node's box and ports, at 0,0: what the layout needs before anything has a place. */
 export function nodeBox(node: GraphNode, graph: Graph, lookup: TypeLookup, edit: boolean, ix?: GraphIndex): VNode {
-  const { ins, outs, kind, known } = nodePorts(node, graph, lookup, edit, ix);
+  const { ins, outs, settings, kind, known } = nodePorts(node, graph, lookup, edit, ix);
   const info = known && kind !== "flow" ? lookup(node.type) : undefined;
   const v: VNode = {
     id: node.id, node, type: node.type, kind, flow: FLOW_PORTS[node.type]?.kind, known, effect: info?.effect, group: info?.group,
-    title: node.label || info?.title || typeTitle(node.type), x: 0, y: 0, w: NODE_W, h: 0, ins, outs,
+    title: node.label || info?.title || typeTitle(node.type), x: 0, y: 0, w: NODE_W, h: 0, ins, outs, settings,
   };
   place(v);
   return v;
@@ -266,7 +275,7 @@ function stateBox(graph: Graph): VNode {
     if (w?.to?.node === STATE && !ins.some((x) => x.name === w.to.port)) ins.push(p(w.to.port, "in", undefined));
     if (w?.from?.node === STATE && !outs.some((x) => x.name === w.from.port)) outs.push(p(w.from.port, "out", undefined));
   }
-  const v: VNode = { id: STATE, node: undefined, type: "state", kind: "state", flow: undefined, known: true, effect: undefined, group: undefined, title: "State", x: 0, y: 0, w: NODE_W, h: 0, ins, outs };
+  const v: VNode = { id: STATE, node: undefined, type: "state", kind: "state", flow: undefined, known: true, effect: undefined, group: undefined, title: "State", x: 0, y: 0, w: NODE_W, h: 0, ins, outs, settings: [] };
   place(v);
   return v;
 }

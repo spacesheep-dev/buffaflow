@@ -290,7 +290,8 @@
         "name": "board",
         "type": "string<demo.dev/Board>",
         "required": true,
-        "description": "A board of columns"
+        "description": "A board of columns",
+        "setting": true
       }
     ],
     "outputs": [
@@ -322,7 +323,8 @@
         "name": "column",
         "type": "string<demo.dev/Column>",
         "required": true,
-        "description": "One column of a board"
+        "description": "One column of a board",
+        "setting": true
       }
     ],
     "outputs": [
@@ -360,7 +362,8 @@
         "name": "card",
         "type": "string<demo.dev/Card>",
         "required": true,
-        "description": "A card in a column"
+        "description": "A card in a column",
+        "setting": true
       }
     ],
     "outputs": [

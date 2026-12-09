@@ -95,7 +95,7 @@ export interface End {
 
 /** A name for the port a "+" makes: a, b, c… not yet used on that side of the node. */
 export function freePort(node: VNode, side: "in" | "out"): string {
-  const used = new Set((side === "in" ? node.ins : node.outs).filter((p) => !p.add).map((p) => p.name));
+  const used = new Set((side === "in" ? [...node.ins, ...node.settings] : node.outs).filter((p) => !p.add).map((p) => p.name));
   if (node.node) for (const k of Object.keys(node.node.values ?? {})) used.add(k);
   for (let i = 0; ; i++) {
     const name = i < 26 ? String.fromCharCode(97 + i) : `p${i}`;
@@ -117,6 +117,7 @@ export function canConnect(view: View, graph: Graph, from: End, to: End): string
     if (reaches(view, to.node.id, from.node.id)) return "that would make a loop";
   } else {
     if (to.port.exec) return "a value can't start a node";
+    if (to.port.setting) return "a setting takes a value, not a wire";
     if (!typesFit(from.port.type, to.port.type)) return `${shortType(from.port.type)} doesn't fit ${shortType(to.port.type)}`;
     if (from.node.kind === "state" && to.node.kind === "state") return "state can't wire to state";
     if (to.node.kind === "state" && graph.wires.some((w) => w.to.node === STATE && w.to.port === to.port.name)) return "one wire sets a state field";

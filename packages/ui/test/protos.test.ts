@@ -90,7 +90,7 @@ describe("node types from protos", () => {
       [at("board", "out", "board"), at("move", "in", "board"), undefined],
       [at("ev", "out", "title"), at("move", "in", "card"), undefined],
       [at("column", "out", "column"), at("move", "in", "card"), "Column doesn't fit Card"],
-      [at("board", "out", "board"), at("column", "in", "column"), "Board doesn't fit Column"],
+      [at("board", "out", "board"), at("move", "in", "column"), "Board doesn't fit Column"],
     ];
     for (const [from, to, why] of cases) {
       expect(canConnect(v, g, from, to), `${from.port.name} -> ${to.port.name}`).toBe(why);
@@ -98,6 +98,40 @@ describe("node types from protos", () => {
       const mismatch = engineCheck(w, lookup).filter((p) => p.message.includes(" gives "));
       expect(mismatch.length > 0, `${from.port.name} -> ${to.port.name}`).toBe(why !== undefined);
     }
+  });
+});
+
+describe("a value node's own value is a setting", () => {
+  const g: Graph = {
+    version: "1",
+    nodes: [
+      { id: "ev", type: "t.started" },
+      { id: "board", type: "demo.v1.Board", values: { board: "b1" } },
+      { id: "column", type: "demo.v1.Column", values: { column: "todo" } },
+    ],
+    wires: [{ from: { node: "board", port: "board" }, to: { node: "column", port: "board" } }],
+  };
+  const viewOf = (graph: Graph) => buildView(graph, lookup, missingPlaces(graph, boxes(graph, lookup, true)), true);
+
+  it("has no dot: its parent stays a port to wire, and the panel lists it as a setting with its value", () => {
+    const col = viewOf(g).byId.get("column")!;
+    expect(col.ins.map((p) => p.name)).toEqual(["board"]);
+    expect(col.settings.map((p) => [p.name, shortType(p.type), p.required])).toEqual([["column", "Column", true]]);
+    expect(viewOf(g).byId.get("board")!.ins).toEqual([]);
+    expect(engineCheck(g, lookup).filter((p) => p.severity === "error")).toEqual([]);
+  });
+
+  it("takes no wire: the editor won't land one, and a graph saved with one is told so at that port", () => {
+    const v = viewOf(g);
+    const col = v.byId.get("column")!;
+    expect(canConnect(v, g, { node: v.byId.get("board")!, port: v.byId.get("board")!.outs[0]! }, { node: col, port: col.settings[0]! })).toBe("a setting takes a value, not a wire");
+    const old: Graph = { ...g, nodes: g.nodes.map((n) => (n.id === "column" ? { id: "column", type: "demo.v1.Column" } : n)), wires: [...g.wires, { from: { node: "board", port: "board" }, to: { node: "column", port: "column" } }] };
+    // its wire still shows, at a dot of its own, so it can be seen and taken off
+    const wired = viewOf(old).byId.get("column")!.ins.find((p) => p.name === "column")!;
+    expect([wired.wired, wired.setting]).toEqual([true, true]);
+    expect(engineCheck(old, lookup).filter((p) => p.severity === "error").map((p) => [p.node, p.port, p.message])).toEqual([
+      ["column", "column", "column.column is a setting of the node, not a port: set its value instead of wiring board.board into it"],
+    ]);
   });
 });
 

@@ -93,6 +93,11 @@ export interface PortSpec {
   choices?: PortChoice[];
   /** A message-typed port's fields, from its proto: what the editor opens it into. */
   fields?: PortSpec[];
+  /**
+   * The node's own setting, not a port: it takes a typed or picked value (the same `choices`) but never a wire, so the
+   * editor draws no dot for it and lists it first in the panel. A value node's own value is one (a Collection's collection).
+   */
+  setting?: boolean;
 }
 
 /** One value a port's picker offers. `at`: when it was last active, in ms; shown as "5 min ago". */

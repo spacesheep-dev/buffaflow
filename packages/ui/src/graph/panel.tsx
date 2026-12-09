@@ -364,7 +364,30 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
         </p>
       )}
       <Problems list={mine} />
-      {(inputs.length > 0 || freeInputs) && <h3 class="gc-ph">Inputs</h3>}
+      {(inputs.length > 0 || v.settings.length > 0 || freeInputs) && <h3 class="gc-ph">Inputs</h3>}
+      {v.settings.map((p) => (
+        // the node's own setting: a value to pick or type, never a wire, so it has no port mark
+        <label key={p.name} class="gc-io gc-set">
+          <span />
+          <b>
+            {p.name}
+            {p.required && <span class="req">*</span>}
+          </b>
+          <span class="gc-ty">{shortType(p.type) ?? "any"}</span>
+          <About p={p} />
+          <RefField
+            id={`ref-${node.id}-${p.name}`}
+            value={showValue(values[p.name], p.type)}
+            placeholder={p.required ? "needs a value" : "no value"}
+            choices={() => refChoices(view, node.id, seen)}
+            picks={choicesFor(p.choices, values)}
+            only={pickOnly(p.type, p.choices)}
+            json={p.type !== "string" && p.type !== "text"}
+            multi={isMulti(p.type) && !p.choices?.length}
+            commit={(t) => apply(setValue(graph, node.id, p.name, parseValue(t, p.type)))}
+          />
+        </label>
+      ))}
       {inputs.map((p) => {
         const from = sources(p);
         return (
@@ -400,7 +423,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
           onSubmit={(e) => {
             e.preventDefault();
             const name = newInput.trim();
-            if (!name || inputs.some((p) => p.name === name)) return;
+            if (!name || inputs.some((p) => p.name === name) || v.settings.some((p) => p.name === name)) return;
             apply(setValue(graph, node.id, name, ""));
             setNewInput("");
           }}
@@ -411,7 +434,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
           </button>
         </form>
       )}
-      {inputs.length > 0 && <span class="hint">Type {"{{"} to put in another node's output, or {"{{ input }}"} for one of this node's inputs.</span>}
+      {(inputs.length > 0 || v.settings.length > 0) && <span class="hint">Type {"{{"} to put in another node's output, or {"{{ input }}"} for one of this node's inputs.</span>}
       {outputs.length > 0 && <h3 class="gc-ph">Outputs</h3>}
       {outputs.map((p) => {
         const to = targets(p);

@@ -289,7 +289,8 @@ pub fn node_types_from(set: &Value) -> Vec<NodeTypeInfo> {
                 PortSpec { name: json_name(var), ty: Some(resource.map_or("string".into(), |r| Protos::resource_type(&r.ty))), required: true, description: said, ..Default::default() }
             };
             let mut inputs: Vec<PortSpec> = parents.iter().map(|var| port(var, p.resource_at(&r.up_to(var).pattern))).collect();
-            inputs.push(port(own, Some(r)));
+            // its own id is the node's setting (picked or typed, never wired); its parents stay ports, to wire
+            inputs.push(PortSpec { setting: true, ..port(own, Some(r)) });
             let output = PortSpec { required: false, ..port(own, Some(r)) };
             out.push(NodeTypeInfo {
                 name: message.trim_start_matches('.').into(),

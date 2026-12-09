@@ -459,6 +459,14 @@ export declare type GraphPort = Message<"buffaflow.v1.GraphPort"> & {
    * @generated from field: repeated buffaflow.v1.GraphPort fields = 7;
    */
   fields: GraphPort[];
+
+  /**
+   * A data input that is the node's own setting, not a port: it takes a typed or picked value (the same choices)
+   * but no wire, so the editor draws no dot for it. A value node's own value is one (a Collection's collection).
+   *
+   * @generated from field: bool setting = 8;
+   */
+  setting: boolean;
 };
 
 /**
