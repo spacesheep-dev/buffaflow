@@ -339,13 +339,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Write what the transaction decided. Err: the append failed (nothing written). Ok(Some): a later write failed.
-    fn commit(&mut self, ctx: &mut Ctx) -> Result<Option<Error>> {
-        if !ctx.asked.is_empty() || !ctx.probed.is_empty() {
-            return Err(Error::Parked);
-        }
-        self.write(ctx)
-    }
     /// Slots the caller got for a transaction and it didn't use go back; its time is no longer kept.
     fn drop_grants(&self, ctx: &mut Ctx) {
         let spare: Vec<String> = std::mem::take(&mut ctx.rt.grants).into_iter().flat_map(|(ty, left, _)| std::iter::repeat_n(ty, left as usize)).collect();
@@ -353,6 +346,7 @@ impl Engine {
         ctx.rt.gave_back(&spare);
         ctx.rt.now = None;
     }
+    /// Write what the transaction decided. Err: the append failed (nothing written). Ok(Some): a later write failed.
     fn write(&mut self, ctx: &mut Ctx) -> Result<Option<Error>> {
         self.drop_grants(ctx);
         if let Some(first) = ctx.out.first() {
@@ -456,7 +450,11 @@ impl Engine {
             self.advance(ctx)?;
             self.cap_journal(ctx)?;
         }
-        self.commit(ctx)
+        // Slots a limiter answers after the call were taken as given: nothing is written until `grant` confirms them.
+        if !ctx.asked.is_empty() || !ctx.probed.is_empty() {
+            return Err(Error::Parked);
+        }
+        self.write(ctx)
     }
 
     /// One transaction: the state, `f` (which emits entries), the walk, one append.
@@ -1697,20 +1695,7 @@ impl Engine {
             steps.push(v);
         }
         let not_run = st.plan.nodes.iter().enumerate().filter(|(i, _)| !seen.contains(i));
-        steps.extend(not_run.map(|(_, p)| StepView {
-            step: p.id.clone(),
-            node: p.id.clone(),
-            status: "not_run".into(),
-            attempts: 0,
-            started_at: None,
-            ended_at: None,
-            first_seq: None,
-            last_seq: None,
-            waiting_on: None,
-            deadline: None,
-            error: None,
-            items: None,
-        }));
+        steps.extend(not_run.map(|(_, p)| StepView { step: p.id.clone(), node: p.id.clone(), status: "not_run".into(), ..Default::default() }));
         let input = if is_blob_ref(&st.input) { (*self.get_json(&blob_ref(&st.input))?).clone() } else { st.input.clone() };
         Ok(RunView {
             index: self.d.store.get_index(run)?.unwrap_or_else(|| st.index_row()),

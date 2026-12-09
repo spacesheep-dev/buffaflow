@@ -434,7 +434,7 @@ pub struct Started {
     pub existing: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StepView {
     pub step: String,
     pub node: String,
