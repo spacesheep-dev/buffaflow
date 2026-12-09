@@ -75,6 +75,7 @@ export function engineOverConnect(base: string): EngineCalls {
 function watch(base: string, run: string, after: number, onEntry: (e: JournalEntry) => void, onState: (live: boolean) => void): () => void {
   let last = after;
   let delay = 1000;
+  let ended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = new AbortController();
   // Live once the server has answered the call: a quiet run sends its first message only after 15 s.
@@ -86,6 +87,7 @@ function watch(base: string, run: string, after: number, onEntry: (e: JournalEnt
         const e = journalEntryFromProto(m.entry);
         if (e.seq <= last) continue;
         last = e.seq;
+        ended = e.type === "run_ended";
         delay = 1000;
         onEntry(e);
       }
@@ -93,7 +95,9 @@ function watch(base: string, run: string, after: number, onEntry: (e: JournalEnt
       // dropped, offline, or refused: asked again below, as EventSource did
     }
     if (stop.signal.aborted) return;
-    onState(false);
+    // A run that ended closes its stream: not "down" (PROJ-110). It's still asked, slowly, in case a retry starts it.
+    if (ended) delay = 30_000;
+    else onState(false);
     timer = setTimeout(() => void follow(), delay);
     delay = Math.min(delay * 2, 30_000);
   };
