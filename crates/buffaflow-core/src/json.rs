@@ -33,9 +33,6 @@ impl Number {
     pub fn is_i64(&self) -> bool {
         self.as_i64().is_some()
     }
-    pub fn is_f64(&self) -> bool {
-        self.0.fract() != 0.0
-    }
 }
 macro_rules! number_from {
     ($($t:ty)*) => {$(
@@ -136,9 +133,6 @@ impl Value {
     }
     pub fn is_i64(&self) -> bool {
         self.as_i64().is_some()
-    }
-    pub fn as_null(&self) -> Option<()> {
-        self.is_null().then_some(())
     }
     pub fn as_bool(&self) -> Option<bool> {
         match self {
@@ -287,11 +281,6 @@ impl PartialEq<&str> for Value {
         self.as_str() == Some(*other)
     }
 }
-impl PartialEq<String> for Value {
-    fn eq(&self, other: &String) -> bool {
-        self.as_str() == Some(other.as_str())
-    }
-}
 impl PartialEq<bool> for Value {
     fn eq(&self, other: &bool) -> bool {
         self.as_bool() == Some(*other)
@@ -312,11 +301,6 @@ impl From<String> for Value {
         Value::String(s)
     }
 }
-impl From<&String> for Value {
-    fn from(s: &String) -> Value {
-        Value::String(s.clone())
-    }
-}
 impl From<Map> for Value {
     fn from(o: Map) -> Value {
         Value::Object(o)
@@ -325,11 +309,6 @@ impl From<Map> for Value {
 impl<T: Into<Value>> From<Vec<T>> for Value {
     fn from(list: Vec<T>) -> Value {
         Value::Array(list.into_iter().map(Into::into).collect())
-    }
-}
-impl<T: Into<Value>> From<Option<T>> for Value {
-    fn from(v: Option<T>) -> Value {
-        v.map_or(Value::Null, Into::into)
     }
 }
 impl<T: Into<Value>> FromIterator<T> for Value {
@@ -369,9 +348,6 @@ fn hash(key: &str) -> usize {
 impl Map {
     pub fn new() -> Map {
         Map::default()
-    }
-    pub fn with_capacity(n: usize) -> Map {
-        Map { entries: Vec::with_capacity(n), table: None }
     }
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -482,19 +458,8 @@ impl Map {
         self.index();
         Some(value)
     }
-    pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut Value) -> bool) {
-        self.entries.retain_mut(|e| keep(&e.0, &mut e.1));
-        self.index();
-    }
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.table = None;
-    }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&String, &Value)> + ExactSizeIterator + Clone {
         self.entries.iter().map(|e| (&e.0, &e.1))
-    }
-    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = (&String, &mut Value)> + ExactSizeIterator {
-        self.entries.iter_mut().map(|e| (&e.0, &mut e.1))
     }
     pub fn keys(&self) -> impl DoubleEndedIterator<Item = &String> + ExactSizeIterator + Clone {
         self.entries.iter().map(|e| &e.0)
@@ -515,12 +480,6 @@ impl PartialEq for Map {
 impl fmt::Debug for Map {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
-    }
-}
-impl std::ops::Index<&str> for Map {
-    type Output = Value;
-    fn index(&self, key: &str) -> &Value {
-        self.get(key).unwrap_or(&NULL)
     }
 }
 impl IntoIterator for Map {
@@ -558,9 +517,6 @@ impl FromIterator<(String, Value)> for Map {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Error(pub String);
 impl Error {
-    pub fn custom(message: impl fmt::Display) -> Error {
-        Error(message.to_string())
-    }
     pub fn missing(field: &str) -> Error {
         Error(format!("missing field `{field}`"))
     }
@@ -658,13 +614,6 @@ impl<'a> Reader<'a> {
                 self.fail("trailing characters")
             }
         }
-    }
-    /// Where the reader is, to come back to with `rewind`.
-    pub fn mark(&self) -> usize {
-        self.at
-    }
-    pub fn rewind(&mut self, mark: usize) {
-        self.at = mark;
     }
 
     /// A string: borrowed from the text when it has no escapes.
@@ -1190,14 +1139,6 @@ impl FromJson for String {
         }
     }
 }
-impl ToJson for Cow<'_, str> {
-    fn to_value(&self) -> Value {
-        Value::String(self.to_string())
-    }
-    fn write_json(&self, out: &mut Vec<u8>) {
-        write_str(self, out)
-    }
-}
 impl<T: ToJson + ?Sized> ToJson for &T {
     fn to_value(&self) -> Value {
         (**self).to_value()
@@ -1217,14 +1158,6 @@ impl<T: ToJson + ?Sized> ToJson for Rc<T> {
 impl<T: FromJson> FromJson for Rc<T> {
     fn from_value(v: Value) -> Result<Rc<T>> {
         T::from_value(v).map(Rc::new)
-    }
-}
-impl<T: ToJson + ?Sized> ToJson for Box<T> {
-    fn to_value(&self) -> Value {
-        (**self).to_value()
-    }
-    fn write_json(&self, out: &mut Vec<u8>) {
-        (**self).write_json(out)
     }
 }
 /// None is null.
@@ -1264,14 +1197,6 @@ impl<T: ToJson> ToJson for [T] {
     }
 }
 impl<T: ToJson> ToJson for Vec<T> {
-    fn to_value(&self) -> Value {
-        self.as_slice().to_value()
-    }
-    fn write_json(&self, out: &mut Vec<u8>) {
-        self.as_slice().write_json(out)
-    }
-}
-impl<T: ToJson, const N: usize> ToJson for [T; N] {
     fn to_value(&self) -> Value {
         self.as_slice().to_value()
     }
