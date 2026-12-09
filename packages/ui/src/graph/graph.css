@@ -72,9 +72,11 @@
 .gn.bad{--edge:var(--bad)}
 /* picked: Spacesheep's "selected" purple, a ring on the shape and a soft halo past it, so it never reads as a second
    border (a hexagon draws its own, .gn-hex .ring) */
-.gn.sel{--halo:0 0 0 10px color-mix(in srgb,var(--brand-accent) 20%,transparent);outline:3px solid var(--brand-accent);outline-offset:3px;box-shadow:var(--halo)}
+/* selected: its own edge (and shadow) turns the accent, with a soft ring flush against it; a warning's colour wins */
+.gn.sel:not(.warn,.bad){--edge:var(--brand-accent)}
+.gn.sel{--halo:0 0 0 4px color-mix(in srgb,var(--brand-accent) 25%,transparent);box-shadow:var(--halo)}
 .gn.sel:is(.k-event,.k-action){box-shadow:4px 4px 0 var(--edge),var(--halo)}
-.gn.k-flow.sel{outline:0;box-shadow:none}
+.gn.k-flow.sel{box-shadow:none}
 .gn-b{position:absolute;top:-10px;right:-10px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:10.5px;font-weight:700;line-height:18px;text-align:center;background:var(--bad);color:var(--brand-surface);border:1.5px solid var(--brand-ink)}
 .gn-b.w{background:var(--wait)}
 
