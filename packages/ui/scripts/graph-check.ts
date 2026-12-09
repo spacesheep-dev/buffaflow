@@ -7,7 +7,10 @@ import { create, toJson } from "@bufbuild/protobuf";
 import { graphToProto, nodeTypeToProto, type Graph, type NodeTypeInfo } from "@buffaflow/core";
 import { GetWorkflowResponseSchema, ListAllNodeTypesResponseSchema } from "@buffaflow/proto";
 import type { Page } from "playwright-core";
+import { CHECK_AFTER_MS } from "../src/graph/check.ts";
 import { demoGraph, demoTypes } from "../src/graph/fixtures.ts";
+import { typeLookup } from "../src/graph/model.ts";
+import { engineCheck } from "../test/engine-check.ts";
 import { OUT, startPage } from "./graph-page.ts";
 
 const out = process.argv[2] ?? OUT;
@@ -21,7 +24,14 @@ function check(name: string, ok: boolean, detail = ""): void {
 }
 const MOD = "Meta";
 
+/** Pages that have `geCheck` already: a page is opened more than once, and a name can be given only once. */
+const checked = new WeakSet<Page>();
+/** The page has no engine, so a local graph's problems are asked here: the Rust core as wasm (`pnpm wasm` first), as the app asks CheckGraph. */
 async function open(page: Page, query: string): Promise<void> {
+  if (!checked.has(page)) {
+    checked.add(page);
+    await page.exposeFunction("geCheck", (graph: Graph, types: NodeTypeInfo[]) => engineCheck(graph, typeLookup(types)));
+  }
   await page.goto(`${base}?${query}`);
   await page.waitForSelector(".gc .gn");
   await page.waitForTimeout(200);
@@ -34,11 +44,14 @@ async function engineAt(page: Page, graph: Graph, types: NodeTypeInfo[], other: 
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "*" } });
     if (call === "ListAllNodeTypes") return json(toJson(ListAllNodeTypesResponseSchema, create(ListAllNodeTypesResponseSchema, { types: types.map(nodeTypeToProto) })));
+    if (call === "CheckGraph") return json({});
     if (call === "GetWorkflow") return json(toJson(GetWorkflowResponseSchema, create(GetWorkflowResponseSchema, { id: "notes", graph: graphToProto(graph) })));
     const answer = other(call, req.postDataJSON());
     return json(answer.body, answer.status);
   });
 }
+/** The check is asked 300 ms after a change (CHECK_AFTER_MS): long enough for that and its answer. */
+const asked = (page: Page) => page.waitForTimeout(CHECK_AFTER_MS + 200);
 const count = (page: Page, sel: string) => page.locator(sel).count();
 const tf = (page: Page) => page.evaluate(() => (document.querySelector(".gc-world") as HTMLElement).style.transform);
 const pin = async (page: Page, node: string, port: string) => {
@@ -270,7 +283,8 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await open(page, "graph=demo&mode=edit&theme=light");
-  check("edit: problems show at once", /^1 problem$/.test(await problemsText(page)), await problemsText(page));
+  await asked(page);
+  check("edit: problems show once the check answers", /^1 problem$/.test(await problemsText(page)), await problemsText(page));
   check("edit: the node with a problem carries a badge", (await page.locator('.gn[data-node="owner"] .gn-b').innerText()) === "1");
 
   // add a node from the list
@@ -281,6 +295,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.locator(".gc-pop button.it").click();
   check("add: the node is in the graph, selected, with its panel", (await count(page, '.gn[data-node="join"].sel')) === 1 && (await count(page, ".gc-side")) === 1);
   check("add: it has a place", !!(await graphNow(page))!.nodes.find((n) => n.id === "join")?.at);
+  await asked(page);
   check("add: a node nothing reaches is a warning on it", /^2 problems$/.test(await problemsText(page)) && (await count(page, '.gn[data-node="join"].warn')) === 1);
 
   // drag wires
@@ -288,6 +303,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await dragWire(page, await pin(page, "post", "out|then"), await pin(page, "join", "in|+add"));
   let g = (await graphNow(page))!;
   check("wire: dragging an execution output onto a Join's + adds a wire to a new port", g.wires.length === before + 1 && JSON.stringify(g.wires.at(-1)) === '{"from":{"node":"post","port":"then"},"to":{"node":"join","port":"a"}}', JSON.stringify(g.wires.at(-1)));
+  await asked(page);
   check("wire: the warning on the Join is gone", /^1 problem$/.test(await problemsText(page)));
   await dragWire(page, await pin(page, "summary", "out|summary"), await pin(page, "post", "in|run"));
   check("wire: a value dropped on an execution input doesn't land", (await graphNow(page))!.wires.length === before + 1);
@@ -310,6 +326,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await page.mouse.up();
   await page.waitForTimeout(60);
   g = (await graphNow(page))!;
+  await asked(page);
   check("wire: dropped there, the value wire is added and 'nothing reads owner' is gone", g.wires.some((w) => w.from.node === "owner" && w.to.node === "ok" && w.to.port === "who") && (await problemsText(page)) === "No problems", await problemsText(page));
 
   // the side panel: settings and input values, and problems on the port
@@ -321,19 +338,23 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   await channel.fill("");
   await channel.blur();
   await page.waitForTimeout(60);
+  await asked(page);
   check("panel: clearing a required input is a problem on the node and on its port", (await count(page, '.gn[data-node="flag"].warn .gp.warnp[data-port="in|channel"]')) === 1 && /needs a value or a wire for channel/.test(await page.locator(".gc-side .probs").innerText()));
   await channel.fill("#alerts");
   await channel.blur();
   await page.waitForTimeout(60);
+  await asked(page);
   check("panel: typing it back clears the problem and is in the graph", (await count(page, '.gn[data-node="flag"].warn')) === 0 && (await graphNow(page))!.nodes.find((n) => n.id === "flag")!.values!.channel === "#alerts");
   const timeout = page.locator(".gc-side label", { hasText: "Timeout" }).locator("input");
   await timeout.fill("soon");
   await timeout.blur();
   await page.waitForTimeout(60);
+  await asked(page);
   check("panel: a bad timeout is an error on the node", (await count(page, '.gn[data-node="flag"].bad')) === 1 && /bad timeout/.test(await page.locator(".gc-side .probs").innerText()));
   await page.locator(".gc").focus();
   await page.keyboard.press(`${MOD}+z`);
   await page.waitForTimeout(60);
+  await asked(page);
   check("undo: ⌘Z takes the bad timeout back", (await count(page, '.gn[data-node="flag"].bad')) === 0 && (await graphNow(page))!.nodes.find((n) => n.id === "flag")!.timeout === undefined);
   await page.locator('.gn[data-node="risky"] .gn-h').click();
   await page.locator(".gc-side .btn", { hasText: "Add route" }).click();
@@ -385,6 +406,7 @@ const problemsText = (page: Page) => page.locator(".gc-bar .btn", { hasText: /pr
   check("wire: a click selects it and opens its panel", (await count(page, "path.gw.sel")) === 1 && /merged\.then → summary\.run/.test(await page.locator(".gc-side").innerText().catch(() => "")), JSON.stringify(mid));
   await page.keyboard.press("Backspace");
   await page.waitForTimeout(60);
+  await asked(page);
   check("wire: Delete removes it, and what it started is now unreached", !(await graphNow(page))!.wires.some((w) => w.from.node === "merged" && w.from.port === "then") && /problems/.test(await problemsText(page)));
   await page.keyboard.press(`${MOD}+z`);
 

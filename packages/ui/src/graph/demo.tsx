@@ -44,6 +44,8 @@ declare global {
   interface Window {
     /** What the page last saved or changed, for the smoke test. */
     geDemo: { graph?: Graph; saved: Graph[]; changes: number };
+    /** The engine's check, when whoever opened the page gives one (scripts/graph-check.ts does, from the wasm module): the page itself has no engine. */
+    geCheck?: (graph: Graph, types: NodeTypeInfo[]) => Promise<GraphProblem[]>;
   }
 }
 window.geDemo = { saved: [], changes: 0 };
@@ -61,6 +63,8 @@ function Demo() {
       .catch((e: Error) => setError(e.message));
   }, []);
   const save = lib && workflow ? async (g: Graph) => (await lib.saveWorkflow(workflow, g)).problems : async (g: Graph): Promise<GraphProblem[]> => (window.geDemo.saved.push(g), []);
+  // An engine's own check when the page has one behind it; a local graph is checked only if the opener gave `geCheck`.
+  const check = lib ? (g: Graph) => lib.checkGraph(g) : window.geCheck && data ? (g: Graph) => window.geCheck!(g, data.types) : undefined;
   return (
     <div class={`ge${phone ? " phone" : ""}`} data-theme={theme} style={{ gridTemplateRows: "48px 1fr" }}>
       <div class="top">
@@ -88,6 +92,7 @@ function Demo() {
             mode={mode}
             states={mode === "run" ? data.states : undefined}
             seen={data.seen}
+            check={check}
             onWhole={(h) => (document.documentElement.dataset.whole = h === undefined ? "" : String(h))}
             selected={sel}
             onSelect={setSel}
