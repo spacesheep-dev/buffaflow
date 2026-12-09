@@ -119,9 +119,10 @@ export interface ListFilter {
 
 const needsLook = (r: RunIndexRow) => r.status === "failed" || r.status === "waiting";
 
-/** The ones that need you (failed or waiting) first, then newest first: the list's order. */
+/** Newest first: the list's order. The Needs you and Failed chips pick those out; sorting them first hid today's runs
+ *  below a day of old failures (James, ch_90837 [94842]). */
 export function sortRuns(rows: RunIndexRow[]): RunIndexRow[] {
-  return [...rows].sort((a, b) => Number(needsLook(b)) - Number(needsLook(a)) || b.startedAt - a.startedAt);
+  return [...rows].sort((a, b) => b.startedAt - a.startedAt);
 }
 
 /** A workflow's name by its id, from the library's list: only those with a name of their own. */

@@ -65,14 +65,9 @@ describe("the engine's words", () => {
 
 describe("the runs list", () => {
   const rows: RunIndexRow[] = runs.map((r) => deriveView(r).index);
-  it("puts the runs that need you (failed, waiting) first, then newest first", () => {
+  it("lists newest first, whatever their status", () => {
     const sorted = sortRuns(rows);
-    const needs = (r: (typeof rows)[number]) => r.status === "failed" || r.status === "waiting";
-    const firstNotFailed = sorted.findIndex((r) => !needs(r));
-    expect(sorted.slice(0, firstNotFailed).every(needs)).toBe(true);
-    expect(sorted.slice(firstNotFailed).some(needs)).toBe(false);
-    const rest = sorted.slice(firstNotFailed);
-    expect(rest.every((r, i) => i === 0 || rest[i - 1]!.startedAt >= r.startedAt)).toBe(true);
+    expect(sorted.every((r, i) => i === 0 || sorted[i - 1]!.startedAt >= r.startedAt)).toBe(true);
   });
   it("filters by chip, workflow and search, and counts what each chip would show", () => {
     const look = filterRuns(rows, { chip: "look", workflow: "", query: "" });
