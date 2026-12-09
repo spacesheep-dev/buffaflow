@@ -466,10 +466,7 @@ describe("hasLibrary", () => {
     answer(501, { code: "unimplemented", message: "buffaflow.v1.LibraryService is not implemented" });
     expect(await new Client("http://e").hasLibrary()).toBe(false);
   });
-  it("is true when it lists workflows (the dev server)", async () => {
-    answer(200, { workflows: [] });
-    expect(await new Client("http://e").hasLibrary()).toBe(true);
-  });
+  // True against the dev server: real-engine.test.ts asks it of `buffaflow dev` before anything else.
   it("throws on any other failure, so the last answer stands", async () => {
     answer(500, { code: "internal", message: "internal error" });
     await expect(new Client("http://e").hasLibrary()).rejects.toThrow();
