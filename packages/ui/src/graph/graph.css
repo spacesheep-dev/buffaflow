@@ -93,8 +93,9 @@
 .gp.in span small{right:0} .gp.out span small{left:0}
 .gp:hover{z-index:6} .gp:hover span small{display:block}
 .gp:is(.add,.data:not(.wired)){visibility:hidden}
-.gn:is(:hover,.sel) .gp,.gp:is(.badp,.warnp),.gc.linking .gp:is(.can,.src){visibility:visible}
-.gn:is(:hover,.sel) .gp.wired span,.gp:hover span,.gc.linking .gp:is(.can,.snap) span{opacity:1}
+/* hover or selection: an input that is optional and unwired stays hidden (the sidebar has it; a drag still shows it) */
+.gn:is(:hover,.sel) .gp:not(.in.data:not(.wired,.req)),.gp:is(.badp,.warnp),.gc.linking .gp:is(.can,.src){visibility:visible}
+.gn:is(:hover,.sel) .gp span,.gp:hover span,.gc.linking .gp:is(.can,.snap) span{opacity:1}
 .gc.linking .gp:not(.can,.snap) span{opacity:0}
 .gn:is(:hover,.sel) .gp.data.wired .pin{background:var(--bf-data)}
 .gp.add .pin{opacity:.55}
