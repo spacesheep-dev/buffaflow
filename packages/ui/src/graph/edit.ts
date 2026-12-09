@@ -428,9 +428,82 @@ export function ago(at: number, now: number): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
-/** The choices on offer now: those with no `for`, and those whose `for` input holds its value. */
+/** A port's name for a pattern variable, as Connect's JSON names a field (contract.rs json_name): "pull_request" → "pullRequest". */
+const jsonName = (v: string) => v.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+
+/**
+ * The full name a resource's value node makes from its values, as the engine does (contract.rs Resource.name_from): its
+ * own (an id, or already its full name) under its parents (each an id or a full name). Undefined: one is missing.
+ */
+export function resourceName(pattern: string, values: Record<string, Json>): string | undefined {
+  const parts = pattern.split("/");
+  const varOf = (p: string) => (p.startsWith("{") && p.endsWith("}") ? p.slice(1, -1) : undefined);
+  const vars = parts.map(varOf).filter((v): v is string => !!v);
+  const parse = (upTo: number, name: string): Map<string, string> | undefined => {
+    const want = parts.slice(0, upTo), got = name.split("/");
+    if (want.length !== got.length) return undefined;
+    const out = new Map<string, string>();
+    for (const [i, p] of want.entries()) {
+      const v = varOf(p);
+      if (v && got[i]) out.set(v, got[i]!);
+      else if (v || p !== got[i]) return undefined;
+    }
+    return out;
+  };
+  const text = (v: string) => (typeof values[jsonName(v)] === "string" && (values[jsonName(v)] as string).trim()) || undefined;
+  const own = vars.at(-1);
+  const given = own && text(own);
+  if (!own || !given) return undefined;
+  if (parse(parts.length, given)) return given;
+  const known = new Map<string, string>();
+  for (const v of vars.slice(0, -1)) {
+    const t = text(v);
+    if (!t) continue;
+    const all = parse(parts.indexOf(`{${v}}`) + 1, t);
+    if (all) for (const [k, x] of all) known.set(k, x);
+    else known.set(v, t);
+  }
+  known.set(own, given);
+  const filled = parts.map((p) => {
+    const v = varOf(p);
+    const x = v ? known.get(v) : p;
+    return x && !(v && x.includes("/")) ? x : undefined;
+  });
+  return filled.every((x) => x !== undefined) ? filled.join("/") : undefined;
+}
+
+/**
+ * A node's values as its pickers know them, each wired input read through its wire when the editor can know what the
+ * wire will carry: a resource's value node gives its full name, made from its pattern and its own values (a Column
+ * under a wired Board, in turn), and a value node's own setting gives its value (a Space node's space). So a Collection
+ * whose space is wired from a Space node offers that space's collections. A wire from anything else is known only when
+ * the run fills it in, so that input has no value here.
+ */
+export function knownValues(graph: Graph, id: string, lookup: (type: string) => NodeTypeInfo | undefined, seen: Set<string> = new Set()): Record<string, Json> {
+  const node = graph.nodes.find((n) => n.id === id);
+  const out: Record<string, Json> = { ...(node?.values ?? {}) };
+  if (seen.has(id)) return out;
+  seen.add(id);
+  for (const w of graph.wires) {
+    if (w?.to?.node !== id || typeof w.to.port !== "string") continue;
+    const src = graph.nodes.find((n) => n.id === w.from?.node);
+    const type = src && src.id !== id ? lookup(src.type) : undefined;
+    let v: Json | undefined;
+    if (type?.kind === "value" && type.resource && type.outputs.some((o) => o.name === w.from.port && !o.execution)) v = resourceName(type.resource.pattern, knownValues(graph, src!.id, lookup, new Set(seen)));
+    else if (type?.kind === "value" && type.inputs.some((p) => p.setting && !p.execution && p.name === w.from.port)) v = src!.values?.[w.from.port];
+    if (typeof v === "string" && v.trim() && !v.includes("{{")) out[w.to.port] = v.trim();
+    else delete out[w.to.port];
+  }
+  return out;
+}
+
+/**
+ * The choices on offer now: those with no `for`, and those whose `for` input holds its value. A value that is an id
+ * where the choice names a full name ("b1" for "boards/b1") holds it too: a resource's input takes either.
+ */
 export function choicesFor(choices: PortChoice[] | undefined, values: Record<string, Json> | undefined): PortChoice[] {
-  return (choices ?? []).filter((c) => !c.for || values?.[c.for.port] === c.for.value);
+  const holds = (v: Json | undefined, want: string) => v === want || (typeof v === "string" && !!v && !v.includes("/") && want.endsWith(`/${v}`));
+  return (choices ?? []).filter((c) => !c.for || holds(values?.[c.for.port], c.for.value));
 }
 
 const PLAIN = new Set(["", "string", "number", "boolean", "list", "object", "json", "any"]);

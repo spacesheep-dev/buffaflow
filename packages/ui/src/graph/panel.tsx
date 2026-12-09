@@ -4,7 +4,7 @@ import { FLOW_PORTS, type Graph, type GraphProblem, type GraphStateField, type J
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { EffectMark, effectSays } from "./effect.tsx";
 import { NodeMark } from "./marks.tsx";
-import { ago, choicesFor, insertRef, jsonSpot, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
+import { ago, choicesFor, insertRef, jsonSpot, knownValues, marked, matchChoices, matchRefs, openRef, pickOnly, parseValue, patchNode, patchWire, refChoices, removeNode, removeWire, renameNode, setValue, showValue, type RefChoice, type Seen } from "./edit.ts";
 import { shortType, STATE, typeClass, typeTitle, type TypeLookup, type View, type VNode, type VPort } from "./model.ts";
 
 export interface Selected {
@@ -331,6 +331,8 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
   const info = lookup(node.type);
   const mine = problems.filter((p) => p.node === node.id);
   const values = node.values ?? {};
+  // what a picker's `for` reads: an input wired from a Space node holds that node's space
+  const known = knownValues(graph, node.id, lookup);
   // A ref input ({{ node.port }} in a text) is drawn on the node, but here it's the text that says it.
   const refNames = new Set((node.refInputs ?? []).map((r) => r.name));
   const inputs = v.ins.filter((p) => !p.exec && !p.add && !refNames.has(p.name));
@@ -380,7 +382,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
             value={showValue(values[p.name], p.type)}
             placeholder={p.required ? "needs a value" : "no value"}
             choices={() => refChoices(view, node.id, seen)}
-            picks={choicesFor(p.choices, values)}
+            picks={choicesFor(p.choices, known)}
             only={pickOnly(p.type, p.choices)}
             json={p.type !== "string" && p.type !== "text"}
             multi={isMulti(p.type) && !p.choices?.length}
@@ -407,7 +409,7 @@ function NodePanel({ graph, v, view, lookup, problems, seen, apply, close }: { g
                 value={showValue(values[p.name], p.type)}
                 placeholder={p.required ? "needs a value or a wire" : "no value"}
                 choices={() => refChoices(view, node.id, seen)}
-                picks={choicesFor(p.choices, values)}
+                picks={choicesFor(p.choices, known)}
                 only={pickOnly(p.type, p.choices)}
                 json={p.type !== "string" && p.type !== "text"}
                 multi={isMulti(p.type) && !p.choices?.length}
