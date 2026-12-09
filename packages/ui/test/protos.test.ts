@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Graph, NodeTypeInfo } from "@buffaflow/core";
 import { canConnect, type End } from "../src/graph/edit.ts";
 import { missingPlaces } from "../src/graph/layout.ts";
-import { boxes, buildView, portTitle, shortType, typeLookup, type View } from "../src/graph/model.ts";
+import { boxes, buildView, pillText, portTitle, shortType, typeLookup, type View } from "../src/graph/model.ts";
 import { engineCheck, engineNodeTypesFrom } from "./engine-check.ts";
 
 const dir = new URL("../../../crates/buffaflow-core/tests/protos/", import.meta.url);
@@ -98,5 +98,15 @@ describe("node types from protos", () => {
       const mismatch = engineCheck(w, lookup).filter((p) => p.message.includes(" gives "));
       expect(mismatch.length > 0, `${from.port.name} -> ${to.port.name}`).toBe(why !== undefined);
     }
+  });
+});
+
+describe("a data pill's words", () => {
+  const pill = (title: string, name: string) => pillText({ title, outs: [{ name, exec: false, add: false }] as never });
+  it("says its one output only when that says more than its name", () => {
+    expect(pill("Format", "text")).toBe("Format · text");
+    expect(pill("Collection", "collection")).toBe("Collection");
+    expect(pill("Board", "boardId")).toBe("Board");
+    expect(pill("Pull request", "pull_request")).toBe("Pull request");
   });
 });

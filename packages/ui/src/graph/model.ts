@@ -126,10 +126,12 @@ export const FX_ROOM = 13 + 8;
 export const TITLE_PX = 14;
 export const PILL_PX = 12;
 
-/** What a data pill says: its name, and its one output when it has one ("Format · text", "State · last_notes"). */
+/** What a data pill says: its name, and its one output when it has one and says more ("Format · text", "State · last_notes").
+ *  A value node whose output only repeats its name ("Collection" giving `collection`, a resource's `boardId`) says its name. */
+const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/id$/, "");
 export const pillText = (n: Pick<VNode, "title" | "outs">): string => {
   const o = n.outs.filter((p) => !p.exec && !p.add);
-  return o.length === 1 ? `${n.title} · ${o[0]!.name}` : n.title;
+  return o.length === 1 && bare(o[0]!.name) !== bare(n.title) ? `${n.title} · ${o[0]!.name}` : n.title;
 };
 
 /** How wide a node is drawn: wide enough for its name on one line, within NODE_W (a flow's 150, a pill's 100) and NODE_W_MAX. Whole grid steps of 4. */
