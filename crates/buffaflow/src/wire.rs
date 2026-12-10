@@ -500,7 +500,8 @@ pub fn list_runs_from(m: &Value) -> Result<Value> {
     let mut o = Obj::new();
     copy(m, &mut o, &["scope", "workflow"]);
     put(&mut o, "status", list(m, "status").iter().map(|s| run_status_from(s).map(Value::from)).collect::<Result<Vec<_>>>()?);
-    if let Some(before) = time_from(field(m, "before")) {
+    // started_before, else its old name
+    if let Some(before) = time_from(field(m, "startedBefore").or_else(|| field(m, "before"))) {
         o.insert("before".into(), before.into());
     }
     copy(m, &mut o, &["limit", "cursor", "failedFirst"]);

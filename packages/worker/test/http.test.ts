@@ -58,6 +58,14 @@ describe("the runs UI's HTTP routes, through the service binding", () => {
       list = (await (await http(`/v1/runs?scope=space_http&workflow=wf_http&status=done,failed&failedFirst=1`)).json()) as typeof list;
     }
     expect(list.runs.map((r) => r.run)).toContain(run);
+
+    // startedBefore, and its old name `before`
+    const { startedAt } = (list.runs as unknown as { run: string; startedAt: number }[]).find((r) => r.run === run)!;
+    const ids = async (q: string) => ((await (await http(`/v1/runs?scope=space_http&workflow=wf_http&${q}`)).json()) as typeof list).runs.map((r) => r.run);
+    expect(await ids(`startedBefore=${startedAt}`)).not.toContain(run);
+    expect(await ids(`before=${startedAt}`)).not.toContain(run);
+    expect(await ids(`startedBefore=${startedAt + 1}`)).toContain(run);
+    expect(await ids(`before=${startedAt + 1}`)).toContain(run);
   });
 
   it("streams a run's entries as server-sent events, through a signal to the end", async () => {

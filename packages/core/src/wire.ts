@@ -433,7 +433,7 @@ export function listRunsToProto(q: ListRunsQuery): pb.ListRunsRequest {
     scope: q.scope ?? "",
     workflow: q.workflow ?? "",
     status: (q.status ?? []).map(runStatusToProto),
-    ...(q.before !== undefined ? { before: timeToProto(q.before) } : {}),
+    ...(q.before !== undefined ? { startedBefore: timeToProto(q.before) } : {}),
     limit: q.limit ?? 0,
     cursor: q.cursor ?? "",
     failedFirst: q.failedFirst ?? false,
@@ -446,7 +446,8 @@ export function listRunsFromProto(m: pb.ListRunsRequest): ListRunsQuery {
   if (m.scope) q.scope = m.scope;
   if (m.workflow) q.workflow = m.workflow;
   if (m.status.length) q.status = m.status.map(runStatusFromProto);
-  if (m.before) q.before = timeFromProto(m.before);
+  const before = m.startedBefore ?? m.before;   // started_before, else its old name
+  if (before) q.before = timeFromProto(before);
   if (m.limit) q.limit = m.limit;
   if (m.cursor) q.cursor = m.cursor;
   if (m.failedFirst) q.failedFirst = true;

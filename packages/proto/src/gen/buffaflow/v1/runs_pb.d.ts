@@ -297,9 +297,10 @@ export declare type ListRunsRequest = Message<"buffaflow.v1.ListRunsRequest"> & 
   status: RunStatus[];
 
   /**
-   * Runs started before this, newest first.
+   * The old name of started_before: still read when started_before is left out.
    *
-   * @generated from field: google.protobuf.Timestamp before = 4;
+   * @generated from field: google.protobuf.Timestamp before = 4 [deprecated = true];
+   * @deprecated
    */
   before?: Timestamp | undefined;
 
@@ -326,8 +327,8 @@ export declare type ListRunsRequest = Message<"buffaflow.v1.ListRunsRequest"> & 
 
   /**
    * RUN_ORDER_WAITING: only waiting runs: questions, then events, jobs and timers (a row that doesn't say what it
-   * waits on comes last); in each the soonest deadline, then the ones with none by longest wait. status, before and
-   * failed_first are refused with it.
+   * waits on comes last); in each the soonest deadline, then the ones with none by longest wait. status,
+   * started_before and failed_first are refused with it.
    *
    * @generated from field: buffaflow.v1.RunOrder order = 8;
    */
@@ -339,6 +340,13 @@ export declare type ListRunsRequest = Message<"buffaflow.v1.ListRunsRequest"> & 
    * @generated from field: repeated buffaflow.v1.GraphWaitOn waiting_on = 9;
    */
   waitingOn: GraphWaitOn[];
+
+  /**
+   * Runs started before this, newest first.
+   *
+   * @generated from field: google.protobuf.Timestamp started_before = 10;
+   */
+  startedBefore?: Timestamp | undefined;
 };
 
 /**
