@@ -115,8 +115,8 @@ message ListRunsRequest {
   string workflow = 2;
   // Any of these; empty: all.
   repeated RunStatus status = 3;
-  // Runs started before this, newest first.
-  google.protobuf.Timestamp before = 4;
+  // The old name of started_before: still read when started_before is left out.
+  google.protobuf.Timestamp before = 4 [deprecated = true];
   // Default 50, at most 500.
   int32 limit = 5;
   // From the last page.
@@ -124,11 +124,13 @@ message ListRunsRequest {
   // Failed runs first, then the rest newest first.
   bool failed_first = 7;
   // RUN_ORDER_WAITING: only waiting runs: questions, then events, jobs and timers (a row that doesn't say what it
-  // waits on comes last); in each the soonest deadline, then the ones with none by longest wait. status, before and
-  // failed_first are refused with it.
+  // waits on comes last); in each the soonest deadline, then the ones with none by longest wait. status,
+  // started_before and failed_first are refused with it.
   RunOrder order = 8;
   // With RUN_ORDER_WAITING: only runs waiting on one of these.
   repeated GraphWaitOn waiting_on = 9;
+  // Runs started before this, newest first.
+  google.protobuf.Timestamp started_before = 10;
 }
 
 enum RunOrder {

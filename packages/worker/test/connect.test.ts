@@ -39,6 +39,14 @@ for (const format of ["binary", "json"] as const) {
         listed = (await client.listRuns({ scope, workflow: "wf_connect", status: [RunStatus.DONE, RunStatus.FAILED], failedFirst: true })).runs.map((r) => r.run);
       }
       expect(listed).toContain(run);
+
+      // started_before, and its old name `before`: a time before the run leaves it out, one after keeps it
+      const at = (ms: number) => ({ seconds: BigInt(Math.floor(ms / 1000)), nanos: (ms % 1000) * 1e6 });
+      const ids = async (q: object) => (await client.listRuns({ scope, workflow: "wf_connect", ...q })).runs.map((r) => r.run);
+      const early = at(view.index.startedAt - 1000), late = at(view.index.startedAt + 1);
+      expect([await ids({ startedBefore: early }), await ids({ before: early })]).toEqual([[], []]);
+      expect([await ids({ startedBefore: late }), await ids({ before: late })]).toEqual([[run], [run]]);
+      expect(await ids({ startedBefore: late, before: early })).toEqual([run]);   // both: the new name wins
     });
 
     it("WatchRun gives every entry, keep-alives while it waits, and ends with the run; SendSignal wakes it", async () => {

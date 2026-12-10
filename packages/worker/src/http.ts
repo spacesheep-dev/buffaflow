@@ -144,7 +144,8 @@ function listQuery(q: URLSearchParams): ListRunsQuery {
     for (const s of list) if (!STATUSES.includes(s as RunStatus)) throw bad(`status: ${JSON.stringify(s.slice(0, 40))} isn't one of ${STATUSES.join(", ")}`);
     out.status = list as RunStatus[];
   }
-  const before = wholeNumber(q.get("before"), "before");
+  // startedBefore, else its old name
+  const before = q.has("startedBefore") ? wholeNumber(q.get("startedBefore"), "startedBefore") : wholeNumber(q.get("before"), "before");
   if (before !== undefined) out.before = before;
   const limit = wholeNumber(q.get("limit"), "limit", 1);
   if (limit !== undefined) out.limit = limit;

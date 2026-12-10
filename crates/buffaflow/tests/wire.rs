@@ -70,6 +70,12 @@ fn a_runs_query_asks_for_the_waiting_order_and_a_row_says_what_it_waits_on() {
     assert!(same(&list_runs_from(&json!({ "order": "RUN_ORDER_UNSPECIFIED" })).unwrap(), &json!({})));
     assert!(list_runs_from(&json!({ "order": "RUN_ORDER_NEWEST" })).is_err());
     assert!(list_runs_from(&json!({ "waitingOn": ["GRAPH_WAIT_ON_LUNCH"] })).is_err());
+    // started_before, and its old name: the new one first
+    let before = |m: Value| list_runs_from(&m).unwrap();
+    assert!(same(&before(json!({ "startedBefore": "1970-01-01T00:00:02Z" })), &json!({ "before": 2000 })));
+    assert!(same(&before(json!({ "started_before": "1970-01-01T00:00:02Z" })), &json!({ "before": 2000 })));
+    assert!(same(&before(json!({ "before": "1970-01-01T00:00:03Z" })), &json!({ "before": 3000 })));
+    assert!(same(&before(json!({ "startedBefore": "1970-01-01T00:00:02Z", "before": "1970-01-01T00:00:03Z" })), &json!({ "before": 2000 })));
 
     let row = json!({ "run": "r", "scope": "s", "workflow": "w", "graphVersion": "1", "status": "waiting", "startedAt": 1000, "updatedAt": 2000, "summary": "a: waiting on job", "waitingOn": "job", "steps": 1 });
     assert_eq!(index_row_to(&row).unwrap()["waitingOn"], "GRAPH_WAIT_ON_JOB");
