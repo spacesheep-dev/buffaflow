@@ -59,7 +59,9 @@ A run has one alarm, set to the earliest of:
 - the engine's timer (`Timer.wakeAt`): a wait's deadline, an attempt's deadline, a retry, the limiter's `retryAt`;
 - a **lease** while the engine is working (from a call until `settled`): `RESUME_AFTER_MS` ahead. If the object
   dies mid-step (a crash, a deploy), nothing else would call it again: the alarm does, `wake` calls the host again
-  for the step that was running (same key), and the run carries on;
+  for the step that was running (same key), and the run carries on. The limiter slots the dead object held are
+  taken over by the new one (`LimiterObject.heldBy`, by the run as holder): each goes back when the step called
+  again answers, so the next step of its type doesn't wait for the old lease to run out (its timeout + 30 s);
 - an index row that hasn't reached the scope's `IndexObject` yet (retried with backoff, up to a minute).
 
 ## Index rows
@@ -82,8 +84,11 @@ arrive one by one and are journaled in arrival order, which is right but not the
 
 ## How big a run can get
 
-A run object keeps the run's state in memory (rebuilt from the journal when it wakes) and has 128 MB. Three rules
-keep it inside that:
+A run object keeps the run's state in memory (rebuilt from the journal when it wakes). The 128 MB is per isolate,
+wasm included, and every run object in an isolate keeps its state in the same wasm module, where only `drop` frees
+it: an object that dies never drops its own. So a run object frees its state whenever the run has nothing in flight:
+when it parks or ends, and after a read. The next call replays the journal (185 ms at 100,000 entries). Three rules
+keep one run inside the 128 MB:
 
 - **A journal is at most 200,000 entries** (`MAX_JOURNAL_ENTRIES`). The run that reaches it fails with
   `journal_full: ...`. State is about 230 bytes an entry, so about 44 MB at the cap, and `getRun` about 14 MB.

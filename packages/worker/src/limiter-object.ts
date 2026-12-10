@@ -258,6 +258,11 @@ export class LimiterObject extends DurableObject<Env> {
     this.sql.exec("DELETE FROM starts WHERE lease = ?", lease);
   }
 
+  /** The live slots a run holds (`who`), for a new instance of its object to take over from a dead one. */
+  heldBy(who: string, now = Date.now()): { lease: string; type: string }[] {
+    return this.sql.exec<{ lease: string; type: string }>("SELECT id AS lease, type FROM leases WHERE who = ? AND expires > ? ORDER BY expires", who, now).toArray();
+  }
+
   releaseAll(leases: GiveBack[]): void {
     for (const lease of leases) this.release(lease);
   }

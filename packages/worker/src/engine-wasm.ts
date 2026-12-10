@@ -27,6 +27,11 @@ export interface RunSide {
   acquire(scope: string, type: string, count: number): Promise<{ granted: number; retryAt?: number }>;
   /** One slot of `type` back: any lease of that type will do. */
   release(scope: string, type: string): void;
+  /**
+   * A step the core called again after a restart answered. The core holds no slot for such a step (it ran on one the
+   * dead object took), so the run object gives back one it took over from that object, if it has one of the type.
+   */
+  resumedDone(scope: string, type: string): void;
   /** The node types the limiter is asked about ("*": all). */
   limited: string[];
   /** W3C trace context on (TRACE_CONTEXT isn't "0"). */
@@ -63,6 +68,13 @@ type Answered = { id: string; result: unknown };
 /** One instance per isolate: run objects take turns, as a call never awaits. */
 let glue: Glue | undefined;
 const module_ = (): Glue => (glue ??= instantiate(wasm));
+/**
+ * Handles open in this isolate's module. Every run object in the isolate keeps its state in the same module, and a
+ * handle is freed only by `drop`: an object that dies (evicted, aborted) never drops its own. So each run object drops
+ * its handle whenever its run has nothing in flight (WasmEngine.free), and the next call replays on a new one.
+ */
+let live = 0;
+export const liveHandles = (): number => live;
 
 /** An op with no handle (check, timeouts, flow_node_types, new, drop). */
 function plain<T>(request: Record<string, unknown>): T {
@@ -113,6 +125,10 @@ class WasmEngine implements EngineApi {
   private ready: Answered[] = [];
   private flushing = false;
   private waiters: (() => void)[] = [];
+  /** No change op has run on this handle yet: the first one calls the host again for steps a dead object left. */
+  private fresh = false;
+  /** Steps called again after a restart (the core holds no slot for them), by need id: their scope and node type. */
+  private resumed = new Map<string, { scope: string; type: string }>();
 
   private opts: WasmOptions;
   private side: RunSide;
@@ -217,8 +233,18 @@ class WasmEngine implements EngineApi {
         ...(this.opts.maxJournalEntries !== undefined ? { maxJournalEntries: this.opts.maxJournalEntries } : {}),
       };
       this.handle = plain<{ handle: number }>({ op: "new", run, options }).handle;
+      live++;
+      this.fresh = true;
     }
     return this.handle;
+  }
+
+  /**
+   * Free this run's state in the module when nothing is in flight: the run object calls it when the run parks or ends,
+   * and after a read. The next call replays the journal on a new handle, as after a restart.
+   */
+  free(): void {
+    if (this.busy() === 0) this.drop();
   }
 
   /** A handle left open (a limiter or shared-state ask failed): dropped, so the next wake replays on a new one. */
@@ -230,6 +256,7 @@ class WasmEngine implements EngineApi {
       // gone either way
     }
     this.handle = undefined;
+    live--;
   }
 
   private read(run: RunId, request: Record<string, unknown>): unknown {
@@ -264,8 +291,13 @@ class WasmEngine implements EngineApi {
    * its limiter and shared-state needs are asked for here.
    */
   private async drive(first: () => Answer): Promise<unknown> {
+    // The first change on a new handle replays the journal: steps it finds running and not in flight here are called
+    // again, and they hold no slot in the core. Each answer of that call is checked for them.
+    const replay = this.fresh;
+    this.fresh = false;
     let a = first();
     for (;;) {
+      if (replay) this.markResumed(a);
       const asks = await this.take(a);
       if (!a.open) {
         if (a.error) throw toError(a.error);
@@ -319,6 +351,15 @@ class WasmEngine implements EngineApi {
     return asks;
   }
 
+  /** Step needs of this answer that hold no slot in the core (`pending.held` lists those that do). */
+  private markResumed(a: Answer): void {
+    const steps = (a.needs ?? []).filter((n): n is Extract<Need, { kind: "step" }> => n.kind === "step");
+    if (steps.length === 0) return;
+    const pending = a.pending ?? (this.call({ op: "pending", handle: this.handle! }).pending as Answer["pending"]);
+    const held = new Set((pending?.held ?? []).map((h) => h.step));
+    for (const n of steps) if (!held.has(n.request.step)) this.resumed.set(n.id, { scope: n.request.scope, type: n.request.node.type });
+  }
+
   /** A step at the host. A host that throws gives a retryable failure, as the TS engine's does. */
   private step(id: string, req: StepRequest): void {
     this.steps.add(id);
@@ -334,6 +375,11 @@ class WasmEngine implements EngineApi {
         (err): StepResult => ({ failed: { message: err instanceof Error ? err.message : String(err), retryable: true } }),
       )
       .then((result) => {
+        const resumed = this.resumed.get(id);
+        if (resumed) {
+          this.resumed.delete(id);
+          this.side.resumedDone(resumed.scope, resumed.type);
+        }
         // An answer the core no longer waits for isn't sent: it would be dropped there.
         if (!this.steps.delete(id)) return this.check();
         this.ready.push({ id, result });

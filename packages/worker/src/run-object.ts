@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { connectHost, fetchTransport, type ConnectHost } from "@buffaflow/connect";
 import { EngineError, JOURNAL_FORMAT, TooManyWatchersError, WATCHERS_PER_RUN_MAX, WATCH_BUFFER_MAX, entryLine } from "@buffaflow/core";
-import { wasmCore as core, type RunSide, type WasmOptions } from "./engine-wasm.ts";
+import { liveHandles, wasmCore as core, type RunSide, type WasmOptions } from "./engine-wasm.ts";
 import type {
   CannedHost,
   EngineApi,
@@ -109,7 +109,7 @@ interface Watcher {
  */
 export class RunObject extends DurableObject<Env> {
   private db: RunSql;
-  private engine: EngineApi & { settled?(run: RunId): Promise<void> };
+  private engine: EngineApi & { settled?(run: RunId): Promise<void>; free?(): void };
   private run: RunId | undefined;
   private types = new Map<string, NodeTypeInfo>();
   /** Live views that have caught up: each gets new entries as they're written. */
@@ -150,6 +150,13 @@ export class RunObject extends DurableObject<Env> {
   private spent = { host: 0, hostCalls: 0, limiter: 0, limiterCalls: 0, limiterKept: 0, limiterGranted: 0, pokes: 0, index: 0, indexCalls: 0 };
   /** When the limiter last said another run waits for a type this run holds (yieldSlots), by type. */
   private poked = new Map<string, number>();
+  /**
+   * Limiter slots a dead instance of this object held (a deploy, a crash), taken over by this one on its first change
+   * (takeOver), per scope and type. Each goes back when a step the core calls again after the restart answers, or once
+   * the run has nothing in flight. Without this they stay taken until their leases run out: the step's timeout + 30 s.
+   */
+  private adopted = new Map<string, Map<string, string[]>>();
+  private takingOver: Promise<void> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -170,6 +177,8 @@ export class RunObject extends DurableObject<Env> {
     // The one call that makes this object's tables: every other finds none for an id nobody started, and leaves none.
     this.db.create();
     this.bind(run);
+    // A start's object holds no slots from before: only the Engine's grant, handed over below.
+    this.takingOver ??= Promise.resolve();
     await this.loadNodeTypes(req.graph, undefined, req.actor, req.scope);
     if (grant) this.takeGrant(req, grant);
     return this.working_(() => this.engine.start(req));
@@ -198,7 +207,7 @@ export class RunObject extends DurableObject<Env> {
 
   async getRun(run: RunId): Promise<RunView | undefined> {
     if (!this.db.made) return undefined;
-    return this.engine.getRun(run);
+    return this.afterRead(await this.engine.getRun(run));
   }
 
   async listRunEvents(run: RunId, afterSeq?: number, limit?: number): Promise<JournalEntry[]> {
@@ -208,12 +217,18 @@ export class RunObject extends DurableObject<Env> {
 
   async getPayload(run: RunId, seq: number): Promise<Json> {
     if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
-    return this.engine.getPayload(run, seq);
+    return this.afterRead(await this.engine.getPayload(run, seq));
   }
 
   async exportJournal(run: RunId): Promise<string> {
     if (!this.db.made) throw new EngineError("not_found", `no run ${run}`);
-    return this.engine.exportJournal(run);
+    return this.afterRead(await this.engine.exportJournal(run));
+  }
+
+  /** A read made the run's engine state (or found it): freed now unless a call is at work, so a read leaves nothing. */
+  private afterRead<T>(out: T): T {
+    if (this.working === 0) this.engine.free?.();
+    return out;
   }
 
   /** A page of the export's JSONL after `afterSeq` (the first has the header line): the Engine's exportJournalPages. */
@@ -355,6 +370,12 @@ export class RunObject extends DurableObject<Env> {
     await this.alarm();
   }
 
+  /** Run objects' engine states open in this isolate's wasm module. */
+  testLiveHandles(): number {
+    if (this.env.ALLOW_TEST_CLOCK !== "1") throw new Error("test hooks are off");
+    return liveHandles();
+  }
+
   /** The engine's own count of what's in flight for this run (transactions, host calls it still waits for). */
   testBusy(): number {
     const e = this.engine as { busy?(run?: RunId): number };
@@ -470,7 +491,10 @@ export class RunObject extends DurableObject<Env> {
     if (this.run === undefined) this.run = this.db.get("run") ?? run;
     if (this.run === run) {
       const first = this.db.first();
-      if (first?.type === "run_started") await this.loadNodeTypes(first.graph, first.nodeTypes, first.actor, first.scope);
+      if (first?.type === "run_started") {
+        await this.loadNodeTypes(first.graph, first.nodeTypes, first.actor, first.scope);
+        await (this.takingOver ??= this.takeOver(first.scope));
+      }
     }
     return this.working_(fn);
   }
@@ -506,11 +530,39 @@ export class RunObject extends DurableObject<Env> {
     this.grant = undefined;
     this.working--;
     if (this.working > 0) return;
+    // Nothing in flight: every step called again after a restart has answered or is gone, so what's left of the
+    // slots taken over is no one's.
+    for (const [scope, byType] of this.adopted) for (const leases of byType.values()) this.owe(scope, leases.splice(0));
+    this.adopted.clear();
     // Parked or ended: the engine's Timer holds any deadline. Otherwise (a retry or the limiter is due, or the
     // engine has no settled()) keep a wake ahead.
     if (this.ended() || this.parked() || this.testClock) this.db.del("lease_at");
     else this.db.set("lease_at", this.now() + this.resumeAfterMs);
+    // Parked or ended: its engine state is freed from the isolate's module; the next call replays the journal.
+    if (this.ended() || this.parked()) this.engine.free?.();
     await this.schedule();
+  }
+
+  /**
+   * The slots this run's steps held in a dead instance of this object, taken over from the limiter, which keeps each
+   * with its run (`who`). Once per instance, before its first change. One that fails leaves them to run out.
+   */
+  private async takeOver(scope: string): Promise<void> {
+    if (!this.run || (this.env.ALLOW_TEST_CLOCK !== "1" && Object.keys(this.limits.byType).length === 0)) return;
+    const mine = new Set([...this.leases.values()].flatMap((byType) => [...byType.values()].flat().map((s) => s.lease)));
+    try {
+      const stub = this.env.LIMITER.getByName(scope) as unknown as Remote<LimiterObject>;
+      for (const { lease, type } of await stub.heldBy(this.run, this.now())) {
+        if (mine.has(lease) || this.grant?.slot.lease === lease) continue;
+        let byType = this.adopted.get(scope);
+        if (!byType) this.adopted.set(scope, (byType = new Map()));
+        const list = byType.get(type);
+        if (list) list.push(lease);
+        else byType.set(type, [lease]);
+      }
+    } catch (err) {
+      console.error(`limiter slots of ${this.run} from before not taken over; they will run out`, err);
+    }
   }
 
   /** Resolves when the engine has nothing in flight for this run (for tests and the alarm). */
@@ -759,6 +811,10 @@ export class RunObject extends DurableObject<Env> {
         // The oldest slot of that type: the ones left run out no sooner than the steps still holding them need.
         const slot = self.leases.get(scope)?.get(type)?.shift();
         if (slot) self.giveBack(scope, type, slot);
+      },
+      resumedDone(scope, type) {
+        const lease = self.adopted.get(scope)?.get(type)?.shift();
+        if (lease) self.owe(scope, [lease]);
       },
       limited: this.env.ALLOW_TEST_CLOCK === "1" || this.limits.byType["*"] ? ["*"] : Object.keys(this.limits.byType),
       trace: this.env.TRACE_CONTEXT !== "0",
