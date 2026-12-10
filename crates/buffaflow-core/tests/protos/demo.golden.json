@@ -61,6 +61,7 @@
       }
     ],
     "title": "Move a card",
+    "description": "Moves a card to another column",
     "effect": "changes",
     "group": "Boards"
   },
@@ -302,6 +303,7 @@
       }
     ],
     "title": "Board",
+    "description": "A board of columns",
     "effect": "reads",
     "group": "Boards",
     "resource": {
@@ -335,6 +337,7 @@
       }
     ],
     "title": "Board column",
+    "description": "One column of a board",
     "effect": "reads",
     "group": "Boards",
     "resource": {
@@ -374,6 +377,7 @@
       }
     ],
     "title": "Card",
+    "description": "A card in a column",
     "effect": "reads",
     "group": "Boards",
     "resource": {

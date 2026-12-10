@@ -64,11 +64,21 @@ export const FLOW_PORTS: Record<string, FlowPorts> = {
   },
 };
 
+/** Each flow type's title and one line on what it does, for the add-node list (check.rs's FLOW_SAID). */
+const FLOW_SAID: Record<string, [title: string, description: string]> = {
+  "flow.router": ["Route by value", "Takes the first route whose test the value passes, else its else path"],
+  "flow.parallel": ["Run in parallel", "Starts every path leaving it at the same time"],
+  "flow.for_each": ["For each", "Runs its body once for each item in a list, then goes on at done"],
+  "flow.collect": ["Collect", "Gathers a value from each turn of a For each into one list"],
+  "flow.join": ["Join", "Goes on once the paths into it have arrived: all of them, or the first"],
+  "flow.wait": ["Wait", "Pauses the run for a time, or until an event arrives"],
+};
+
 /** A flow type's ports. Own keys only: a node of type "constructor" is an unknown type. */
 const flowPorts = (type: string): FlowPorts | undefined => (Object.hasOwn(FLOW_PORTS, type) ? FLOW_PORTS[type] : undefined);
 
 /** The flow node types as a registry would list them, with their data ports. */
-export const FLOW_NODE_TYPES: NodeTypeInfo[] = Object.entries(FLOW_PORTS).map(([name, f]) => ({ name, kind: "flow", inputs: f.inputs, outputs: f.outputs, version: "1" }));
+export const FLOW_NODE_TYPES: NodeTypeInfo[] = Object.entries(FLOW_PORTS).map(([name, f]) => ({ name, kind: "flow", inputs: f.inputs, outputs: f.outputs, version: "1", title: FLOW_SAID[name]![0], description: FLOW_SAID[name]![1] }));
 
 /** A router's route ports, as far as its `values.routes` can be read. */
 export function routePorts(node: GraphNode): string[] {

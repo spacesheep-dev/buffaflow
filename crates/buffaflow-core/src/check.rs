@@ -30,6 +30,16 @@ const FLOW_PORTS: [(&str, &str, &str); 6] = [
     ),
 ];
 
+/// Each flow type's title and one line on what it does, for the add-node list (flow.ts's FLOW_SAID).
+const FLOW_SAID: [(&str, &str, &str); 6] = [
+    ("flow.router", "Route by value", "Takes the first route whose test the value passes, else its else path"),
+    ("flow.parallel", "Run in parallel", "Starts every path leaving it at the same time"),
+    ("flow.for_each", "For each", "Runs its body once for each item in a list, then goes on at done"),
+    ("flow.collect", "Collect", "Gathers a value from each turn of a For each into one list"),
+    ("flow.join", "Join", "Goes on once the paths into it have arrived: all of them, or the first"),
+    ("flow.wait", "Wait", "Pauses the run for a time, or until an event arrives"),
+];
+
 fn ports(spec: &str) -> Vec<PortSpec> {
     let port = |p: &str| {
         let (p, description) = p.split_once('=').unwrap_or((p, ""));
@@ -42,6 +52,7 @@ fn ports(spec: &str) -> Vec<PortSpec> {
 
 /// The flow node types as a registry would list them, with their data ports (docs/semantics.md, 4).
 pub fn flow_node_types() -> Vec<NodeTypeInfo> {
+    let said = |name: &str| FLOW_SAID.iter().find(|s| s.0 == name);
     let ty = |(name, inputs, outputs): &(&str, &str, &str)| NodeTypeInfo {
         name: name.to_string(),
         kind: NodeKind::Flow,
@@ -49,6 +60,8 @@ pub fn flow_node_types() -> Vec<NodeTypeInfo> {
         outputs: ports(outputs),
         timeout: None,
         version: Some("1".into()),
+        title: said(name).map(|s| s.1.into()),
+        description: said(name).map(|s| s.2.into()),
         ..Default::default()
     };
     FLOW_PORTS.iter().map(ty).collect()

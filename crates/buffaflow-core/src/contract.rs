@@ -93,6 +93,8 @@ pub struct NodeTypeInfo {
     pub timeout: Option<String>,
     pub version: Option<String>,
     pub title: Option<String>,
+    /// One line on what it does, for the add-node list.
+    pub description: Option<String>,
     pub may_wait: Option<Value>,
     /// "changes": running it changes something outside the run; "reads": it only reads.
     pub effect: Option<String>,
@@ -649,7 +651,7 @@ codec!(PortChoice, "a choice", { value: need "value", label: need "label", detai
 codec!(PortChoiceFor, "what a choice is for", { port: need "port", value: need "value" });
 codec!(NodeTypeInfo, "a node type", {
     name: need "name", kind: need "kind", inputs: list "inputs", outputs: list "outputs", timeout: maybe "timeout", version: maybe "version",
-    title: maybe "title", may_wait: maybe "mayWait", effect: maybe "effect", group: maybe "group", section: maybe "section", contained: flag "contained",
+    title: maybe "title", description: maybe "description", may_wait: maybe "mayWait", effect: maybe "effect", group: maybe "group", section: maybe "section", contained: flag "contained",
     resource: maybe "resource",
 });
 codec!(Resource, "a resource", { ty: need "type", pattern: need "pattern" });

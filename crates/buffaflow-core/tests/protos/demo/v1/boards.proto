@@ -15,6 +15,7 @@ service BoardService {
   rpc ListColumns(ListColumnsRequest) returns (ListColumnsResponse);
   // A column's cards.
   rpc ListCards(ListCardsRequest) returns (ListCardsResponse);
+  // Moves a card to another column. Its node's description is this first sentence.
   rpc MoveCard(MoveCardRequest) returns (MoveCardResponse) {
     option (buffaflow.v1.node) = { title: "Move a card", effect: NODE_EFFECT_CHANGES, group: "Boards" };
   }
