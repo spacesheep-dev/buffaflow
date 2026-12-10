@@ -39,6 +39,9 @@ impl From<Error> for Fail {
         Fail { status, code: e.code(), message: e.to_string() }
     }
 }
+/// The calls a GET may make: the ones with `idempotency_level = NO_SIDE_EFFECTS` in the protos.
+const READS: [&str; 11] = ["ListRuns", "GetRun", "ListRunEvents", "GetPayload", "WatchRun", "ExportJournal", "ListAllNodeTypes", "ListWorkflows", "GetWorkflow", "CheckGraph", "GetSettings"];
+
 fn fail(status: u16, code: &'static str, message: impl Into<String>) -> Fail {
     Fail { status, code, message: message.into() }
 }
@@ -104,6 +107,7 @@ fn connect_code(f: &Fail) -> (&'static str, u16) {
         400 => ("invalid_argument", 400),
         403 => ("permission_denied", 403),
         404 => ("not_found", 404),
+        405 => ("unimplemented", 405),
         409 => ("aborted", 409),
         413 | 429 => ("resource_exhausted", 429),
         415 => ("invalid_argument", 415),
@@ -578,8 +582,13 @@ impl App {
 
     fn connect(&mut self, req: &Request) -> Answered<Reply> {
         let kind = req.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        let (service, method) = req.path["/buffaflow.v1.".len()..].split_once('/').unwrap_or(("", ""));
         let m: Value = if req.method == "GET" {
-            // Connect's GET for calls with no side effects: the message is in the query.
+            // Connect's GET is for the calls the protos mark as having no side effects: the message is in the query.
+            // A call that changes something is a POST with a JSON body, which no other site's page can send unasked.
+            if !READS.contains(&method) {
+                return Err(fail(405, "invalid", format!("{method} changes something: send it as a POST")));
+            }
             if req.param("encoding").as_deref() != Some("json") {
                 return Err(fail(415, "invalid", "encoding: this server speaks Connect with JSON only"));
             }
@@ -597,7 +606,6 @@ impl App {
         } else {
             return Err(fail(415, "invalid", format!("content-type {kind:?}: this server speaks Connect with JSON only (application/json, application/connect+json)")));
         };
-        let (service, method) = req.path["/buffaflow.v1.".len()..].split_once('/').unwrap_or(("", ""));
         let run = text(&m, "run");
         let ok = |v: Value| Ok(json_reply(200, to_json(&v)));
         let named = |o: &Value, key: &str| Some(text(o, key)).filter(|s| !s.is_empty()).map(String::from).ok_or_else(|| invalid(format!("{key}: must be a string, and not empty")));
@@ -962,8 +970,45 @@ mod tests {
             _ => panic!("a stream"),
         }
     }
+    /// The same call as Connect's GET: the message in the query.
+    fn get(app: &mut App, path: &str, message: Value) -> (u16, Value) {
+        let query = format!("encoding=json&message={}", to_json(&message));
+        match app.handle(Request { method: "GET".into(), path: format!("/buffaflow.v1.{path}"), query, headers: vec![], body: vec![] }) {
+            Reply::Full { status, body, .. } => (status, parse_js(std::str::from_utf8(&body).unwrap()).unwrap()),
+            _ => panic!("a stream"),
+        }
+    }
     fn ids(list: &Value) -> Vec<&str> {
         list["workflows"].as_array().into_iter().flatten().map(|w| w["id"].as_str().unwrap()).collect()
+    }
+
+    /// A GET reads and never changes: a page on any site can make a browser send one here (an image's address).
+    #[test]
+    fn a_get_only_reads() {
+        let dir = std::env::temp_dir().join(format!("buffaflow-get-{}-{}", std::process::id(), crate::util::ulid(now_ms())));
+        let mut app = App::open(":memory:", None).unwrap();
+        app.workflows = dir.clone();
+        let graph = json!({ "nodes": [{ "id": "a", "type": "flow.nobody" }], "wires": [] });
+        assert_eq!(call(&mut app, "SaveWorkflow", json!({ "id": "kept", "graph": graph })).0, 200);
+
+        for (path, message) in [
+            ("EngineService/StartRun", json!({ "scope": "s", "workflow": "kept" })),
+            ("EngineService/SendSignal", json!({ "run": "run_1", "signal": { "name": "go" } })),
+            ("EngineService/CancelRun", json!({ "run": "run_1" })),
+            ("EngineService/WakeRun", json!({ "run": "run_1" })),
+            ("EngineService/RetryStep", json!({ "run": "run_1", "step": "a" })),
+            ("EngineService/ResetToNode", json!({ "run": "run_1", "node": "a" })),
+            ("LibraryService/SaveWorkflow", json!({ "id": "sneaked", "graph": graph })),
+            ("LibraryService/ArchiveWorkflow", json!({ "workflow": "kept", "archived": true })),
+        ] {
+            let (status, body) = get(&mut app, path, message);
+            assert_eq!((status, body["code"].as_str()), (405, Some("unimplemented")), "GET {path}: {body:?}");
+        }
+        // Nothing changed, and what reads still answers a GET.
+        let (status, list) = get(&mut app, "LibraryService/ListWorkflows", json!({}));
+        assert_eq!((status, ids(&list)), (200, vec!["kept"]));
+        assert_eq!(get(&mut app, "EngineService/ListRuns", json!({})), (200, json!({})));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Archive and restore: out of the list unless asked, nothing deleted, the file's time kept.

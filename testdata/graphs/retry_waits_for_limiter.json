@@ -1,0 +1,29 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "a",
+   "type": "test.model",
+   "retry": {
+    "maxAttempts": 3,
+    "initialInterval": "1s"
+   }
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}

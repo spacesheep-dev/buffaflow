@@ -1,0 +1,14 @@
+{
+ "nodeTypes": {
+  "test.lookup": {
+   "kind": "value",
+   "inputs": [
+    {
+     "name": "q",
+     "required": true
+    }
+   ],
+   "outputs": []
+  }
+ }
+}

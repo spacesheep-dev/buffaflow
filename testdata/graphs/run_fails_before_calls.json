@@ -1,0 +1,42 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "a",
+   "type": "test.action"
+  },
+  {
+   "id": "each",
+   "type": "flow.for_each",
+   "values": {
+    "items": "not a list"
+   }
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "each",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}
