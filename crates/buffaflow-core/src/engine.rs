@@ -1124,7 +1124,12 @@ impl Engine {
             Some(Flow::Parallel) => self.close_done(ctx, step, json!({}), "*", None),
             Some(Flow::Join) => self.close_done(ctx, step, json!({ "arrived": s.arrived.unwrap_or_default() }), "then", None),
             Some(Flow::ForEach) => {
-                let Some(items) = input.get("items").and_then(Value::as_array) else { return self.fail_final(ctx, step, "items is not a list", None, STEP_FAILED) };
+                // Nothing to go through (no items, or null: a record's list field nobody has set) is an empty list.
+                let none = Vec::new();
+                let items = match input.get("items") {
+                    None | Some(Value::Null) => &none,
+                    Some(v) => match v.as_array() { Some(a) => a, None => return self.fail_final(ctx, step, "items is not a list", None, STEP_FAILED) },
+                };
                 if items.len() > MAX_ITEMS {
                     return self.fail_final(ctx, step, &format!("items has {} entries; the most is {MAX_ITEMS}", items.len()), None, "too_many_items");
                 }

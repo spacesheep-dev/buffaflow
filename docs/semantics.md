@@ -157,7 +157,7 @@ Falsy: false, null, 0, `""`, missing. `step_done.port` is the route taken; a rou
 
 **Parallel.** `step_done {port: "*"}`; `next` is every target, in wire order. They run at the same time.
 
-**For each.** `items` must be a list of at most 10,000, and at most 8 MB as JSON (`MAX_ITEMS_BYTES`;
+**For each.** `items` must be a list of at most 10,000 (missing or null counts as an empty list: zero iterations, then `done`), and at most 8 MB as JSON (`MAX_ITEMS_BYTES`;
 `CoreOptions.maxItemsBytes` changes it): the list is held whole while `F` runs. Over either, `F` fails before any
 iteration starts (`too_many_items`, `items_too_big`); big items go as references (ids, keys, URLs) that the body's
 steps load. `F` gets its `step_started` and stays open (running) while
