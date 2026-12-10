@@ -286,7 +286,7 @@ pub fn node_type_to(t: &Value) -> Result<Value> {
         may_wait.push(Value::Object(m));
     }
     put(&mut o, "mayWait", may_wait);
-    copy(t, &mut o, &["title"]);
+    copy(t, &mut o, &["title", "description"]);
     if let Some(timeout) = t.get("timeout") {
         o.insert("timeout".into(), duration_to(timeout)?);
     }
@@ -306,7 +306,7 @@ pub fn node_type_from(t: &Value) -> Result<Value> {
     if let Some(d) = field(t, "timeout").and_then(duration_from) {
         o.insert("timeout".into(), d.into());
     }
-    copy(t, &mut o, &["version", "title"]);
+    copy(t, &mut o, &["version", "title", "description"]);
     let may_wait: Vec<Value> = list(t, "mayWait")
         .iter()
         .filter_map(|w| {

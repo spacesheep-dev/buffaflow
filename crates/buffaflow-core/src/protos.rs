@@ -239,9 +239,9 @@ impl<'a> Protos<'a> {
 pub fn node_types_from(set: &Value) -> Vec<NodeTypeInfo> {
     let p = Protos::new(set);
     let mut out = Vec::new();
-    for file in list(&set["file"]) {
-        for service in list(&file["service"]) {
-            for method in list(&service["method"]) {
+    for (f, file) in list(&set["file"]).iter().enumerate() {
+        for (si, service) in list(&file["service"]).iter().enumerate() {
+            for (mi, method) in list(&service["method"]).iter().enumerate() {
                 let Some(o) = method["options"].get("[buffaflow.v1.node]") else { continue };
                 let name = [&file["package"], &service["name"], &method["name"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(".");
                 let kind = match short(&o["kind"], "NODE_KIND_").as_deref() {
@@ -263,6 +263,8 @@ pub fn node_types_from(set: &Value) -> Vec<NodeTypeInfo> {
                 }).collect();
                 out.push(NodeTypeInfo {
                     title: o["title"].as_str().or(method["name"].as_str()).map(String::from),
+                    // a method is at [6, service, 2, method]
+                    description: p.says(f, &[6, si as i64, 2, mi as i64]),
                     effect: short(&o["effect"], "NODE_EFFECT_"),
                     group: o["group"].as_str().map(String::from),
                     may_wait: Some(may_wait.into()).filter(|w: &Value| w.as_array().is_some_and(|w| !w.is_empty())),
@@ -296,6 +298,7 @@ pub fn node_types_from(set: &Value) -> Vec<NodeTypeInfo> {
                 name: message.trim_start_matches('.').into(),
                 kind: NodeKind::Value,
                 title: o["title"].as_str().or(m["name"].as_str()).map(String::from),
+                description: p.messages.get(&message).and_then(|(_, f, at)| p.says(*f, at)),
                 effect: Some("reads".into()),
                 group: o["group"].as_str().map(String::from),
                 inputs,

@@ -382,6 +382,13 @@ export declare type NodeType = Message<"buffaflow.v1.NodeType"> & {
    * @generated from field: string section = 13;
    */
   section: string;
+
+  /**
+   * One line on what it does, for the add-node list: "Takes the first route whose test the value passes". Empty: not said.
+   *
+   * @generated from field: string description = 14;
+   */
+  description: string;
 };
 
 /**

@@ -148,6 +148,8 @@ export interface NodeTypeInfo {
   version?: string;
   /** "When a pull request is merged", for the add-node menu. */
   title?: string;
+  /** One line on what it does, for the add-node list. Unset: not said. */
+  description?: string;
   /** What its run may wait on, each with its default timeout. Empty: its run never waits. */
   mayWait?: { on: WaitSpec["on"]; timeout?: string }[];
   /** "changes": running it changes something outside the run (writes, sends, merges); "reads": it only reads. Unset: not said. */

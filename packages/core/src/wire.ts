@@ -212,6 +212,7 @@ export function nodeTypeToProto(t: NodeTypeInfo): pb.NodeType {
     outputs: t.outputs.map(portToProto),
     mayWait: (t.mayWait ?? []).map((w) => create(pb.GraphWaitSpecSchema, { on: WAIT_ON.to(w.on), ...(w.timeout !== undefined ? { timeout: durationToProto(w.timeout) } : {}) })),
     title: t.title ?? "",
+    description: t.description ?? "",
     ...(t.timeout !== undefined ? { timeout: durationToProto(t.timeout) } : {}),
     version: t.version ?? "",
     effect: t.effect ? NODE_EFFECT.to(t.effect) : 0,
@@ -226,6 +227,7 @@ export function nodeTypeFromProto(t: pb.NodeType): NodeTypeInfo {
   if (t.timeout) out.timeout = durationFromProto(t.timeout);
   if (t.version) out.version = t.version;
   if (t.title) out.title = t.title;
+  if (t.description) out.description = t.description;
   if (t.mayWait.length) out.mayWait = t.mayWait.map((w) => (w.timeout ? { on: WAIT_ON.from(w.on), timeout: durationFromProto(w.timeout) } : { on: WAIT_ON.from(w.on) }));
   if (t.effect) out.effect = NODE_EFFECT.from(t.effect);
   if (t.group) out.group = t.group;

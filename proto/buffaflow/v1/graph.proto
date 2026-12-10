@@ -127,6 +127,8 @@ message NodeType {
   // inside it, a folder per group. The host decides both and their order (the order it lists its types in). Empty:
   // no sections, the groups alone.
   string section = 13;
+  // One line on what it does, for the add-node list: "Takes the first route whose test the value passes". Empty: not said.
+  string description = 14;
 }
 
 // A resource as `(google.api.resource)` says it.
