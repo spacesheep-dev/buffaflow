@@ -1,0 +1,24 @@
+{
+ "nodeTypes": {
+  "test.model": {}
+ },
+ "limits": {
+  "test.model": {
+   "perMinute": 1
+  }
+ },
+ "steps": {
+  "a": [
+   {
+    "throw": "boom"
+   },
+   {
+    "done": {
+     "outputs": {
+      "out": "ok"
+     }
+    }
+   }
+  ]
+ }
+}

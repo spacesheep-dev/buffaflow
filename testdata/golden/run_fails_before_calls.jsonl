@@ -1,0 +1,8 @@
+{"format":1,"run":"run_00000000000000000000000001"}
+{"seq":1,"at":1767225600000,"type":"run_started","format":1,"run":"run_00000000000000000000000001","scope":"space_test","workflow":"run_fails_before_calls","graph":{"nodes":[{"id":"ev","type":"test.event"},{"id":"a","type":"test.action"},{"id":"each","type":"flow.for_each","values":{"items":"not a list"}}],"wires":[{"from":{"node":"ev","port":"then"},"to":{"node":"a","port":"run"}},{"from":{"node":"ev","port":"then"},"to":{"node":"each","port":"run"}}],"version":"1"},"input":{},"nodeTypes":{"test.event":"","test.action":""}}
+{"seq":2,"at":1767225600000,"type":"step_started","step":"ev","node":"ev","input":{},"key":"run_00000000000000000000000001/ev","attempt":1}
+{"seq":3,"at":1767225600000,"type":"step_done","step":"ev","outputs":{},"port":"then","next":["a","each"]}
+{"seq":4,"at":1767225600000,"type":"step_started","step":"a","node":"a","input":{},"key":"run_00000000000000000000000001/a","attempt":1}
+{"seq":5,"at":1767225600000,"type":"step_started","step":"each","node":"each","input":{"items":"not a list"},"key":"run_00000000000000000000000001/each","attempt":1}
+{"seq":6,"at":1767225600000,"type":"step_failed","step":"each","attempt":1,"message":"items is not a list","then":{"runFails":true}}
+{"seq":7,"at":1767225600000,"type":"run_ended","status":"failed","reason":"each: items is not a list","code":"step_failed"}

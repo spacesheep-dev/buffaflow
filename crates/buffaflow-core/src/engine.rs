@@ -60,6 +60,11 @@ impl<K: Hash + Eq + Clone, V: Clone> Lately<K, V> {
             }
         }
     }
+    fn remove(&mut self, k: &K) {
+        if self.map.remove(k).is_some() {
+            self.order.retain(|old| old != k);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -354,6 +359,7 @@ impl Engine {
         }
         let rt = &mut ctx.rt;
         let st = &ctx.st;
+        let now = ctx.now;
         let mut after = || -> Result<()> {
             if !ctx.out.is_empty() || rt.index_stale {
                 self.d.store.put_index(&st.index_row())?;
@@ -363,8 +369,10 @@ impl Engine {
                 }
             }
             let mut at = st.next_wake();
-            if let Some(limit) = rt.limiter_at.filter(|l| st.ended.is_none() && at.is_none_or(|a| *l < a)) {
-                at = Some(limit);
+            if let Some(limit) = rt.limiter_at.filter(|_| st.ended.is_none()) {
+                // What is due and still waiting (a retry) was refused by the limiter: it wakes at the limiter's time,
+                // not at its own, which has passed.
+                at = Some(at.filter(|a| *a > now).map_or(limit, |a| a.min(limit)));
             }
             if rt.timer_at != Some(at) {
                 match at {
@@ -502,6 +510,10 @@ impl Engine {
             ctx.rt.st = Some(ctx.st);
         } else {
             self.unmake(&mut ctx);
+            // Its entries were kept at hand by seq as they were made: another writer's entries have those seqs now.
+            for e in &ctx.out {
+                self.lately.remove(&(ctx.run.clone(), e.seq));
+            }
             ctx.rt.st = ctx.out.is_empty().then_some(ctx.st);
         }
         ctx.rt
@@ -897,8 +909,10 @@ impl Engine {
             return Ok(());
         }
         if let Some(message) = r.error {
-            ctx.progress = true;
-            return self.emit(ctx, Body::StepFailed { step: id.into(), attempt: 0, message, then: Then::Port { port: "failed".into(), next: vec![] } });
+            // A value's step is made by its start (nothing made it ready), so it starts, with no input, and fails.
+            let (key, attempt) = fresh_key(&ctx.st, id);
+            self.emit(ctx, Body::StepStarted { step: id.into(), node: plan.nodes[node].id.clone(), input: Rc::new(json!({})), key, attempt })?;
+            return self.fail_final(ctx, ctx.st.by_id[id], &message, None, STEP_FAILED);
         }
         let resource = plan.nodes[node].resource.clone();
         // a resource's value node is its full name, made here: no host is asked, so it takes no slot
@@ -1010,7 +1024,9 @@ impl Engine {
             .then(|| fields.iter().map(|(name, default, _)| (name.clone(), ctx.st.fields.get(name).filter(|v| !v.is_null()).unwrap_or(default).clone())).collect());
         self.emit(ctx, Body::RunEnded { status: status.into(), reason, outputs, code: code.map(String::from) })?;
         ctx.progress = true;
-        // Answers still on their way are dropped when they come; nothing waits for them.
+        // Calls this transaction queued before the run ended are not made, and their slots go back. Answers still on
+        // their way are dropped when they come; nothing waits for them.
+        self.unmake(ctx);
         ctx.rt.inflight.clear();
         Ok(())
     }

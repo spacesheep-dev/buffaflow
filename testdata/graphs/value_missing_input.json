@@ -1,0 +1,53 @@
+{
+ "nodes": [
+  {
+   "id": "ev",
+   "type": "test.event"
+  },
+  {
+   "id": "v",
+   "type": "test.lookup"
+  },
+  {
+   "id": "a",
+   "type": "test.action"
+  },
+  {
+   "id": "oops",
+   "type": "test.action"
+  }
+ ],
+ "wires": [
+  {
+   "from": {
+    "node": "ev",
+    "port": "then"
+   },
+   "to": {
+    "node": "a",
+    "port": "run"
+   }
+  },
+  {
+   "from": {
+    "node": "v",
+    "port": "out"
+   },
+   "to": {
+    "node": "a",
+    "port": "x"
+   }
+  },
+  {
+   "from": {
+    "node": "a",
+    "port": "failed"
+   },
+   "to": {
+    "node": "oops",
+    "port": "run"
+   }
+  }
+ ],
+ "version": "1"
+}
