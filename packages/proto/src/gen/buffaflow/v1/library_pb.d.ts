@@ -294,6 +294,15 @@ export declare type SaveWorkflowRequest = Message<"buffaflow.v1.SaveWorkflowRequ
    * @generated from field: string name = 3;
    */
   name: string;
+
+  /**
+   * The updated_at of the saved version this graph was edited from (GetWorkflowResponse.updated_at). When set and a
+   * newer save exists, the save is refused with ABORTED ("changed elsewhere"), so one editor never silently replaces
+   * another's work. Unset: the save replaces whatever is stored (last save wins). Unset for a new workflow.
+   *
+   * @generated from field: google.protobuf.Timestamp base_updated_at = 4;
+   */
+  baseUpdatedAt?: Timestamp | undefined;
 };
 
 /**
