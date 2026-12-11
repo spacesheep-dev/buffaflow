@@ -141,9 +141,13 @@ fn a_value_nodes_ref_is_still_refused_when_a_step_that_reads_it_runs_before_its_
     let v = n("v", "test.value", refs(&["a.out"]));
     // b reads v, and b runs first
     let early = g(vec![a("a"), v.clone(), a("b")], vec![w("ev.then", "b.run"), w("b.then", "a.run"), w("a.out", "v.a.out"), w("v.out", "b.in")]);
-    assert_eq!(both(&early), error("a.out", "v: {{ a.out }} reads a, which doesn't run before v"));
+    assert_eq!(both(&early), error("a.out", "v: {{ a.out }} reads a, which doesn't run before b, which reads v"));
     // one reader after a and one before it: every reader counts
     let wires = vec![w("ev.then", "b.run"), w("b.then", "a.run"), w("a.then", "c.run"), w("a.out", "v.a.out"), w("v.out", "b.in"), w("v.out", "c.in")];
     let mixed = g(vec![a("a"), v, a("b"), a("c")], wires);
-    assert_eq!(both(&mixed), error("a.out", "v: {{ a.out }} reads a, which doesn't run before v"));
+    assert_eq!(both(&mixed), error("a.out", "v: {{ a.out }} reads a, which doesn't run before b, which reads v"));
+    // through another value node: b reads u, which reads v, and b runs first
+    let wires = vec![w("ev.then", "b.run"), w("b.then", "a.run"), w("a.out", "v.a.out"), w("v.out", "u.v.out"), w("u.out", "b.in")];
+    let chain = g(vec![a("a"), n("v", "test.value", refs(&["a.out"])), n("u", "test.value", refs(&["v.out"])), a("b")], wires);
+    assert_eq!(both(&chain), error("a.out", "v: {{ a.out }} reads a, which doesn't run before b, which reads v through u"));
 }

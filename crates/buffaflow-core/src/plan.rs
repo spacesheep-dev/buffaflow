@@ -1,7 +1,7 @@
 //! A graph, compiled once per run into what the walker needs: each node's wires by port, the For each bodies,
 //! what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
 use crate::contract::{NodeKind, NodeTypeInfo, PortSpec, Resource};
-use crate::refs::{ref_problems, ref_source_ready, RefSources};
+use crate::refs::{ref_problems, ref_read_too_early, RefSources};
 use crate::util::{field, js_string, parse_duration, to_json, FastMap, Obj};
 use crate::json::Value;
 use std::cell::OnceCell;
@@ -554,7 +554,7 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
             field: |name: &str| plan.field(name).is_some(),
             before: |id: &str| {
                 let value = |n: usize| plan.nodes[n].kind == NodeKind::Value;
-                plan.by_id.get(id).map(|&s| ref_source_ready(s, i, plan.nodes.len(), value, |n| plan.nodes[n].all_exec.iter().map(|t| t.node), |n| readers[n].iter().copied()))
+                plan.by_id.get(id).map(|&s| ref_read_too_early(s, i, plan.nodes.len(), value, |n| plan.nodes[n].all_exec.iter().map(|t| t.node), |n| readers[n].iter().copied()).map(|(r, v)| (plan.nodes[r].id.to_string(), plan.nodes[v].id.to_string())))
             },
         };
         if let Some((_, message)) = ref_problems(&p.id, node, sources).into_iter().next() {
