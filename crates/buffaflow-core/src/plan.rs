@@ -1,7 +1,7 @@
 //! A graph, compiled once per run into what the walker needs: each node's wires by port, the For each bodies,
 //! what is upstream of each Join. Pure: the same graph and node types give the same plan (docs/semantics.md, 1-4).
 use crate::contract::{NodeKind, NodeTypeInfo, PortSpec, Resource};
-use crate::refs::{ref_problems, runs_before, RefSources};
+use crate::refs::{ref_problems, ref_source_ready, RefSources};
 use crate::util::{field, js_string, parse_duration, to_json, FastMap, Obj};
 use crate::json::Value;
 use std::cell::OnceCell;
@@ -536,6 +536,12 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
 
     // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
     let mut ref_error = None;
+    let mut readers: Vec<Vec<usize>> = plan.nodes.iter().map(|_| vec![]).collect();
+    for (to, ports) in data_in.iter().enumerate() {
+        for from in ports.iter().flat_map(|d| d.1.iter()).filter_map(|w| w.from) {
+            readers[from].push(to);
+        }
+    }
     for (i, (p, node)) in plan.nodes.iter().zip(nodes).enumerate() {
         if field(node, "refInputs").and_then(Value::as_array).is_none_or(Vec::is_empty) {
             continue;
@@ -546,7 +552,10 @@ pub fn compile(graph: &Value, node_type: NodeTypes) -> Plan {
                 data_in[i].iter().any(|(name, list)| name == to && list.iter().any(|w| w.from == from && w.port == port))
             },
             field: |name: &str| plan.field(name).is_some(),
-            before: |id: &str| plan.by_id.get(id).map(|&s| plan.nodes[s].kind == NodeKind::Value || runs_before(s, i, plan.nodes.len(), |n| plan.nodes[n].all_exec.iter().map(|t| t.node))),
+            before: |id: &str| {
+                let value = |n: usize| plan.nodes[n].kind == NodeKind::Value;
+                plan.by_id.get(id).map(|&s| ref_source_ready(s, i, plan.nodes.len(), value, |n| plan.nodes[n].all_exec.iter().map(|t| t.node), |n| readers[n].iter().copied()))
+            },
         };
         if let Some((_, message)) = ref_problems(&p.id, node, sources).into_iter().next() {
             ref_error = Some(message);
