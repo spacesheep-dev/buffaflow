@@ -7,7 +7,7 @@
 //! A port of packages/core/src/check.ts. Pure, like `compile`.
 use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortChoiceFor, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
-use crate::refs::{ref_input, ref_problems, ref_source_ready, refs_in, RefSources};
+use crate::refs::{ref_input, ref_problems, ref_read_too_early, refs_in, RefSources};
 use crate::util::{js_string, parse_duration, to_json};
 use crate::json::Value;
 use std::collections::{HashMap, HashSet};
@@ -513,7 +513,7 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
             field: |name: &str| fields.contains_key(name),
             before: |id: &str| {
                 let value = |n: usize| nodes[n].ty.kind == NodeKind::Value;
-                by_id.get(id).map(|&s| ref_source_ready(s, i, nodes.len(), value, |n| nodes[n].all_exec.iter().copied(), |n| readers[n].iter().copied()))
+                by_id.get(id).map(|&s| ref_read_too_early(s, i, nodes.len(), value, |n| nodes[n].all_exec.iter().copied(), |n| readers[n].iter().copied()).map(|(r, v)| (nodes[r].id.to_string(), nodes[v].id.to_string())))
             },
         };
         for (port, message) in ref_problems(p.id, p.node, sources) {

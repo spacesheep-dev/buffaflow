@@ -89,21 +89,22 @@ pub fn runs_before<I: IntoIterator<Item = usize>>(from: usize, to: usize, count:
     false
 }
 
-/// `from` has a value where node `at` reads it: the rule `check_graph` and `compile` both ask of a ref's source. A
-/// value node source always has one (it is worked out when read). A step at `at` reads it as it starts, so `from` must
-/// run before it. A value node has no place of its own: it is worked out where each step that reads it runs, following
-/// value readers through to the steps behind them, so `from` must run before every one of those. A value node no step
-/// reads is never worked out, so there is nothing to refuse ("nothing reads" is its warning).
-pub fn ref_source_ready<I, R>(from: usize, at: usize, count: usize, is_value: impl Fn(usize) -> bool, next: impl Fn(usize) -> I + Copy, readers: impl Fn(usize) -> R) -> bool
+/// The step that would read `from` before it has a value, if any: the rule `check_graph` and `compile` both ask of a
+/// ref's source, as (that step, the node it reads). A value node source always has one (it is worked out when read). A
+/// step at `at` reads it as it starts, so `from` must run before it. A value node has no place of its own: it is worked
+/// out where each step that reads it runs, following value readers through to the steps behind them, so `from` must
+/// run before every one of those. A value node no step reads is never worked out, so there is nothing to refuse
+/// ("nothing reads" is its warning).
+pub fn ref_read_too_early<I, R>(from: usize, at: usize, count: usize, is_value: impl Fn(usize) -> bool, next: impl Fn(usize) -> I + Copy, readers: impl Fn(usize) -> R) -> Option<(usize, usize)>
 where
     I: IntoIterator<Item = usize>,
     R: IntoIterator<Item = usize>,
 {
     if is_value(from) {
-        return true;
+        return None;
     }
     if !is_value(at) {
-        return runs_before(from, at, count, next);
+        return (!runs_before(from, at, count, next)).then_some((at, at));
     }
     let mut seen = vec![false; count];
     seen[at] = true;
@@ -116,11 +117,11 @@ where
             if is_value(r) {
                 todo.push(r);
             } else if !runs_before(from, r, count, next) {
-                return false;
+                return Some((r, v));
             }
         }
     }
-    true
+    None
 }
 
 /// What a graph knows about a ref's source: `check_graph` and `compile` each answer from their own model.
@@ -128,7 +129,8 @@ pub struct RefSources<W, F, B> {
     /// A data wire from `from`.`port` ends at the ref input `to`: (to, from, port).
     pub wired: W,
     pub field: F,
-    /// None: no node with that id; else whether it has run when the reader starts (`ref_source_ready`).
+    /// None: no node with that id; else the step that reads it before it runs and the node that step reads, by id
+    /// (`ref_read_too_early`).
     pub before: B,
 }
 
@@ -137,7 +139,7 @@ pub fn ref_problems<W, F, B>(id: &str, node: &Value, src: RefSources<W, F, B>) -
 where
     W: Fn(&str, &str, &str) -> bool,
     F: Fn(&str) -> bool,
-    B: Fn(&str) -> Option<bool>,
+    B: Fn(&str) -> Option<Option<(String, String)>>,
 {
     let mut out = Vec::new();
     for r in node.get("refInputs").and_then(Value::as_array).into_iter().flatten() {
@@ -160,8 +162,9 @@ where
         if !(src.wired)(name, re.node, re.port) {
             out.push((name.to_string(), format!("{at} needs a wire from {name}")));
         }
-        if before == Some(false) {
-            out.push((name.to_string(), format!("{at} reads {}, which doesn't run before {id}", re.node)));
+        if let Some(Some((step, via))) = &before {
+            let reads = if step == id { String::new() } else if via == id { format!(", which reads {id}") } else { format!(", which reads {id} through {via}") };
+            out.push((name.to_string(), format!("{at} reads {}, which doesn't run before {step}{reads}", re.node)));
         }
     }
     out
