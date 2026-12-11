@@ -89,12 +89,46 @@ pub fn runs_before<I: IntoIterator<Item = usize>>(from: usize, to: usize, count:
     false
 }
 
+/// `from` has a value where node `at` reads it: the rule `check_graph` and `compile` both ask of a ref's source. A
+/// value node source always has one (it is worked out when read). A step at `at` reads it as it starts, so `from` must
+/// run before it. A value node has no place of its own: it is worked out where each step that reads it runs, following
+/// value readers through to the steps behind them, so `from` must run before every one of those. A value node no step
+/// reads is never worked out, so there is nothing to refuse ("nothing reads" is its warning).
+pub fn ref_source_ready<I, R>(from: usize, at: usize, count: usize, is_value: impl Fn(usize) -> bool, next: impl Fn(usize) -> I + Copy, readers: impl Fn(usize) -> R) -> bool
+where
+    I: IntoIterator<Item = usize>,
+    R: IntoIterator<Item = usize>,
+{
+    if is_value(from) {
+        return true;
+    }
+    if !is_value(at) {
+        return runs_before(from, at, count, next);
+    }
+    let mut seen = vec![false; count];
+    seen[at] = true;
+    let mut todo = vec![at];
+    while let Some(v) = todo.pop() {
+        for r in readers(v) {
+            if std::mem::replace(&mut seen[r], true) {
+                continue;
+            }
+            if is_value(r) {
+                todo.push(r);
+            } else if !runs_before(from, r, count, next) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// What a graph knows about a ref's source: `check_graph` and `compile` each answer from their own model.
 pub struct RefSources<W, F, B> {
     /// A data wire from `from`.`port` ends at the ref input `to`: (to, from, port).
     pub wired: W,
     pub field: F,
-    /// None: no node with that id; else whether it has run when the reader starts (upstream of it, or a value node).
+    /// None: no node with that id; else whether it has run when the reader starts (`ref_source_ready`).
     pub before: B,
 }
 

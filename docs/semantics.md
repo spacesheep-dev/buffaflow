@@ -89,6 +89,8 @@ A step's `input` holds every port in the node's `values` and every port a data w
    becomes the value itself, type kept. A `{{ node.port }}` reads another node's output: the node has a ref input
    called `node.port` (`refInputs`) and a data wire from `node.port` into it, which fills it by rule 1. A ref input
    whose source isn't in the graph, isn't wired in, or doesn't run before the node is an error (`compile` and check).
+   A value node is worked out where the steps that read it run, so its refs are judged against those steps (through
+   value readers too): its source must run before every one of them.
    A ref may go on with a path, `{{ node.port.a.b }}`: the first dot after the node ends the port, and the rest is dug
    out of that input's value as `where` paths are (missing: nothing). Refs to one port share its ref input and wire.
    An object or list value is filled the same way: every text at any depth of it is a template, `{{ port }}` and

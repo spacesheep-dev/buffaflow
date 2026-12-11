@@ -7,7 +7,7 @@
 //! A port of packages/core/src/check.ts. Pure, like `compile`.
 use crate::contract::{GraphProblem, NodeKind, NodeTypeInfo, PortChoiceFor, PortSpec};
 use crate::plan::{flow_type, place, valid_id, Flow, NodeTypes, DEFAULT_TIMEOUT, MAX_ITEMS, STATE_NODE};
-use crate::refs::{ref_input, ref_problems, refs_in, runs_before, RefSources};
+use crate::refs::{ref_input, ref_problems, ref_source_ready, refs_in, RefSources};
 use crate::util::{js_string, parse_duration, to_json};
 use crate::json::Value;
 use std::collections::{HashMap, HashSet};
@@ -498,6 +498,12 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
         }
     }
     // ---- refs: each ref input reads node.port through its own wire, from a node that has run by then ----
+    let mut readers: Vec<Vec<usize>> = nodes.iter().map(|_| vec![]).collect();
+    for (to, p) in nodes.iter().enumerate() {
+        for from in p.data_in.iter().flat_map(|d| d.1.iter()).filter_map(|w| w.0) {
+            readers[from].push(to);
+        }
+    }
     for (i, p) in nodes.iter().enumerate() {
         let sources = RefSources {
             wired: |to: &str, from: &str, port: &str| {
@@ -505,7 +511,10 @@ pub fn check_graph(graph: &Value, node_type: NodeTypes) -> Vec<GraphProblem> {
                 p.data_in.iter().any(|(name, list)| name == to && list.iter().any(|w| w.0 == from && w.1 == port))
             },
             field: |name: &str| fields.contains_key(name),
-            before: |id: &str| by_id.get(id).map(|&s| nodes[s].ty.kind == NodeKind::Value || runs_before(s, i, nodes.len(), |n| nodes[n].all_exec.iter().copied())),
+            before: |id: &str| {
+                let value = |n: usize| nodes[n].ty.kind == NodeKind::Value;
+                by_id.get(id).map(|&s| ref_source_ready(s, i, nodes.len(), value, |n| nodes[n].all_exec.iter().copied(), |n| readers[n].iter().copied()))
+            },
         };
         for (port, message) in ref_problems(p.id, p.node, sources) {
             out.err(message, Some(p.id), Some(&port), None);

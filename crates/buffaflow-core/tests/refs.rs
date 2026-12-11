@@ -113,3 +113,37 @@ fn refs_with_a_path_share_the_ports_ref_input_and_are_not_a_ref_inputs_name() {
     let b = n("b", "test.action", json!({ "refInputs": [{ "name": "a.out.title" }] }));
     assert_eq!(both(&g(vec![a("a"), b], wires[..2].to_vec())), error("a.out.title", "b: ref input \"a.out.title\" must be node.port"));
 }
+
+/// A value node has no place of its own: it is worked out where each step that reads it runs (semantics.md, 3), so
+/// its refs are judged against those steps, through value readers too.
+#[test]
+fn a_value_nodes_ref_is_judged_by_the_steps_that_read_it() {
+    let v = |id: &str, names: &[&str]| n(id, "test.value", refs(names));
+    // read by b, after a: a.out has a value whenever v is worked out
+    let line = || vec![w("ev.then", "a.run"), w("a.then", "b.run"), w("a.out", "v.a.out")];
+    let read = g(vec![a("a"), v("v", &["a.out"]), a("b")], [line(), vec![w("v.out", "b.in")]].concat());
+    assert_eq!(both(&read), (vec![], None));
+    // through another value node to the step behind it
+    let through = g(vec![a("a"), v("v", &["a.out"]), v("u", &["v.out"]), a("b")], [line(), vec![w("v.out", "u.v.out"), w("u.out", "b.in")]].concat());
+    assert_eq!(both(&through), (vec![], None));
+    // inside a For each: the body step reads v, and the For each has run by then
+    let wires = vec![w("ev.then", "each.run"), w("each.each", "body.run"), w("each.item", "v.each.item"), w("v.out", "body.in")];
+    let each = g(vec![n("each", "flow.for_each", json!({ "values": { "items": [1, 2] } })), v("v", &["each.item"]), a("body")], wires);
+    assert_eq!(both(&each), (vec![], None));
+    // nothing reads v: it is never worked out, so only "nothing reads" is said
+    let unread = g(vec![a("a"), v("v", &["a.out"])], vec![w("ev.then", "a.run"), w("a.out", "v.a.out")]);
+    assert_eq!(both(&unread).0, vec![("warning".into(), String::new(), "nothing reads v".into())]);
+    assert_eq!(both(&unread).1, None);
+}
+
+#[test]
+fn a_value_nodes_ref_is_still_refused_when_a_step_that_reads_it_runs_before_its_source() {
+    let v = n("v", "test.value", refs(&["a.out"]));
+    // b reads v, and b runs first
+    let early = g(vec![a("a"), v.clone(), a("b")], vec![w("ev.then", "b.run"), w("b.then", "a.run"), w("a.out", "v.a.out"), w("v.out", "b.in")]);
+    assert_eq!(both(&early), error("a.out", "v: {{ a.out }} reads a, which doesn't run before v"));
+    // one reader after a and one before it: every reader counts
+    let wires = vec![w("ev.then", "b.run"), w("b.then", "a.run"), w("a.then", "c.run"), w("a.out", "v.a.out"), w("v.out", "b.in"), w("v.out", "c.in")];
+    let mixed = g(vec![a("a"), v, a("b"), a("c")], wires);
+    assert_eq!(both(&mixed), error("a.out", "v: {{ a.out }} reads a, which doesn't run before v"));
+}
