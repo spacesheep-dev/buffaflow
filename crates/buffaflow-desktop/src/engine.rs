@@ -1,27 +1,59 @@
 //! Where runs come from, on a thread of its own: the engine in this process (`buffaflow::app::App` holds `Rc`s, so it
 //! never crosses threads), or a host over HTTPS (remote.rs), whose calls block. The window sends it requests and gets
-//! each answer on a channel.
-use crate::remote::Remote;
+//! each answer on a channel. It opens the source itself, so the window is up first: the phase says how far it got.
+use crate::remote::{Hosted, Scope};
 use buffaflow::app::App;
 use buffaflow_core::json::Value;
 use buffaflow_core::{parse_js, ListRunsQuery, RunIndexRow, RunView, Signal};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 /// What to open.
 pub enum Open {
     /// A project's runs file, run by the engine in this process; `host` runs its steps (BUFFAFLOW_HOST).
     Local { db: PathBuf, host: Option<String> },
-    /// A host at a URL (docs/hosts.md), with a key when it signs people in, and the scope to open (`me`: the
-    /// caller's own).
-    Remote { url: String, key: Option<String>, scope: String },
+    /// A host at a URL (docs/hosts.md): signed in when it asks, the scope to open (`me`: the caller's own).
+    Remote(Hosted),
 }
 
-/// Where the runs are, once open: one, for the thread's life, so its size doesn't matter.
-#[allow(clippy::large_enum_variant)]
-enum Source {
-    Local(App),
-    Remote(Remote),
+/// How far the engine thread has got, for the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phase {
+    /// Finding the host (its name as typed), or opening the runs file.
+    Finding(String),
+    /// The host signs people in, and there's no key: the sheet.
+    SignIn(Sheet),
+    Ready(Ready),
+    /// Can't open it: why.
+    Failed(String),
+}
+
+/// The sign-in sheet: the digits to check in the browser, and the page to confirm them on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sheet {
+    pub host: String,
+    pub digits: String,
+    pub url: String,
+    /// The code ended (expired, turned down) or couldn't start: why. "Get a new code" starts again.
+    pub ended: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ready {
+    /// Where the runs are, for the status bar: the folder, or "Spacesheep · James".
+    pub place: String,
+    /// The owners whose flows the caller may open (WhoAmI): none for a runs file.
+    pub scopes: Vec<Scope>,
+    pub scope: String,
+    /// Retry and reset: an owner's, not a member's.
+    pub can_change: bool,
+}
+
+pub type Shared = Arc<Mutex<Phase>>;
+
+pub fn set(phase: &Shared, p: Phase) {
+    *phase.lock().unwrap() = p;
 }
 
 pub enum Ask {
@@ -45,6 +77,10 @@ pub enum Ask {
         id: String,
         payload: Value,
     },
+    /// Open another owner's flows on the host (a scope from WhoAmI).
+    Scope(String),
+    /// The sign-in code ended: start a new one.
+    SignIn,
 }
 
 pub enum Answer {
@@ -58,49 +94,53 @@ pub enum Answer {
 #[derive(Clone)]
 pub struct Engine {
     tx: Sender<(Ask, Sender<Answer>)>,
-    /// Where the runs are, for the status bar: the folder, or "Spacesheep · James".
-    pub place: String,
+    phase: Shared,
 }
 
 impl Engine {
-    /// Open the runs file, or find the host and ask who the key is there: an error says why it can't.
-    pub fn start(open: Open) -> Result<Engine, String> {
+    /// Open the runs file, or find the host (signing in when it asks), on the engine thread: this returns at once,
+    /// and the phase says how far it got.
+    pub fn start(open: Open) -> Engine {
         let (tx, rx) = channel::<(Ask, Sender<Answer>)>();
-        let (ready_tx, ready_rx) = channel();
-        std::thread::Builder::new()
-            .name("buffaflow-engine".into())
-            .spawn(move || {
-                let opened = match open {
-                    Open::Local { db, host } => App::open(&db.to_string_lossy(), host).map(Source::Local).map_err(|e| e.to_string()),
-                    Open::Remote { url, key, scope } => Remote::open(&url, key, &scope).map(Source::Remote),
+        let phase: Shared = Arc::new(Mutex::new(Phase::Finding(match &open {
+            Open::Local { db, .. } => place(db),
+            Open::Remote(h) => crate::remote::host_name(&h.url),
+        })));
+        let shared = phase.clone();
+        let started = std::thread::Builder::new().name("buffaflow-engine".into()).spawn(move || match open {
+            Open::Local { db, host } => {
+                let mut app = match App::open(&db.to_string_lossy(), host) {
+                    Ok(app) => app,
+                    Err(e) => return set(&shared, Phase::Failed(e.to_string())),
                 };
-                let mut source = match opened {
-                    Ok(source) => {
-                        let _ = ready_tx.send(Ok(match &source {
-                            Source::Local(app) => {
-                                let folder = std::path::Path::new(&app.db).parent().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                                folder.replace(&std::env::var("HOME").unwrap_or_default(), "~")
-                            }
-                            Source::Remote(r) => r.label(),
-                        }));
-                        source
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                        return;
-                    }
-                };
+                set(&shared, Phase::Ready(Ready { place: place(&db), can_change: true, ..Default::default() }));
                 for (ask, reply) in rx {
-                    let answered = match &mut source {
-                        Source::Local(app) => answer(app, ask),
-                        Source::Remote(remote) => remote.answer(ask),
-                    };
-                    let _ = reply.send(answered.unwrap_or_else(Answer::Failed));
+                    let _ = reply.send(answer(&mut app, ask).unwrap_or_else(Answer::Failed));
                 }
-            })
-            .map_err(|e| e.to_string())?;
-        let place = ready_rx.recv().map_err(|e| e.to_string())??;
-        Ok(Engine { tx, place })
+            }
+            Open::Remote(h) => crate::remote::run(h, rx, shared),
+        });
+        if let Err(e) = started {
+            set(&phase, Phase::Failed(e.to_string()));
+        }
+        Engine { tx, phase }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase.lock().unwrap().clone()
+    }
+
+    /// The phase once `done` says so, or the last one after `wait` (tests).
+    #[cfg(test)]
+    pub fn until(&self, wait: std::time::Duration, done: impl Fn(&Phase) -> bool) -> Phase {
+        let by = std::time::Instant::now() + wait;
+        loop {
+            let p = self.phase();
+            if done(&p) || std::time::Instant::now() > by {
+                return p;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// Ask, and get the answer's channel: block on it off the main thread.
@@ -158,7 +198,15 @@ fn answer(app: &mut App, ask: Ask) -> Result<Answer, String> {
             app.settle(&run, 5_000.0).map_err(e)?;
             Ok(Answer::Done)
         }
+        // One owner, no sign-in.
+        Ask::Scope(_) | Ask::SignIn => Ok(Answer::Done),
     }
+}
+
+/// A runs file's folder, `~` for home.
+fn place(db: &std::path::Path) -> String {
+    let folder = db.parent().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    folder.replace(&std::env::var("HOME").unwrap_or_default(), "~")
 }
 
 /// A signal's id, new each time: a second click is a second answer, which the step no longer waits for.
@@ -183,7 +231,7 @@ mod tests {
     #[ignore]
     fn retry_appends_to_the_journal() {
         let (Ok(db), Ok(run)) = (std::env::var("BFDESK_DB"), std::env::var("BFDESK_RUN")) else { return };
-        let engine = Engine::start(Open::Local { db: db.into(), host: std::env::var("BUFFAFLOW_HOST").ok() }).unwrap();
+        let engine = Engine::start(Open::Local { db: db.into(), host: std::env::var("BUFFAFLOW_HOST").ok() });
         let Answer::Run(b) = engine.ask(Ask::Load { run: run.clone(), seen: 0 }).recv().unwrap() else { panic!("load") };
         let before = b.1.len();
         let failed = b.0.steps.iter().find(|s| s.status.to_ascii_lowercase().ends_with("failed") && s.error.is_some()).unwrap().step.clone();

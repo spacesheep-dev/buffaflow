@@ -1,10 +1,12 @@
 //! Buffaflow's desktop app: `buffaflow-desktop [folder] [--run <id>]` opens a project's runs.sqlite (the current
 //! folder when none is given), its steps going to the host at BUFFAFLOW_HOST, as with `buffaflow dev`.
 //! `buffaflow-desktop --host <url> [--scope <scope>]` opens a host's flows instead (docs/hosts.md): Spacesheep, or
-//! `buffaflow dev` on this machine. Its key, when it signs people in, is BFDESK_KEY.
+//! `buffaflow dev` on this machine. When it signs people in, the window shows a connect code to confirm in the browser,
+//! and the key is kept in the Keychain; BFDESK_KEY, when set, is the key instead.
 #[cfg(test)]
 mod e2e;
 mod engine;
+mod keys;
 mod model;
 mod remote;
 mod ui;
@@ -12,6 +14,8 @@ mod ui;
 use gpui::prelude::*;
 use gpui::{point, px, size, App, Application, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 gpui::actions!(app, [Quit]);
 
@@ -20,7 +24,7 @@ const USAGE: &str = "usage: buffaflow-desktop [folder] [--run <id>]
   folder: holds runs.sqlite (default: this folder); BUFFAFLOW_HOST: the host that runs steps, for a retry
   --host: a host's flows (https://…, or http://127.0.0.1:<port> for buffaflow dev); or BFDESK_HOST
   --scope: whose flows on it (default me: your own); or BFDESK_SCOPE
-  BFDESK_KEY: the key, for a host that signs people in";
+  BFDESK_KEY: the key, for a host that signs people in (else a connect code, the key kept in the Keychain)";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -41,7 +45,14 @@ fn main() {
         }
     }
     let open = match host {
-        Some(url) => engine::Open::Remote { url, key: std::env::var("BFDESK_KEY").ok(), scope: scope.unwrap_or_else(|| "me".into()) },
+        Some(url) => engine::Open::Remote(remote::Hosted {
+            url,
+            key: std::env::var("BFDESK_KEY").ok(),
+            scope: scope.unwrap_or_else(|| "me".into()),
+            keys: Arc::new(keys::Keychain { service: keys::SERVICE.into() }),
+            device: format!("Buffaflow on {}", mac_name()),
+            every: Duration::from_secs(2),
+        }),
         None => {
             let folder = folder.unwrap_or_else(|| PathBuf::from(".")).canonicalize().unwrap_or_else(|e| {
                 eprintln!("buffaflow-desktop: {e}");
@@ -55,10 +66,8 @@ fn main() {
             engine::Open::Local { db, host: std::env::var("BUFFAFLOW_HOST").ok() }
         }
     };
-    let engine = engine::Engine::start(open).unwrap_or_else(|e| {
-        eprintln!("buffaflow-desktop: {e}");
-        std::process::exit(1)
-    });
+    // The window opens at once; the engine thread finds the host (or opens the runs file) behind it.
+    let engine = engine::Engine::start(open);
 
     Application::new().run(move |cx: &mut App| {
         ui::bind_keys(cx);
@@ -87,4 +96,16 @@ fn main() {
             cx.activate(true);
         }
     });
+}
+
+/// This Mac's name, as Sharing settings show it ("James's MacBook"), for the key's name on the host.
+fn mac_name() -> String {
+    std::process::Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "this Mac".into())
 }
