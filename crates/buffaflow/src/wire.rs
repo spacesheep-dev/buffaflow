@@ -379,6 +379,27 @@ fn payload_to(v: &Value) -> Value {
     }
 }
 
+fn payload_from(p: Option<&Value>) -> Value {
+    match p {
+        Some(p) if field(p, "blob").is_some() => {
+            let b = &p["blob"];
+            json!({ "blob": text(b, "blob"), "bytes": number(b, "bytes") })
+        }
+        Some(p) => field(p, "value").cloned().unwrap_or(Value::Null),
+        None => Value::Null,
+    }
+}
+fn signal_from(s: Option<&Value>) -> Value {
+    let s = s.unwrap_or(&Value::Null);
+    let mut o = Obj::new();
+    o.insert("id".into(), text(s, "id").into());
+    o.insert("name".into(), text(s, "name").into());
+    if let Some(payload) = field(s, "payload") {
+        o.insert("payload".into(), payload.clone());
+    }
+    o.into()
+}
+
 // ---------- the journal ----------
 
 /// A format-1 entry (the contract's JSON, as a journal line has it) as a JournalEntry message.
@@ -478,6 +499,105 @@ pub fn entry_to(e: &Value) -> Result<Value> {
     Ok(o.into())
 }
 
+/// A JournalEntry message as a format-1 entry, keys in the engine's order (wire.ts's journalEntryFromProto): what a
+/// client of a host reads back as the journal line the engine wrote.
+pub fn entry_from(m: &Value) -> Result<Value> {
+    let mut e = Obj::new();
+    e.insert("seq".into(), number(m, "seq").into());
+    e.insert("at".into(), time_from(field(m, "at")).unwrap_or(0.0).into());
+    let strs = |e: &mut Obj, b: &Value, names: &[&str]| {
+        for name in names {
+            e.insert((*name).into(), text(b, name).into());
+        }
+    };
+    let next = |b: &Value| Value::from(list(b, "next").to_vec());
+    let cases = ["runStarted", "stepStarted", "stepDone", "stepWaiting", "stepFailed", "signalReceived", "signalTaken", "stepTimedOut", "jobCancelRequested", "stepReset", "stateSet", "runEnded"];
+    let Some((case, b)) = cases.iter().find_map(|c| field(m, c).map(|b| (*c, b))) else { return Err(invalid("a journal entry with nothing in it".into())) };
+    match case {
+        "runStarted" => {
+            e.insert("type".into(), "run_started".into());
+            e.insert("format".into(), number(b, "format").into());
+            strs(&mut e, b, &["run", "scope"]);
+            copy(b, &mut e, &["workflow", "trace"]);
+            e.insert("graph".into(), graph_from(field(b, "graph").unwrap_or(&Value::Null)));
+            e.insert("input".into(), payload_from(field(b, "input")));
+            copy(b, &mut e, &["startKey", "actor"]);
+            e.insert("nodeTypes".into(), field(b, "nodeTypes").cloned().unwrap_or(json!({})));
+        }
+        "stepStarted" => {
+            e.insert("type".into(), "step_started".into());
+            strs(&mut e, b, &["step", "node"]);
+            e.insert("input".into(), payload_from(field(b, "input")));
+            strs(&mut e, b, &["key"]);
+            e.insert("attempt".into(), number(b, "attempt").into());
+        }
+        "stepDone" => {
+            e.insert("type".into(), "step_done".into());
+            strs(&mut e, b, &["step"]);
+            e.insert("outputs".into(), payload_from(field(b, "outputs")));
+            strs(&mut e, b, &["port"]);
+            e.insert("next".into(), next(b));
+        }
+        "stepWaiting" => {
+            e.insert("type".into(), "step_waiting".into());
+            strs(&mut e, b, &["step"]);
+            e.insert("wait".into(), wait_from(field(b, "wait").ok_or_else(|| invalid("step_waiting without a wait".into()))?)?);
+            e.insert("deadline".into(), time_from(field(b, "deadline")).map_or(Value::Null, Value::from));
+        }
+        "stepFailed" => {
+            e.insert("type".into(), "step_failed".into());
+            strs(&mut e, b, &["step"]);
+            e.insert("attempt".into(), number(b, "attempt").into());
+            strs(&mut e, b, &["message"]);
+            let then = if let Some(at) = time_from(field(b, "retryAt")) {
+                json!({ "retryAt": at })
+            } else if let Some(port) = field(b, "failedPort") {
+                json!({ "port": "failed", "next": next(port) })
+            } else if field(b, "ask").is_some() {
+                json!({ "ask": true })
+            } else {
+                json!({ "runFails": true })
+            };
+            e.insert("then".into(), then);
+        }
+        "signalReceived" => {
+            e.insert("type".into(), "signal_received".into());
+            e.insert("signal".into(), signal_from(field(b, "signal")));
+        }
+        "signalTaken" => {
+            e.insert("type".into(), "signal_taken".into());
+            strs(&mut e, b, &["signalId", "step"]);
+        }
+        "stepTimedOut" => {
+            e.insert("type".into(), "step_timed_out".into());
+            strs(&mut e, b, &["step"]);
+            e.insert("port".into(), if text(b, "port").is_empty() { Value::Null } else { "timeout".into() });
+            e.insert("next".into(), next(b));
+        }
+        "jobCancelRequested" => {
+            e.insert("type".into(), "job_cancel_requested".into());
+            strs(&mut e, b, &["step", "job"]);
+        }
+        "stepReset" => {
+            e.insert("type".into(), "step_reset".into());
+            strs(&mut e, b, &["step"]);
+            e.insert("by".into(), enum_from(RESET_BY, field(b, "by")).ok_or_else(|| invalid("unknown step reset".into()))?.into());
+            copy(b, &mut e, &["actor"]);
+        }
+        "stateSet" => {
+            e.insert("type".into(), "state_set".into());
+            strs(&mut e, b, &["field"]);
+            e.insert("value".into(), payload_from(field(b, "value")));
+        }
+        _ => {
+            e.insert("type".into(), "run_ended".into());
+            e.insert("status".into(), run_status_from(field(b, "status").unwrap_or(&Value::Null))?.into());
+            copy(b, &mut e, &["reason", "outputs", "code"]);
+        }
+    }
+    Ok(e.into())
+}
+
 // ---------- the engine's calls ----------
 
 /// A StartRunRequest as the contract's StartRequest JSON (scope "" when the caller gave none).
@@ -565,6 +685,65 @@ pub fn run_view_to(v: &Value) -> Result<Value> {
     o.insert("input".into(), v.get("input").cloned().unwrap_or(Value::Null));
     put(&mut o, "steps", list(v, "steps").iter().map(step_view_to).collect::<Result<Vec<_>>>()?);
     copy(v, &mut o, &["outputs", "lastSeq"]);
+    Ok(o.into())
+}
+/// A RunIndexRow message as the contract's JSON (wire.ts's runIndexRowFromProto), keys in the engine's order.
+pub fn index_row_from(m: &Value) -> Result<Value> {
+    let mut o = Obj::new();
+    for key in ["run", "scope", "workflow", "graphVersion"] {
+        o.insert(key.into(), text(m, key).into());
+    }
+    o.insert("status".into(), run_status_from(field(m, "status").unwrap_or(&Value::Null))?.into());
+    o.insert("startedAt".into(), time_from(field(m, "startedAt")).unwrap_or(0.0).into());
+    o.insert("updatedAt".into(), time_from(field(m, "updatedAt")).unwrap_or(0.0).into());
+    if let Some(at) = time_from(field(m, "endedAt")) {
+        o.insert("endedAt".into(), at.into());
+    }
+    copy(m, &mut o, &["summary"]);
+    if let Some(at) = time_from(field(m, "deadline")) {
+        o.insert("deadline".into(), at.into());
+    }
+    if let Some(on) = enum_from(WAIT_ON, field(m, "waitingOn")) {
+        o.insert("waitingOn".into(), on.into());
+    }
+    o.insert("steps".into(), number(m, "steps").into());
+    Ok(o.into())
+}
+/// As the engine builds it: a step with a wait has a deadline, null when it has none.
+fn step_view_from(m: &Value) -> Result<Value> {
+    let mut o = Obj::new();
+    o.insert("step".into(), text(m, "step").into());
+    o.insert("node".into(), text(m, "node").into());
+    o.insert("status".into(), enum_from(STEP_STATUS, field(m, "status")).ok_or_else(|| invalid(format!("unknown step status: {}", text(m, "status"))))?.into());
+    o.insert("attempts".into(), number(m, "attempts").into());
+    for key in ["startedAt", "endedAt"] {
+        if let Some(at) = time_from(field(m, key)) {
+            o.insert(key.into(), at.into());
+        }
+    }
+    copy(m, &mut o, &["firstSeq", "lastSeq"]);
+    let deadline = time_from(field(m, "deadline"));
+    if let Some(wait) = field(m, "waitingOn") {
+        o.insert("waitingOn".into(), wait_from(wait)?);
+        o.insert("deadline".into(), deadline.map_or(Value::Null, Value::from));
+    } else if let Some(at) = deadline {
+        o.insert("deadline".into(), at.into());
+    }
+    copy(m, &mut o, &["error"]);
+    if let Some(items) = field(m, "items") {
+        o.insert("items".into(), items.clone());
+    }
+    Ok(o.into())
+}
+/// A RunView message as the contract's JSON.
+pub fn run_view_from(m: &Value) -> Result<Value> {
+    let mut o = Obj::new();
+    o.insert("index".into(), index_row_from(field(m, "index").ok_or_else(|| invalid("a run without its index row".into()))?)?);
+    o.insert("graph".into(), graph_from(field(m, "graph").unwrap_or(&Value::Null)));
+    o.insert("input".into(), field(m, "input").cloned().unwrap_or(Value::Null));
+    o.insert("steps".into(), list(m, "steps").iter().map(step_view_from).collect::<Result<Vec<_>>>()?.into());
+    copy(m, &mut o, &["outputs"]);
+    o.insert("lastSeq".into(), number(m, "lastSeq").into());
     Ok(o.into())
 }
 pub fn problem_to(p: &Value) -> Value {
