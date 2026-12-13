@@ -1,0 +1,29 @@
+syntax = "proto3";
+package buffaflow.v1;
+
+// Who the caller is on this host, and which owners' flows they may open.
+service AccessService {
+  rpc WhoAmI(WhoAmIRequest) returns (WhoAmIResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message WhoAmIRequest {}
+
+message WhoAmIResponse {
+  // Shown in the app's sidebar: a display name, else the email.
+  string name = 1;
+  // Empty on a host without accounts (buffaflow dev).
+  string email = 2;
+  // The caller's own first, then each team, by title.
+  repeated AccessScope scopes = 3;
+}
+
+message AccessScope {
+  // What goes in the API's {scope}: "user:<id>" or "team:<org id>". Never a slug.
+  string scope = 1;
+  // "You", or the team's name.
+  string title = 2;
+  // True when the caller may retry, reset, start and change (owner). Members read and answer.
+  bool can_change = 3;
+}
