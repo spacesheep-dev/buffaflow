@@ -40,7 +40,7 @@ impl From<Error> for Fail {
     }
 }
 /// The calls a GET may make: the ones with `idempotency_level = NO_SIDE_EFFECTS` in the protos.
-const READS: [&str; 11] = ["ListRuns", "GetRun", "ListRunEvents", "GetPayload", "WatchRun", "ExportJournal", "ListAllNodeTypes", "ListWorkflows", "GetWorkflow", "CheckGraph", "GetSettings"];
+const READS: [&str; 12] = ["ListRuns", "GetRun", "ListRunEvents", "GetPayload", "WatchRun", "ExportJournal", "ListAllNodeTypes", "ListWorkflows", "GetWorkflow", "CheckGraph", "GetSettings", "WhoAmI"];
 
 fn fail(status: u16, code: &'static str, message: impl Into<String>) -> Fail {
     Fail { status, code, message: message.into() }
@@ -480,6 +480,8 @@ impl App {
             Ok(Reply::Full { status: 204, headers: vec![], body: vec![] })
         } else if connect {
             self.connect(&req)
+        } else if req.path == "/.well-known/buffaflow" && (req.method == "GET" || req.method == "HEAD") {
+            well_known(&req)
         } else if req.method != "GET" && req.method != "HEAD" {
             Err(fail(404, "not_found", format!("no {} {}", req.method, req.path)))
         } else {
@@ -741,6 +743,8 @@ impl App {
                 let problems: Vec<Value> = self.check(&graph).iter().map(wire::problem_to).collect();
                 ok(if problems.is_empty() { json!({}) } else { json!({ "problems": problems }) })
             }
+            // One person on one machine, no accounts: every run here is theirs to change (docs/hosts.md).
+            ("AccessService", "WhoAmI") => ok(json!({ "name": "This Mac", "scopes": [{ "scope": "me", "title": "This Mac", "canChange": true }] })),
             ("LibraryService", "GetSettings") => {
                 let t = telemetry();
                 ok(if t.as_object().is_some_and(|o| o.is_empty()) { json!({}) } else { json!({ "telemetry": t }) })
@@ -917,6 +921,14 @@ impl App {
     }
 }
 
+/// What the desktop app reads first (docs/hosts.md, section 1): the API at this server's own origin, as the request
+/// named it (only a local name gets this far), and no sign-in.
+fn well_known(req: &Request) -> Answered<Reply> {
+    let host = req.header("host").ok_or_else(|| invalid("host: is required"))?;
+    let body = to_json(&json!({ "contract": 1, "name": "This Mac", "api": format!("http://{host}") }));
+    Ok(Reply::Full { status: 200, headers: vec![("content-type".into(), "application/json".into()), ("cache-control".into(), "public, max-age=300".into())], body: body.into_bytes() })
+}
+
 /// One entry for a live view: a WatchRunResponse in its envelope.
 fn watch_message(entry: &Value) -> Vec<u8> {
     match wire::entry_to(entry) {
@@ -1009,6 +1021,45 @@ mod tests {
         assert_eq!((status, ids(&list)), (200, vec!["kept"]));
         assert_eq!(get(&mut app, "EngineService/ListRuns", json!({})), (200, json!({})));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the desktop app reads first, and who it is here (docs/hosts.md): only for this machine, as every route.
+    #[test]
+    fn answers_the_desktop_app_on_this_machine_only() {
+        let mut app = App::open(":memory:", None).unwrap();
+        let well_known = |app: &mut App, headers: Vec<(&str, &str)>| {
+            let headers = headers.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            match app.handle(Request { method: "GET".into(), path: "/.well-known/buffaflow".into(), query: String::new(), headers, body: vec![] }) {
+                Reply::Full { status, headers, body } => (status, headers, parse_js(std::str::from_utf8(&body).unwrap()).unwrap()),
+                _ => panic!("a stream"),
+            }
+        };
+        for host in ["127.0.0.1:7420", "localhost:61234", "[::1]:7420"] {
+            let (status, headers, body) = well_known(&mut app, vec![("host", host)]);
+            assert_eq!((status, body), (200, json!({ "contract": 1, "name": "This Mac", "api": format!("http://{host}") })));
+            assert!(headers.contains(&("cache-control".into(), "public, max-age=300".into())), "{headers:?}");
+        }
+        // A name pointed at this machine, or a page on another site: refused, as the API is.
+        let (status, _, body) = well_known(&mut app, vec![("host", "flows.example.com:7420")]);
+        assert_eq!((status, body["error"]["code"].as_str()), (403, Some("forbidden")));
+        let (status, _, _) = well_known(&mut app, vec![("host", "127.0.0.1:7420"), ("origin", "https://evil.example")]);
+        assert_eq!(status, 403);
+        assert_eq!(well_known(&mut app, vec![]).0, 400);
+
+        // WhoAmI: one scope, "me", that may change everything; a read, so a GET answers too.
+        let me = json!({ "name": "This Mac", "scopes": [{ "scope": "me", "title": "This Mac", "canChange": true }] });
+        let post = Request {
+            method: "POST".into(),
+            path: "/buffaflow.v1.AccessService/WhoAmI".into(),
+            query: String::new(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: b"{}".to_vec(),
+        };
+        match app.handle(post) {
+            Reply::Full { status, body, .. } => assert_eq!((status, parse_js(std::str::from_utf8(&body).unwrap()).unwrap()), (200, me.clone())),
+            _ => panic!("a stream"),
+        }
+        assert_eq!(get(&mut app, "AccessService/WhoAmI", json!({})), (200, me));
     }
 
     /// Archive and restore: out of the list unless asked, nothing deleted, the file's time kept.

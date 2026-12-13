@@ -4,7 +4,6 @@ use crate::engine::{Answer, Ask, Engine};
 use crate::model::{self, Buffer, Line, LineKind, RunRow, State};
 use gpui::prelude::*;
 use gpui::{actions, div, px, rgb, uniform_list, AnyElement, App, Context, Div, FocusHandle, FontWeight, MouseButton, Rgba, ScrollStrategy, SharedString, UniformListScrollHandle, Window};
-use std::path::PathBuf;
 use std::time::Duration;
 
 actions!(buffaflow, [Down, Up, RetryStep, ResetFromHere, FirstFailure]);
@@ -46,7 +45,6 @@ fn state_color(s: State) -> u32 {
 
 pub struct RunWindow {
     engine: Engine,
-    folder: PathBuf,
     focus: FocusHandle,
     runs: Vec<RunRow>,
     tabs: Vec<String>,
@@ -60,11 +58,10 @@ pub struct RunWindow {
 }
 
 impl RunWindow {
-    pub fn new(engine: Engine, folder: PathBuf, run: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(engine: Engine, run: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window);
-        let mut me =
-            RunWindow { engine, folder, focus, runs: vec![], tabs: vec![], run: None, buffer: None, seen: 0, cursor: 0, journal_scroll: UniformListScrollHandle::new(), message: None, busy: false };
+        let mut me = RunWindow { engine, focus, runs: vec![], tabs: vec![], run: None, buffer: None, seen: 0, cursor: 0, journal_scroll: UniformListScrollHandle::new(), message: None, busy: false };
         if let Some(run) = run {
             me.open(run, cx);
         }
@@ -122,7 +119,7 @@ impl RunWindow {
                 let buffer = Buffer::new(&view, &journal);
                 self.cursor = match keep {
                     Some((step, label)) if !first => buffer.lines.iter().position(|l| l.step == step && l.label == label).unwrap_or(0),
-                    _ => buffer.first_failure().unwrap_or(0),
+                    _ => buffer.first_failure().or_else(|| buffer.first_ask()).unwrap_or(0),
                 };
                 self.buffer = Some(buffer);
                 self.scroll_journal();
@@ -210,6 +207,15 @@ impl RunWindow {
         self.act(Ask::Reset { run, node: node.clone() }, format!("resetting from {node}…"), cx)
     }
 
+    /// Answer the selected step, which waits on a person, with one of its choices.
+    fn answer(&mut self, choice: model::Choice, cx: &mut Context<Self>) {
+        let Some((run, d)) = self.selected_detail() else { return };
+        if !d.answers.contains(&choice) {
+            return;
+        }
+        self.act(Ask::Answer { run, id: crate::engine::signal_id(), payload: choice.payload }, format!("answering “{}”…", choice.label), cx)
+    }
+
     fn selected_detail(&self) -> Option<(String, model::Detail)> {
         let b = self.buffer.as_ref()?;
         Some((b.run.clone(), b.detail(b.lines.get(self.cursor)?)))
@@ -289,7 +295,7 @@ impl Render for RunWindow {
                     .min_h(px(0.))
                     .child(self.sidebar(cx))
                     .child(div().flex().flex_col().flex_1().min_w(px(0.)).border_l_1().border_r_1().border_color(c(RULE)).child(self.header()).child(self.buffer_view(cx)).child(self.journal_view(cx)))
-                    .child(self.detail_view()),
+                    .child(self.detail_view(cx)),
             )
             .child(self.command_line())
             .child(self.status_bar())
@@ -546,7 +552,7 @@ impl RunWindow {
         div().flex().flex_col().flex_1().min_h(px(0.)).child(tabs).child(list)
     }
 
-    fn detail_view(&self) -> impl IntoElement {
+    fn detail_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut pane = div().w(px(300.)).flex_none().flex().flex_col().gap(px(14.)).bg(c(PANEL)).p(px(16.)).id("detail").overflow_y_scroll();
         let Some((_, d)) = self.selected_detail() else { return pane };
         pane = pane.child(div().flex().flex_col().child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(d.title.clone())).child(caps(d.subtitle.clone())));
@@ -555,6 +561,25 @@ impl RunWindow {
         }
         if d.state == State::Failed && d.step.is_some() {
             pane = pane.child(div().flex().gap(px(8.)).child(button("Retry step", "⌘R", false)).child(button("Reset", "⇧⌘R", false)));
+        }
+        if !d.answers.is_empty() {
+            let mut row = div().flex().flex_wrap().gap(px(8.));
+            for (i, choice) in d.answers.iter().enumerate() {
+                let picked = choice.clone();
+                row = row.child(
+                    div()
+                        .id(("answer", i))
+                        .px(px(10.))
+                        .py(px(3.))
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(c(if i == 0 { ACCENT } else { RULE }))
+                        .text_color(c(if i == 0 { ACCENT } else { TEXT }))
+                        .child(choice.label.clone())
+                        .on_click(cx.listener(move |this, _, _, cx| this.answer(picked.clone(), cx))),
+                );
+            }
+            pane = pane.child(div().flex().flex_col().gap(px(6.)).child(caps("WAITING ON YOUR ANSWER")).child(row));
         }
         let kv = |k: &'static str, v: String| div().flex().child(div().w(px(64.)).flex_none().text_color(c(SECONDARY)).child(k)).child(div().flex_1().child(v));
         let mut step = div().flex().flex_col().child(caps("STEP"));
@@ -626,11 +651,10 @@ impl RunWindow {
         let mut bar = div().h(px(24.)).flex_none().flex().items_center().bg(c(STATUS)).border_t_1().border_color(c(RULE)).text_size(px(11.)).text_color(c(SECONDARY));
         let Some(b) = &self.buffer else { return bar.child(cell(div()).child("engine ready")) };
         let item = b.lines.get(self.cursor).map(|l| b.detail(l)).map(|d| d.title).unwrap_or_default();
-        let folder = self.folder.to_string_lossy().replace(&std::env::var("HOME").unwrap_or_default(), "~");
         bar = bar
             .child(cell(div()).font_weight(FontWeight::BOLD).text_color(c(if b.failed() { RED } else { TEXT })).child(b.status.to_ascii_uppercase()))
             .child(cell(div().flex().gap(px(6.))).child(div().text_color(c(ACCENT)).child("●")).child("engine ready"))
-            .child(cell(div()).child(folder))
+            .child(cell(div()).child(self.engine.place.clone()))
             .child(cell(div()).child(format!("✓ {}  ◐ {}  ✗ {}  · {}", b.counts.done, b.counts.waiting, b.counts.failed, b.counts.not_run)))
             .child(div().flex_1())
             .child(cell(div()).child(item))

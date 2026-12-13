@@ -122,6 +122,48 @@ pub struct Detail {
     pub tries: Vec<Try>,
     pub max_tries: Option<u64>,
     pub state: State,
+    /// The step waits on a person's answer: what they can answer.
+    pub answers: Vec<Choice>,
+}
+
+/// One answer a person can give a step that waits on one, and what it sends (the signal `answer`'s payload).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    pub payload: Value,
+}
+
+/// What a person can answer a waiting step with, as the web app offers them (packages/ui waiting.tsx's choicesFor),
+/// each payload the wait's `where` plus the answer. A step asking about an unknown outcome: retry, skip or fail (as
+/// {decision}). A node with `choices` (strings, or {label, value}): each as {choice}. Else Yes or No, as {answer}.
+/// The web app also offers a node type's own outputs as choices; that needs the host's node types, not read here.
+pub fn choices_for(step: &StepView, choices: Option<&Value>) -> Vec<Choice> {
+    let Some(wait) = step.waiting_on.as_ref().filter(|w| w.on == "answer" && State::from_status(&step.status) == State::Waiting) else { return vec![] };
+    let wheres = wait.matching.as_ref().and_then(|m| m.get("where")).and_then(|w| w.as_object()).cloned().unwrap_or_default();
+    let with = |key: &str, v: Value| {
+        let mut p = wheres.clone();
+        p.insert(key.into(), v);
+        Value::Object(p)
+    };
+    let cap = |s: &str| s.chars().next().map(|c| c.to_uppercase().collect::<String>() + &s[c.len_utf8()..]).unwrap_or_default();
+    if wheres.get("step").and_then(|s| s.as_str()) == Some(step.step.as_str()) {
+        return ["retry", "skip", "fail"].iter().map(|d| Choice { label: cap(d), payload: with("decision", (*d).into()) }).collect();
+    }
+    if let Some(list) = choices.and_then(|c| c.as_array()) {
+        return list
+            .iter()
+            .filter_map(|c| match c {
+                Value::String(s) => Some(Choice { label: cap(s), payload: with("choice", s.clone().into()) }),
+                Value::Object(o) => {
+                    let label = o.get("label")?.as_str()?.to_string();
+                    let value = o.get("value").cloned().unwrap_or_else(|| label.clone().into());
+                    Some(Choice { payload: with("choice", value), label })
+                }
+                _ => None,
+            })
+            .collect();
+    }
+    ["yes", "no"].iter().map(|a| Choice { label: cap(a), payload: with("answer", (*a).into()) }).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +201,8 @@ struct Node {
     retry: Option<u64>,
     backoff: Option<String>,
     timeout: Option<String>,
+    /// Its `choices` value, for a step that asks a person.
+    choices: Option<Value>,
 }
 
 fn s(v: Option<&Value>) -> &str {
@@ -276,6 +320,7 @@ impl Buffer {
                 retry: retry.and_then(|r| r.get("maxAttempts")).and_then(|m| m.as_u64()),
                 backoff: retry.and_then(|r| r.get("initialInterval")).and_then(|m| m.as_str()).map(String::from),
                 timeout: n.get("timeout").and_then(|t| t.as_str()).map(String::from),
+                choices: n.get("values").and_then(|v| v.get("choices")).cloned(),
             });
         }
         let wires: Vec<Wire> = graph
@@ -667,6 +712,11 @@ impl Buffer {
         self.lines.iter().position(|l| l.state == State::Failed && l.step.is_some() && l.selectable())
     }
 
+    /// The first line that waits on a person's answer: where the cursor starts when nothing failed.
+    pub fn first_ask(&self) -> Option<usize> {
+        self.lines.iter().position(|l| l.state == State::Waiting && l.step.is_some() && !self.detail(l).answers.is_empty())
+    }
+
     /// For a line: the label of the For each it is inside, and how many items that has.
     fn scope_of(&self, node: &str) -> Option<(String, usize)> {
         let f = self.steps.keys().find_map(|k| {
@@ -735,6 +785,7 @@ impl Buffer {
             max_tries: node.and_then(|n| n.retry),
             tries,
             state: line.state,
+            answers: sv.map(|s| choices_for(s, node.and_then(|n| n.choices.as_ref()))).unwrap_or_default(),
             step,
         }
     }
@@ -876,6 +927,44 @@ mod tests {
         let mine: Vec<u64> = b.journal.iter().filter(|j| b.belongs(j, &b.lines[4])).map(|j| j.seq).collect();
         assert_eq!(mine, vec![3, 4, 5, 6]);
         assert_eq!(b.journal[3].detail, "Timed out after 60 s · next try in 0.0s");
+    }
+
+    /// A step waiting on a person: the answers it can take, each with the wait's `where` (waiting.tsx's choicesFor).
+    #[test]
+    fn what_a_waiting_step_can_be_answered_with() {
+        let waiting = |step: &str, on: &str, wheres: &str| {
+            let wait = parse_js(&format!(r#"{{"on":"{on}","match":{{"name":"answer","where":{wheres}}}}}"#)).unwrap();
+            StepView { step: step.into(), node: "ask".into(), status: "waiting".into(), waiting_on: Some(buffaflow_core::json::from_value(wait).unwrap()), ..Default::default() }
+        };
+        let said = |c: Vec<Choice>| c.iter().map(|c| format!("{} {}", c.label, buffaflow_core::to_json(&c.payload))).collect::<Vec<_>>();
+        let ask = waiting("ask", "answer", r#"{"ask":"deploy-run_1"}"#);
+        // The node's choices: strings, or {label, value}.
+        assert_eq!(
+            said(choices_for(&ask, Some(&parse_js(r#"["approve","reject"]"#).unwrap()))),
+            [r#"Approve {"ask":"deploy-run_1","choice":"approve"}"#, r#"Reject {"ask":"deploy-run_1","choice":"reject"}"#]
+        );
+        assert_eq!(
+            said(choices_for(&ask, Some(&parse_js(r#"[{"label":"Ship it","value":1},{"label":"Hold"},3]"#).unwrap()))),
+            [r#"Ship it {"ask":"deploy-run_1","choice":1}"#, r#"Hold {"ask":"deploy-run_1","choice":"Hold"}"#]
+        );
+        // None: yes or no.
+        assert_eq!(said(choices_for(&ask, None)), [r#"Yes {"ask":"deploy-run_1","answer":"yes"}"#, r#"No {"ask":"deploy-run_1","answer":"no"}"#]);
+        // A step asking what to do about an unknown outcome.
+        let unsure = waiting("charge", "answer", r#"{"step":"charge"}"#);
+        assert_eq!(said(choices_for(&unsure, Some(&parse_js(r#"["a"]"#).unwrap())))[0], r#"Retry {"step":"charge","decision":"retry"}"#);
+        // Waiting on something else, or not waiting: nothing to answer.
+        assert!(choices_for(&waiting("ask", "event", "{}"), None).is_empty());
+        assert!(choices_for(&StepView { status: "done".into(), ..ask.clone() }, None).is_empty());
+
+        // In the detail pane, from a run view's step and its node's values.
+        let (mut view, journal) = fixture();
+        view.graph["nodes"][4]["values"] = parse_js(r#"{"choices":["approve","reject"]}"#).unwrap();
+        let post = view.steps.iter_mut().find(|s| s.step == "post").unwrap();
+        *post = StepView { step: "post".into(), node: "post".into(), ..ask.clone() };
+        let b = Buffer::new(&view, &journal);
+        let at = b.lines.iter().position(|l| l.step.as_deref() == Some("post")).unwrap();
+        assert_eq!(said(b.detail(&b.lines[at]).answers).len(), 2);
+        assert_eq!(b.first_ask(), Some(at));
     }
 
     #[test]
