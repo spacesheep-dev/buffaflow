@@ -1,10 +1,18 @@
-//! The window: title bar with tabs, the run header, the sidebar of runs, the run buffer, the journal, the detail
-//! pane, the command line and the status bar ("Run as buffer", PROJ-167's direction 1). Until the source is open, the
-//! middle of the window says so: "Finding <host>…", the sign-in sheet, or why it can't.
-use crate::engine::{Answer, Ask, Engine, Phase, Ready};
+//! The window: title bar with tabs, the run header, the sidebar (the hosts, whose flows, the runs), the run buffer,
+//! the journal, the detail pane, the command line and the status bar ("Run as buffer", PROJ-167's direction 1). Until
+//! a host is open, the middle of the window says so: adding a host, "Finding <host>…", the sign-in sheet, or why it
+//! can't.
+use crate::engine::{Answer, Ask, Engine, Open, Phase, Ready};
+use crate::hosts::{self, Host, Hosts, Via};
+use crate::keys::Keys;
 use crate::model::{self, Buffer, Line, LineKind, RunRow, State};
+use crate::remote::Hosted;
 use gpui::prelude::*;
-use gpui::{actions, div, px, rgb, uniform_list, AnyElement, App, Context, Div, FocusHandle, FontWeight, MouseButton, Rgba, ScrollStrategy, SharedString, UniformListScrollHandle, Window};
+use gpui::{
+    actions, div, px, rgb, uniform_list, AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::time::Duration;
 
 actions!(buffaflow, [Down, Up, RetryStep, ResetFromHere, FirstFailure]);
@@ -44,8 +52,54 @@ fn state_color(s: State) -> u32 {
     }
 }
 
+/// How the window opens a host from the list: what main.rs gives it once.
+pub struct Opener {
+    pub keys: Arc<dyn Keys>,
+    /// "Buffaflow on James's MacBook", as a host names the key it makes.
+    pub device: String,
+    /// The host given on the command line (its address), with BFDESK_KEY and BFDESK_SCOPE: for that host only.
+    pub cli: Option<(String, Option<String>, String)>,
+    /// BUFFAFLOW_HOST: runs a folder's steps on retry.
+    pub step_host: Option<String>,
+    /// How often to ask whether a connect code is confirmed: 2 s.
+    pub every: Duration,
+}
+
+impl Opener {
+    /// A folder opens its runs.sqlite here; a URL is a host, which says itself how to reach it (docs/hosts.md).
+    pub fn open(&self, host: &Host) -> Open {
+        if host.is_folder() {
+            let db = std::path::Path::new(&host.address).join("runs.sqlite");
+            if !db.exists() {
+                return Open::Fail(format!("no runs.sqlite in {}", hosts::short(&host.address)));
+            }
+            return Open::Local { db, host: self.step_host.clone() };
+        }
+        let (key, scope) = match &self.cli {
+            Some((address, key, scope)) if *address == host.address => (key.clone(), scope.clone()),
+            _ => (None, "me".to_string()),
+        };
+        Open::Remote(Hosted { url: host.address.clone(), key, scope, keys: self.keys.clone(), device: self.device.clone(), every: self.every })
+    }
+}
+
+/// The add-a-host card's field: what's typed so far, and why the last try didn't take.
+#[derive(Default)]
+struct Field {
+    text: String,
+    error: Option<String>,
+}
+
 pub struct RunWindow {
-    engine: Engine,
+    /// The open host's engine: none until one is picked.
+    engine: Option<Engine>,
+    opener: Opener,
+    hosts: Hosts,
+    /// The open host, in the list.
+    current: Option<usize>,
+    /// The add-a-host card, while it's up.
+    adding: Option<Field>,
+    field_focus: FocusHandle,
     focus: FocusHandle,
     runs: Vec<RunRow>,
     tabs: Vec<String>,
@@ -65,12 +119,17 @@ pub struct RunWindow {
 }
 
 impl RunWindow {
-    pub fn new(engine: Engine, run: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The window, opening the host at `open` in the list; none: the add-a-host card when the list is empty.
+    pub fn new(opener: Opener, hosts: Hosts, open: Option<usize>, run: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window);
-        let phase = engine.phase();
         let mut me = RunWindow {
-            engine,
+            engine: None,
+            opener,
+            hosts,
+            current: None,
+            adding: None,
+            field_focus: cx.focus_handle(),
             focus,
             runs: vec![],
             tabs: vec![],
@@ -81,10 +140,15 @@ impl RunWindow {
             journal_scroll: UniformListScrollHandle::new(),
             message: None,
             busy: false,
-            phase,
+            phase: Phase::NoHost,
             opened: None,
             generation: 0,
         };
+        match open {
+            Some(i) => me.switch(i, cx),
+            None if me.hosts.hosts.is_empty() => me.start_adding(window, cx),
+            None => {}
+        }
         if let Some(run) = run {
             me.open(run, cx);
         }
@@ -103,9 +167,10 @@ impl RunWindow {
                     cx.background_executor().timer(Duration::from_millis(200)).await;
                     continue;
                 }
-                let Ok((engine, run, seen, generation)) = this.update(cx, |this, _| (this.engine.clone(), this.run.clone(), this.seen, this.generation)) else { break };
-                if tick % 3 == 0 {
-                    let rx = engine.ask(Ask::ListRuns);
+                let Ok((rx_runs, run, seen, generation)) = this.update(cx, |this, _| ((tick % 3 == 0).then(|| this.ask(Ask::ListRuns)), this.run.clone(), this.seen, this.generation)) else {
+                    break;
+                };
+                if let Some(rx) = rx_runs {
                     let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
                     if this
                         .update(cx, |this, cx| {
@@ -119,7 +184,7 @@ impl RunWindow {
                     }
                 }
                 if let Some(run) = run {
-                    let rx = engine.ask(Ask::Load { run, seen });
+                    let Ok(rx) = this.update(cx, |this, _| this.ask(Ask::Load { run, seen })) else { break };
                     let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
                     if this.update(cx, |this, cx| this.take(answer, cx)).is_err() {
                         break;
@@ -134,7 +199,8 @@ impl RunWindow {
 
     /// The engine's phase into the window; the sign-in page opens in the browser (not for stills). Whether it's ready.
     fn read_phase(&mut self, cx: &mut Context<Self>) -> bool {
-        let phase = self.engine.phase();
+        let Some(engine) = &self.engine else { return false };
+        let phase = engine.phase();
         if let Phase::SignIn(sheet) = &phase {
             if sheet.ended.is_none() && !sheet.url.is_empty() && self.opened.as_ref() != Some(&sheet.url) {
                 self.opened = Some(sheet.url.clone());
@@ -144,10 +210,143 @@ impl RunWindow {
             }
         }
         if phase != self.phase {
+            // The list learns the host's own name and how it was reached.
+            if let Some(i) = self.current {
+                let learnt = match &phase {
+                    Phase::Ready(r) => r.via.map(|via| (r.name.clone(), via)),
+                    Phase::SignIn(s) => Some((s.host.clone(), Via::Code)),
+                    _ => None,
+                };
+                if let Some((name, via)) = learnt {
+                    self.hosts.opened(i, &name, via);
+                    self.save_hosts();
+                }
+            }
             self.phase = phase;
             cx.notify();
         }
         matches!(self.phase, Phase::Ready(_))
+    }
+
+    /// Ask the open host's engine. No host: an answer that never comes (the channel's closed).
+    fn ask(&self, ask: Ask) -> Receiver<Answer> {
+        match &self.engine {
+            Some(engine) => engine.ask(ask),
+            None => channel().1,
+        }
+    }
+
+    fn save_hosts(&mut self) {
+        if let Err(e) = self.hosts.save() {
+            self.message = Some((format!("the hosts list wasn't saved: {e}"), true));
+        }
+    }
+
+    /// Everything the window shows of a host goes: a new one opens.
+    fn clear(&mut self) {
+        self.generation += 1;
+        self.runs.clear();
+        self.tabs.clear();
+        self.run = None;
+        self.buffer = None;
+        self.seen = 0;
+        self.cursor = 0;
+        self.message = None;
+        self.busy = false;
+        self.opened = None;
+    }
+
+    /// Open the list's host `i` (or open it again): a new engine; the old one's thread ends once nothing asks it.
+    fn switch(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(host) = self.hosts.hosts.get(i) else { return };
+        let engine = Engine::start(self.opener.open(host));
+        self.clear();
+        self.phase = engine.phase();
+        self.engine = Some(engine);
+        self.current = Some(i);
+        self.adding = None;
+        cx.notify();
+    }
+
+    /// Take a host off the list, and forget its key when no other host on the list is on its site. The open one
+    /// goes: the first left opens, or the add-a-host card.
+    fn remove_host(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(origin) = self.hosts.remove(i) {
+            self.opener.keys.delete(&origin);
+        }
+        self.save_hosts();
+        match self.current {
+            Some(c) if c == i => {
+                self.clear();
+                self.engine = None;
+                self.current = None;
+                self.phase = Phase::NoHost;
+                if self.hosts.hosts.is_empty() {
+                    self.start_adding(window, cx);
+                } else {
+                    self.switch(0, cx);
+                }
+            }
+            Some(c) if c > i => self.current = Some(c - 1),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding = Some(Field::default());
+        self.field_focus.focus(window);
+        cx.notify();
+    }
+
+    /// Back to the open host, when there's one to go back to.
+    fn cancel_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hosts.hosts.is_empty() {
+            return;
+        }
+        self.adding = None;
+        self.focus.focus(window);
+        cx.notify();
+    }
+
+    /// Add what was typed and open it: the host says how to reach it (a connect code, or straight in).
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.adding.as_mut() else { return };
+        match self.hosts.add(&field.text) {
+            Ok(i) => {
+                self.save_hosts();
+                self.switch(i, cx);
+                self.focus.focus(window);
+            }
+            Err(e) => field.error = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// The field's keys: typing, ⌫ (⌘⌫ clears), ⌘V pastes a line, ↩ adds, esc cancels.
+    fn field_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.adding.as_mut() else { return };
+        let k = &ev.keystroke;
+        match k.key.as_str() {
+            "enter" => return self.submit(window, cx),
+            "escape" => return self.cancel_adding(window, cx),
+            "backspace" if k.modifiers.platform || k.modifiers.alt => field.text.clear(),
+            "backspace" => {
+                field.text.pop();
+            }
+            "v" if k.modifiers.platform => {
+                let pasted = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                field.text.push_str(pasted.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""));
+            }
+            _ if !k.modifiers.platform && !k.modifiers.control => match k.key_char.as_deref().filter(|ch| !ch.chars().any(char::is_control)) {
+                Some(ch) => field.text.push_str(ch),
+                None => return,
+            },
+            _ => return,
+        }
+        field.error = None;
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn ready(&self) -> Option<&Ready> {
@@ -175,7 +374,7 @@ impl RunWindow {
         self.seen = 0;
         self.cursor = 0;
         self.message = None;
-        let rx = self.engine.ask(Ask::Scope(scope));
+        let rx = self.ask(Ask::Scope(scope));
         cx.spawn(async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
             let _ = this.update(cx, |this, cx| {
@@ -190,7 +389,7 @@ impl RunWindow {
     /// The sign-in code ended: ask for a new one, which opens in the browser.
     fn new_code(&mut self, cx: &mut Context<Self>) {
         self.opened = None;
-        let _ = self.engine.ask(Ask::SignIn);
+        let _ = self.ask(Ask::SignIn);
         cx.notify();
     }
 
@@ -240,7 +439,7 @@ impl RunWindow {
         self.buffer = None;
         self.seen = 0;
         self.cursor = 0;
-        let rx = self.engine.ask(Ask::Load { run, seen: 0 });
+        let rx = self.ask(Ask::Load { run, seen: 0 });
         cx.spawn(async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
             let _ = this.update(cx, |this, cx| this.take(answer, cx));
@@ -341,7 +540,7 @@ impl RunWindow {
         }
         self.busy = true;
         self.message = Some((doing, false));
-        let rx = self.engine.ask(ask);
+        let rx = self.ask(ask);
         cx.spawn(async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
             let _ = this.update(cx, |this, cx| {
@@ -388,8 +587,9 @@ fn button(label: &'static str, key: &'static str, primary: bool) -> Div {
 
 impl Render for RunWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // While a host's address is typed, the run's keys (j, k, g f) are letters.
         mono(div())
-            .key_context(CONTEXT)
+            .when(self.adding.is_none(), |d| d.key_context(CONTEXT))
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::up))
@@ -402,16 +602,29 @@ impl Render for RunWindow {
             .bg(c(BUFFER))
             .text_color(c(TEXT))
             .child(self.title_bar(cx))
-            .child(if self.ready().is_some() {
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(self.sidebar(cx))
-                    .child(div().flex().flex_col().flex_1().min_w(px(0.)).border_l_1().border_r_1().border_color(c(RULE)).child(self.header()).child(self.buffer_view(cx)).child(self.journal_view(cx)))
-                    .child(self.detail_view(cx))
-            } else {
-                self.opening(cx)
+            .child({
+                let middle = div().flex().flex_1().min_h(px(0.)).child(self.sidebar(cx));
+                if self.adding.is_some() {
+                    middle.child(div().flex().flex_1().border_l_1().border_color(c(RULE)).child(self.add_card(cx)))
+                } else if self.ready().is_some() {
+                    middle
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(c(RULE))
+                                .child(self.header())
+                                .child(self.buffer_view(cx))
+                                .child(self.journal_view(cx)),
+                        )
+                        .child(self.detail_view(cx))
+                } else {
+                    middle.child(div().flex().flex_1().border_l_1().border_color(c(RULE)).child(self.opening(cx)))
+                }
             })
             .child(self.command_line())
             .child(self.status_bar())
@@ -430,8 +643,32 @@ impl RunWindow {
         let title = |t: String| div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t);
         let words = |t: String| div().text_color(c(SECONDARY)).child(t);
         card = match &self.phase {
+            Phase::NoHost => card.child(caps("HOSTS")).child(title("Pick a host".into())).child(words("Open one from the list on the left, or add one with +.".into())),
             Phase::Finding(host) => card.child(caps("OPENING")).child(title(format!("Finding {host}…"))),
-            Phase::Failed(why) => card.child(caps("CAN'T OPEN")).child(div().text_color(c(RED)).child(why.clone())).child(words("Check the address, then quit (⌘Q) and open it again.".into())),
+            Phase::Failed(why) => {
+                let again = self.current;
+                card.child(caps("CAN'T OPEN")).child(div().text_color(c(RED)).child(why.clone())).child(words("Check the address, and that the host is running.".into())).child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(sheet_button("Try again", true).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(i) = again {
+                                    this.switch(i, cx)
+                                }
+                            }),
+                        ))
+                        .child(sheet_button("Remove it", false).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some(i) = again {
+                                    this.remove_host(i, window, cx)
+                                }
+                            }),
+                        )),
+                )
+            }
             Phase::SignIn(sheet) => {
                 card = card.child(caps("SIGN IN")).child(title(format!("Sign in to {}", sheet.host)));
                 // A code that ended is no use: its digits go, and "Get a new code" stays.
@@ -470,6 +707,103 @@ impl RunWindow {
             Phase::Ready(_) => card,
         };
         div().flex().flex_1().min_h(px(0.)).items_center().justify_center().child(card)
+    }
+
+    /// Adding a host: its address (a host on the web, one on this Mac, or a folder), what each kind does, and why the
+    /// last try didn't take.
+    fn add_card(&self, cx: &mut Context<Self>) -> Div {
+        let field = self.adding.as_ref();
+        let text = field.map(|f| f.text.clone()).unwrap_or_default();
+        let input = div()
+            .track_focus(&self.field_focus)
+            .on_key_down(cx.listener(Self::field_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.field_focus.focus(window);
+                    cx.notify();
+                }),
+            )
+            .flex()
+            .items_center()
+            .h(px(32.))
+            .px(px(10.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(c(ACCENT))
+            .bg(c(BUFFER))
+            .cursor_text()
+            .when(text.is_empty(), |d| d.child(div().w(px(2.)).h(px(16.)).bg(c(ACCENT))).child(div().pl(px(4.)).text_color(c(DIM)).child("https://spacesheep.dev/flow")))
+            .when(!text.is_empty(), |d| d.child(div().text_color(c(TEXT)).child(text.clone())).child(div().w(px(2.)).h(px(16.)).bg(c(ACCENT))));
+        let kind =
+            |what: &'static str, how: &'static str| div().flex().gap(px(10.)).child(div().w(px(110.)).flex_none().text_color(c(TEXT)).child(what)).child(div().text_color(c(SECONDARY)).child(how));
+        let mut card = div()
+            .w(px(520.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(24.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(c(RULE))
+            .bg(c(PANEL))
+            .child(caps("ADD A HOST"))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Where are the flows?"))
+            .child(input)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(kind("spacesheep.dev", "a host on the web: sign in with a code"))
+                    .child(kind("localhost:8000", "on this Mac: straight in, no sign-in"))
+                    .child(kind("~/project", "a folder: its runs.sqlite")),
+            );
+        if let Some(e) = field.and_then(|f| f.error.clone()) {
+            card = card.child(div().text_color(c(RED)).child(e));
+        }
+        let mut buttons = div().flex().gap(px(8.)).child(sheet_button("Add and open", true).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.submit(window, cx))));
+        if !self.hosts.hosts.is_empty() {
+            buttons = buttons.child(sheet_button("Cancel", false).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.cancel_adding(window, cx))));
+        }
+        div().flex().flex_1().min_h(px(0.)).items_center().justify_center().child(card.child(buttons))
+    }
+
+    /// The hosts on the list: the open one marked, how each was reached, × to take one off; + adds one.
+    fn hosts_section(&self, mut side: gpui::Stateful<Div>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        side = side.child(
+            div()
+                .flex()
+                .items_center()
+                .px(px(14.))
+                .pt(px(4.))
+                .pb(px(4.))
+                .child(div().flex_1().child(caps("HOSTS")))
+                .child(div().px(px(4.)).text_color(c(ACCENT)).cursor_pointer().child("+").on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.start_adding(window, cx)))),
+        );
+        for (i, h) in self.hosts.hosts.iter().enumerate() {
+            let active = self.current == Some(i) && self.adding.is_none();
+            side = side.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(14.))
+                    .border_l_2()
+                    .border_color(c(if active { ACCENT } else { PANEL }))
+                    .when(active, |d| d.bg(c(CURRENT)))
+                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().cursor_pointer().text_color(c(if active { TEXT } else { SECONDARY })).child(h.name.clone()).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.switch(i, cx);
+                            this.focus.focus(window);
+                        }),
+                    ))
+                    .child(div().text_color(c(DIM)).child(h.via.word()))
+                    .child(div().px(px(2.)).text_color(c(DIM)).cursor_pointer().child("×").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.remove_host(i, window, cx)))),
+            );
+        }
+        side.child(div().h(px(8.)).border_b_1().border_color(c(RULE)))
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -538,8 +872,13 @@ impl RunWindow {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut side = div().w(px(230.)).flex_none().flex().flex_col().bg(c(PANEL)).py(px(10.)).id("sidebar").overflow_y_scroll();
+        side = self.hosts_section(side, cx);
+        if self.ready().is_none() || self.adding.is_some() {
+            return side;
+        }
         // A host's owners (WhoAmI): picking one opens its flows. `me` is the caller's own, the first.
-        if let Some(ready) = self.ready().filter(|r| !r.scopes.is_empty()) {
+        // Only when there's a choice: a host with one owner (buffaflow dev) needs no list of one.
+        if let Some(ready) = self.ready().filter(|r| r.scopes.len() > 1) {
             side = side.child(div().px(px(14.)).pt(px(4.)).pb(px(4.)).child(caps("WHOSE FLOWS")));
             for (i, s) in ready.scopes.iter().enumerate() {
                 let active = s.scope == ready.scope || (ready.scope == "me" && i == 0);
@@ -839,6 +1178,7 @@ impl RunWindow {
             Phase::Finding(host) => format!("finding {host}…"),
             Phase::SignIn(s) => format!("signing in to {}", s.host),
             Phase::Failed(_) => "not open".into(),
+            Phase::NoHost => "no host open".into(),
         };
         let Some(b) = &self.buffer else { return bar.child(cell(div()).child(if self.ready().is_some() { "engine ready".to_string() } else { place })) };
         let item = b.lines.get(self.cursor).map(|l| b.detail(l)).map(|d| d.title).unwrap_or_default();

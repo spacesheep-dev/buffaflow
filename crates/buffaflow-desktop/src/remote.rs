@@ -285,20 +285,27 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// Find the host at `url` (its /.well-known/buffaflow). No key yet.
+    /// Find the host at `url` (its /.well-known/buffaflow: under the URL's path first, then at the site's root, so
+    /// "https://spacesheep.dev/flow" and "https://spacesheep.dev" both find Spacesheep). No key yet.
     pub fn find(url: &str, scope: &str) -> Result<Remote, String> {
         allowed(url)?;
         let agent: ureq::Agent =
             ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(Duration::from_secs(30))).user_agent("buffaflow-desktop").build().into();
-        let doc_url = format!("{}/.well-known/buffaflow", origin(url)?);
-        let mut res = agent.get(&doc_url).call().map_err(|e| format!("can't reach {doc_url}: {e}"))?;
-        let status = res.status().as_u16();
-        let body = res.body_mut().read_to_string().map_err(|e| format!("{doc_url}: {e}"))?;
-        if status != 200 {
-            return Err(format!("{doc_url} answered {status}: is it a Buffaflow host?"));
+        let mut why = String::new();
+        for doc_url in crate::hosts::well_knowns(url)? {
+            let mut res = agent.get(&doc_url).call().map_err(|e| format!("can't reach {}: {e}", host_name(url)))?;
+            let status = res.status().as_u16();
+            let body = res.body_mut().read_to_string().map_err(|e| format!("{doc_url}: {e}"))?;
+            // Not here (a page, a redirect to sign in, nothing): the next place.
+            let Some(doc) = Some(status).filter(|&s| s == 200).and_then(|_| parse_js(&body).ok()).filter(Value::is_object) else {
+                let said = if status == 200 { "a page, not Buffaflow's JSON".to_string() } else { status.to_string() };
+                why = format!("{doc_url} answered {said}: is it a Buffaflow host?");
+                continue;
+            };
+            let found = found(&doc, url, scope)?;
+            return Ok(Remote { found, who: Who::default(), scope: scope.to_string(), key: None, kept: false, signed_out: false, agent, quiet_until: None });
         }
-        let found = found(&parse_js(&body).map_err(|_| format!("{doc_url} isn't JSON"))?, url, scope)?;
-        Ok(Remote { found, who: Who::default(), scope: scope.to_string(), key: None, kept: false, signed_out: false, agent, quiet_until: None })
+        Err(why)
     }
 
     /// Ask who the key is here (AccessService/WhoAmI).
@@ -330,7 +337,14 @@ impl Remote {
 
     /// What the window shows once it's open: the place, the scopes, and whether the caller may change runs here.
     pub fn ready(&self) -> Ready {
-        Ready { place: self.label(), scopes: self.who.scopes.clone(), scope: self.scope.clone(), can_change: can_change(&self.who.scopes, &self.scope) }
+        Ready {
+            place: self.label(),
+            scopes: self.who.scopes.clone(),
+            scope: self.scope.clone(),
+            can_change: can_change(&self.who.scopes, &self.scope),
+            name: self.found.name.clone(),
+            via: Some(if self.found.signs_in() { crate::hosts::Via::Code } else { crate::hosts::Via::Direct }),
+        }
     }
 
     /// Start a connect code at the host's `connect.start`.

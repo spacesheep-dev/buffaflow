@@ -4,6 +4,18 @@ What any host (Spacesheep, `buffaflow dev` on your own machine) serves so the de
 app knows only this, never which host it is. The first version reads runs, retries, resets and answers ask steps,
 under the host's own rules; it signs in with a connect code.
 
+## 0 · Hosts in the app
+
+The app keeps its own list of hosts (`~/Library/Application Support/Buffaflow/hosts.json`; keys stay in the
+Keychain). A person adds one by typing its address in the app: `spacesheep.dev/flow`, `https://spacesheep.dev`,
+`localhost:8000/flow`, or a project folder (`~/project`, opened from its runs.sqlite). With no scheme, this machine
+(localhost, 127.0.0.1, [::1]) gets `http://` and anything else `https://`. How to reach it isn't typed: the app
+reads the host's well-known (section 1) each time it opens, and signs in with a connect code when it has `connect`,
+else goes straight in.
+
+The well-known is looked for under the address's path first (`https://spacesheep.dev/flow/.well-known/buffaflow`),
+then at the site's root (`https://spacesheep.dev/.well-known/buffaflow`). A host need serve only the root one.
+
 ## 1 · `GET /.well-known/buffaflow`
 
 No auth, `cache-control: public, max-age=300`, JSON:
