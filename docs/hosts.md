@@ -29,6 +29,8 @@ No auth, `cache-control: public, max-age=300`, JSON:
   (its own origin, as asked; calls stay at `/buffaflow.v1.<Service>/<Method>`).
 - The app refuses `contract` > 1 ("this host needs a newer app") and any non-https `api`
   except localhost / 127.0.0.1 / [::1].
+- With `connect` (the host signs people in), `api` must be on the host's own origin (scheme, host and
+  port of the URL the app was given): the key goes only to the host it was made for, never to another site.
 
 ## 2 · Sign-in for apps (connect code)
 

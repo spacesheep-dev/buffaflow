@@ -95,20 +95,21 @@ pub fn encode(scope: &str) -> String {
     scope.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// Read a host's /.well-known/buffaflow: refuse a newer contract and an API that isn't https (or this machine), and
-/// fill in the scope.
-pub fn found(doc: &Value, scope: &str) -> Result<Found, String> {
+/// Read the /.well-known/buffaflow of the host at `host`: refuse a newer contract, an API that isn't https (or this
+/// machine), and, when the host signs people in, an API on another origin (the key goes only to the host it was made
+/// for). Fill in the scope.
+pub fn found(doc: &Value, host: &str, scope: &str) -> Result<Found, String> {
     let contract = doc.get("contract").and_then(Value::as_u64).ok_or("the host's /.well-known/buffaflow has no contract")?;
     if contract > CONTRACT {
         return Err(format!("this host needs a newer app (its contract is {contract}; this app speaks {CONTRACT})"));
     }
     let api = doc.get("api").and_then(Value::as_str).filter(|a| !a.is_empty()).ok_or("the host's /.well-known/buffaflow has no api")?;
     allowed(api).map_err(|e| format!("the host's api: {e}"))?;
-    Ok(Found {
-        name: doc.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Host").to_string(),
-        api: api.trim_end_matches('/').replace("{scope}", &encode(scope)),
-        signs_in: doc.get("connect").is_some_and(|c| !c.is_null()),
-    })
+    let signs_in = doc.get("connect").is_some_and(|c| !c.is_null());
+    if signs_in && origin(api)? != origin(host)? {
+        return Err(format!("the host's api {api} is on another site than {}: the key goes only to the host it was made for", origin(host)?));
+    }
+    Ok(Found { name: doc.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Host").to_string(), api: api.trim_end_matches('/').replace("{scope}", &encode(scope)), signs_in })
 }
 
 /// A call's answer that isn't a 200, as a Fault: the Connect error's code first, then the HTTP status.
@@ -147,6 +148,21 @@ pub fn view_from(m: &Value) -> Result<RunView, String> {
     let run = m.get("run").ok_or("GetRun: no run in the answer")?;
     from_value(wire::run_view_from(run).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
+/// A run's journal up to `last_seq`, page by page: `page(after)` gives the entries after `after`. It stops at an
+/// empty page, and at one whose last `seq` isn't past `after`, so a host that sends the same page again can't hold
+/// the engine thread forever.
+pub fn journal(last_seq: u64, mut page: impl FnMut(u64) -> Result<Vec<Value>, String>) -> Result<Vec<Value>, String> {
+    let mut journal: Vec<Value> = Vec::new();
+    let mut after = 0;
+    while after < last_seq {
+        let entries = page(after)?;
+        let Some(last) = entries.last().and_then(|v| v.get("seq")).and_then(Value::as_u64).filter(|&l| l > after) else { break };
+        journal.extend(entries);
+        after = last;
+    }
+    Ok(journal)
+}
+
 /// A ListRunEventsResponse's entries as the journal's lines.
 pub fn events_from(m: &Value) -> Result<Vec<Value>, String> {
     m.get("events").and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter().map(|e| wire::entry_from(e).map_err(|e| e.to_string())).collect()
@@ -175,7 +191,7 @@ impl Remote {
         if status != 200 {
             return Err(format!("{doc_url} answered {status}: is it a Buffaflow host?"));
         }
-        let found = found(&parse_js(&body).map_err(|_| format!("{doc_url} isn't JSON"))?, scope)?;
+        let found = found(&parse_js(&body).map_err(|_| format!("{doc_url} isn't JSON"))?, url, scope)?;
         let key = key.filter(|k| !k.is_empty());
         if found.signs_in && key.is_none() {
             return Err(format!("{} signs people in: set BFDESK_KEY to a key for this app", found.name));
@@ -241,14 +257,7 @@ impl Remote {
                     return Ok(Answer::Unchanged);
                 }
                 // The journal, page by page, up to the entry the view was read at.
-                let mut journal: Vec<Value> = Vec::new();
-                let mut after = 0;
-                while after < view.last_seq {
-                    let page = events_from(&self.call("EngineService", "ListRunEvents", &json!({ "run": run, "afterSeq": after, "limit": EVENTS_PAGE })).map_err(e)?)?;
-                    let Some(last) = page.last().and_then(|v| v.get("seq")).and_then(Value::as_u64) else { break };
-                    journal.extend(page);
-                    after = last;
-                }
+                let journal = journal(view.last_seq, |after| events_from(&self.call("EngineService", "ListRunEvents", &json!({ "run": run, "afterSeq": after, "limit": EVENTS_PAGE })).map_err(e)?))?;
                 Ok(Answer::Run(Box::new((view, journal))))
             }
             Ask::Retry { .. } | Ask::Reset { .. } | Ask::Answer { .. } => Ok(Answer::Done),
@@ -275,16 +284,64 @@ mod tests {
     #[test]
     fn reads_a_hosts_well_known() {
         let spacesheep = json!({ "contract": 1, "name": "Spacesheep", "api": "https://spacesheep.dev/api/flow/{scope}", "connect": { "start": "https://spacesheep.dev/api/gui/connect", "poll": "https://spacesheep.dev/api/gui/connect/poll" } });
-        assert_eq!(found(&spacesheep, "me").unwrap(), Found { name: "Spacesheep".into(), api: "https://spacesheep.dev/api/flow/me".into(), signs_in: true });
-        assert_eq!(found(&spacesheep, "team:org_1").unwrap().api, "https://spacesheep.dev/api/flow/team%3Aorg_1");
+        assert_eq!(found(&spacesheep, "https://spacesheep.dev", "me").unwrap(), Found { name: "Spacesheep".into(), api: "https://spacesheep.dev/api/flow/me".into(), signs_in: true });
+        assert_eq!(found(&spacesheep, "https://spacesheep.dev", "team:org_1").unwrap().api, "https://spacesheep.dev/api/flow/team%3Aorg_1");
         // buffaflow dev: no sign-in, no scope in its API.
         let dev = json!({ "contract": 1, "name": "This Mac", "api": "http://127.0.0.1:7420" });
-        assert_eq!(found(&dev, "user:x").unwrap(), Found { name: "This Mac".into(), api: "http://127.0.0.1:7420".into(), signs_in: false });
+        assert_eq!(found(&dev, "http://127.0.0.1:7420", "user:x").unwrap(), Found { name: "This Mac".into(), api: "http://127.0.0.1:7420".into(), signs_in: false });
         // A newer contract, an API in the clear, none at all.
-        assert_eq!(found(&json!({ "contract": 2, "api": "https://a.dev" }), "me").unwrap_err(), "this host needs a newer app (its contract is 2; this app speaks 1)");
-        assert!(found(&json!({ "contract": 1, "api": "http://flows.example.com" }), "me").unwrap_err().contains("not https"));
-        assert!(found(&json!({ "contract": 1 }), "me").is_err());
-        assert!(found(&json!({ "api": "https://a.dev" }), "me").is_err());
+        assert_eq!(found(&json!({ "contract": 2, "api": "https://a.dev" }), "https://a.dev", "me").unwrap_err(), "this host needs a newer app (its contract is 2; this app speaks 1)");
+        assert!(found(&json!({ "contract": 1, "api": "http://flows.example.com" }), "https://a.dev", "me").unwrap_err().contains("not https"));
+        assert!(found(&json!({ "contract": 1 }), "https://a.dev", "me").is_err());
+        assert!(found(&json!({ "api": "https://a.dev" }), "https://a.dev", "me").is_err());
+    }
+
+    /// The key goes only to the host it was made for: a host that signs people in can't point its api at another site.
+    #[test]
+    fn a_hosts_key_stays_on_its_own_site() {
+        let connect = json!({ "start": "https://spacesheep.dev/api/gui/connect", "poll": "https://spacesheep.dev/api/gui/connect/poll" });
+        let elsewhere = json!({ "contract": 1, "name": "Spacesheep", "api": "https://flows.example.com/{scope}", "connect": connect });
+        assert_eq!(
+            found(&elsewhere, "https://spacesheep.dev", "me").unwrap_err(),
+            "the host's api https://flows.example.com/{scope} is on another site than https://spacesheep.dev: the key goes only to the host it was made for"
+        );
+        // Another port or scheme is another site too; case and path don't matter.
+        let port = json!({ "contract": 1, "api": "https://spacesheep.dev:8443/api/flow/{scope}", "connect": connect });
+        assert!(found(&port, "https://spacesheep.dev", "me").is_err());
+        let ok = json!({ "contract": 1, "api": "https://SpaceSheep.dev/api/flow/{scope}", "connect": connect });
+        assert_eq!(found(&ok, "https://spacesheep.dev/some/page", "me").unwrap().api, "https://SpaceSheep.dev/api/flow/me");
+        // No sign-in, no key: the api may be anywhere https (or this machine).
+        assert!(found(&json!({ "contract": 1, "api": "https://flows.example.com" }), "https://spacesheep.dev", "me").is_ok());
+    }
+
+    /// A host that sends the same journal page again, or one that goes back, doesn't hold the engine thread.
+    #[test]
+    fn a_journal_page_that_doesnt_move_on_ends_the_read() {
+        let entry = |seq: u64| json!({ "seq": seq, "type": "x" });
+        let mut calls = 0;
+        let same = journal(10, |_| {
+            calls += 1;
+            Ok(vec![entry(1), entry(2)])
+        })
+        .unwrap();
+        assert_eq!((same.len(), calls), (2, 2));
+        let mut calls = 0;
+        let back = journal(10, |after| {
+            calls += 1;
+            Ok(if after == 0 { vec![entry(5)] } else { vec![entry(3)] })
+        })
+        .unwrap();
+        assert_eq!((back.len(), calls), (1, 2));
+        // A good host: pages until last_seq, each after the one before.
+        let mut afters = vec![];
+        let all = journal(5, |after| {
+            afters.push(after);
+            Ok((after + 1..=(after + 2).min(5)).map(entry).collect())
+        })
+        .unwrap();
+        assert_eq!((all.len(), afters), (5, vec![0, 2, 4]));
+        assert_eq!(journal(5, |_| Ok(vec![])).unwrap(), Vec::<Value>::new());
+        assert_eq!(journal(5, |_| Err("boom".into())).unwrap_err(), "boom");
     }
 
     #[test]
