@@ -1048,7 +1048,13 @@ mod tests {
 
         // WhoAmI: one scope, "me", that may change everything; a read, so a GET answers too.
         let me = json!({ "name": "This Mac", "scopes": [{ "scope": "me", "title": "This Mac", "canChange": true }] });
-        let post = Request { method: "POST".into(), path: "/buffaflow.v1.AccessService/WhoAmI".into(), query: String::new(), headers: vec![("content-type".into(), "application/json".into())], body: b"{}".to_vec() };
+        let post = Request {
+            method: "POST".into(),
+            path: "/buffaflow.v1.AccessService/WhoAmI".into(),
+            query: String::new(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: b"{}".to_vec(),
+        };
         match app.handle(post) {
             Reply::Full { status, body, .. } => assert_eq!((status, parse_js(std::str::from_utf8(&body).unwrap()).unwrap()), (200, me.clone())),
             _ => panic!("a stream"),
