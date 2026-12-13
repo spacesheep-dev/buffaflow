@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds Buffaflow.app: the release binary as the bundle's executable, Info.plist, the mascot icon, an ad-hoc signature.
+# Builds Buffaflow.app: the release binary as the bundle's executable, Info.plist, the mascot icon, a signature.
 #   mac/bundle.sh             → target/release/Buffaflow.app
 #   mac/bundle.sh --install   … and puts it at ~/Applications/Buffaflow.app, replacing what's there
 # The app opens with no arguments; `open Buffaflow.app --args --host <url>` passes some.
-# BUFFAFLOW_SIGN=<identity> signs with a certificate instead of ad hoc ("Apple Development: …"). An ad-hoc signature
-# changes with every build, so the Keychain asks again for the app's kept keys after each install; a certificate's
-# doesn't, so "Always Allow" lasts.
+# It's signed with the first "Developer ID Application" certificate in the Keychain, else ad hoc; BUFFAFLOW_SIGN=<identity>
+# picks another (`-` for ad hoc). A certificate's signature stays the same across builds, so the Keychain keeps trusting
+# the app with its kept keys; an ad-hoc one changes with every build, so the Keychain asks again after each install.
 set -eu
 
 install=
@@ -37,7 +37,20 @@ sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" -e "s/@MINOS@/${minos:-11.
 plutil -lint -s "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 python3 "$mac/icon.py" "$app/Contents/Resources/AppIcon.icns"
-codesign --force --sign "${BUFFAFLOW_SIGN:--}" --identifier dev.buffaflow.desktop "$app"
+sign=${BUFFAFLOW_SIGN:-}
+if [ -z "$sign" ]; then
+  # `  1) <sha-1> "Developer ID Application: <team>"`: the hash, so two certificates of one name can't be ambiguous.
+  found=$(security find-identity -v -p codesigning | grep -m 1 '"Developer ID Application: ' || true)
+  sign=$(echo "$found" | awk '{ print $2 }')
+  if [ -n "$found" ]; then
+    echo "signing with $(echo "$found" | cut -d '"' -f 2)"
+  else
+    echo "no Developer ID certificate found: signing ad hoc"
+  fi
+else
+  echo "signing with $sign"
+fi
+codesign --force --sign "${sign:--}" --identifier dev.buffaflow.desktop "$app"
 codesign --verify --strict "$app"
 echo "built $app ($version, build $build, macOS $minos+)"
 
