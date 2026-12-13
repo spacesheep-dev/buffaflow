@@ -1,11 +1,13 @@
-//! Buffaflow's desktop app: `buffaflow-desktop [folder] [--run <id>]` opens a project's runs.sqlite (the current
-//! folder when none is given), its steps going to the host at BUFFAFLOW_HOST, as with `buffaflow dev`.
-//! `buffaflow-desktop --host <url> [--scope <scope>]` opens a host's flows instead (docs/hosts.md): Spacesheep, or
-//! `buffaflow dev` on this machine. When it signs people in, the window shows a connect code to confirm in the browser,
-//! and the key is kept in the Keychain; BFDESK_KEY, when set, is the key instead.
+//! Buffaflow's desktop app. With no arguments it opens the hosts on its own list (hosts.json in the app's support
+//! folder): the last one open, or a card to add one. A host is a URL (Spacesheep, `buffaflow dev` on this machine) or a
+//! project folder's runs.sqlite; a URL's host says how to reach it (docs/hosts.md): a connect code confirmed in the
+//! browser, the key then kept in the Keychain, or straight in.
+//! `buffaflow-desktop --host <url> [--scope <scope>]` or `buffaflow-desktop <folder>` adds it to the list and opens it;
+//! BFDESK_KEY, when set, is that host's key instead of a sign-in.
 #[cfg(test)]
 mod e2e;
 mod engine;
+mod hosts;
 mod keys;
 mod model;
 mod remote;
@@ -13,18 +15,19 @@ mod ui;
 
 use gpui::prelude::*;
 use gpui::{point, px, size, App, Application, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 gpui::actions!(app, [Quit]);
 
-const USAGE: &str = "usage: buffaflow-desktop [folder] [--run <id>]
+const USAGE: &str = "usage: buffaflow-desktop                 the hosts on the app's list (add one in the window)
        buffaflow-desktop --host <url> [--scope <scope>] [--run <id>]
-  folder: holds runs.sqlite (default: this folder); BUFFAFLOW_HOST: the host that runs steps, for a retry
-  --host: a host's flows (https://…, or http://127.0.0.1:<port> for buffaflow dev); or BFDESK_HOST
-  --scope: whose flows on it (default me: your own); or BFDESK_SCOPE
-  BFDESK_KEY: the key, for a host that signs people in (else a connect code, the key kept in the Keychain)";
+       buffaflow-desktop <folder> [--run <id>]
+  --host: a host's flows: spacesheep.dev/flow, localhost:8000 (buffaflow dev), any https:// URL; or BFDESK_HOST
+  <folder>: a project folder's runs.sqlite; BUFFAFLOW_HOST: the host that runs its steps, for a retry
+  --scope: whose flows on the host (default me: your own); or BFDESK_SCOPE
+  BFDESK_KEY: the --host's key (else a connect code when it signs people in, the key kept in the Keychain)
+  BFDESK_HOSTS: the hosts list's file (default ~/Library/Application Support/Buffaflow/hosts.json)";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -41,34 +44,36 @@ fn main() {
                 println!("{USAGE}");
                 return;
             }
-            _ => folder = Some(PathBuf::from(a)),
+            // macOS hands an app opened from Finder a -psn_… argument on older systems.
+            a if a.starts_with("-psn_") => {}
+            _ => folder = Some(a),
         }
     }
-    let open = match host {
-        Some(url) => engine::Open::Remote(remote::Hosted {
-            url,
-            key: std::env::var("BFDESK_KEY").ok(),
-            scope: scope.unwrap_or_else(|| "me".into()),
-            keys: Arc::new(keys::Keychain { service: keys::SERVICE.into() }),
-            device: format!("Buffaflow on {}", mac_name()),
-            every: Duration::from_secs(2),
-        }),
-        None => {
-            let folder = folder.unwrap_or_else(|| PathBuf::from(".")).canonicalize().unwrap_or_else(|e| {
-                eprintln!("buffaflow-desktop: {e}");
-                std::process::exit(2)
-            });
-            let db = folder.join("runs.sqlite");
-            if !db.exists() {
-                eprintln!("buffaflow-desktop: no runs.sqlite in {}", folder.display());
-                std::process::exit(2);
-            }
-            engine::Open::Local { db, host: std::env::var("BUFFAFLOW_HOST").ok() }
+    let mut list = hosts::Hosts::load(hosts::Hosts::default_file());
+    // A host or folder named here joins the list and opens; else the last one open does, or the add card.
+    let named = host.as_deref().or(folder.as_deref()).map(|typed| {
+        let typed = if host.is_none() { absolute(typed) } else { typed.to_string() };
+        list.add(&typed).unwrap_or_else(|e| {
+            eprintln!("buffaflow-desktop: {e}");
+            std::process::exit(2)
+        })
+    });
+    if named.is_some() {
+        if let Err(e) = list.save() {
+            eprintln!("buffaflow-desktop: the hosts list wasn't saved: {e}");
         }
+    }
+    let open = named.or_else(|| list.last.as_ref().and_then(|l| list.find(l))).or((!list.hosts.is_empty()).then_some(0));
+    let opener = ui::Opener {
+        keys: Arc::new(keys::Keychain { service: keys::SERVICE.into() }),
+        device: format!("Buffaflow on {}", mac_name()),
+        cli: host.as_ref().and(named).map(|i| (list.hosts[i].address.clone(), std::env::var("BFDESK_KEY").ok().filter(|k| !k.is_empty()), scope.clone().unwrap_or_else(|| "me".into()))),
+        step_host: std::env::var("BUFFAFLOW_HOST").ok(),
+        every: Duration::from_secs(2),
     };
-    // The window opens at once; the engine thread finds the host (or opens the runs file) behind it.
-    let engine = engine::Engine::start(open);
 
+    // The window opens at once; the engine thread finds the host (or opens the runs file) behind it.
+    let mut start = Some((opener, list, open, run));
     Application::new().run(move |cx: &mut App| {
         ui::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -88,7 +93,10 @@ fn main() {
                 show: true,
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| ui::RunWindow::new(engine, run, window, cx)),
+            |window, cx| {
+                let (opener, list, open, run) = start.take().expect("one window");
+                cx.new(|cx| ui::RunWindow::new(opener, list, open, run, window, cx))
+            },
         )
         .expect("open the window");
         // BUFFAFLOW_DESKTOP_QUIET=1: open behind other windows, without taking focus (for stills).
@@ -96,6 +104,14 @@ fn main() {
             cx.activate(true);
         }
     });
+}
+
+/// A folder as typed, from the current folder.
+fn absolute(typed: &str) -> String {
+    if typed.starts_with('/') || typed.starts_with('~') {
+        return typed.to_string();
+    }
+    std::env::current_dir().map(|d| d.join(typed)).and_then(|p| p.canonicalize()).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| typed.to_string())
 }
 
 /// This Mac's name, as Sharing settings show it ("James's MacBook"), for the key's name on the host.

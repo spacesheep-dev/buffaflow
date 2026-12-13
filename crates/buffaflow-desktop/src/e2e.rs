@@ -178,7 +178,7 @@ fn through_the_remote_source(dev: &str) {
     let keys = Arc::new(Memory::default());
     let engine = Engine::start(Open::Remote(hosted(dev, Some("not-for-dev"), &keys)));
     let me = Scope { scope: "me".into(), title: "This Mac".into(), can_change: true };
-    assert_eq!(ready(&engine), Ready { place: "This Mac".into(), scopes: vec![me], scope: "me".into(), can_change: true });
+    assert_eq!(ready(&engine), Ready { place: "This Mac".into(), scopes: vec![me], scope: "me".into(), can_change: true, name: "This Mac".into(), via: Some(crate::hosts::Via::Direct) });
     assert!(keys.0.lock().unwrap().is_empty());
 
     // The run list, then a run that failed: its buffer, the failure under the cursor.
@@ -421,5 +421,40 @@ fn a_fake_host_to_look_at() {
     }
     println!("fake host on {url}");
     std::thread::sleep(Duration::from_secs(std::env::var("BFDESK_FAKE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(120)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A host as a person types it, with a path and no scheme: the app finds its /.well-known/buffaflow at the site's
+/// root and goes straight in, as `buffaflow dev` signs nobody in.
+#[test]
+fn a_host_typed_with_a_path_and_no_scheme_goes_straight_in() {
+    let dir = temp_dir("typed");
+    let dev = dev_here(dir.join("runs.sqlite"), step_host());
+    let address = crate::hosts::address(&format!("{}/flow", dev.trim_start_matches("http://"))).unwrap();
+    assert_eq!(address, format!("{dev}/flow"));
+    let keys = Arc::new(Memory::default());
+    let r = ready(&Engine::start(Open::Remote(hosted(&address, None, &keys))));
+    assert_eq!((r.name.as_str(), r.via), ("This Mac", Some(crate::hosts::Via::Direct)));
+    assert!(keys.0.lock().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same for a host that signs people in: typed with a path, it asks for a connect code, and the key is kept for
+/// the site, so the site's root opens with it too.
+#[test]
+fn a_host_typed_with_a_path_asks_for_a_code() {
+    let dir = temp_dir("typed-code");
+    let dev = dev_here(dir.join("runs.sqlite"), step_host());
+    let (url, fake) = fake_host(dev);
+    let keys = Arc::new(Memory::default());
+    plan(&fake, &["approved"]);
+    let engine = Engine::start(Open::Remote(hosted(&format!("{url}/flow"), None, &keys)));
+    assert_eq!(sheet(&engine, "4801", false).host, "Fakehost");
+    let r = ready(&engine);
+    assert_eq!((r.name.as_str(), r.via), ("Fakehost", Some(crate::hosts::Via::Code)));
+    assert_eq!(keys.get(&url).as_deref(), Some("ss_new_1"));
+    drop(engine);
+    assert_eq!(ready(&Engine::start(Open::Remote(hosted(&url, None, &keys)))).name, "Fakehost");
+    assert_eq!(fake.lock().unwrap().starts.len(), 1, "no second code");
     let _ = std::fs::remove_dir_all(&dir);
 }

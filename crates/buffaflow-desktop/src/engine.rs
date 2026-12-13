@@ -15,11 +15,15 @@ pub enum Open {
     Local { db: PathBuf, host: Option<String> },
     /// A host at a URL (docs/hosts.md): signed in when it asks, the scope to open (`me`: the caller's own).
     Remote(Hosted),
+    /// Nothing to open: why (a folder with no runs.sqlite).
+    Fail(String),
 }
 
 /// How far the engine thread has got, for the window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
+    /// No host picked yet: the window offers to add one.
+    NoHost,
     /// Finding the host (its name as typed), or opening the runs file.
     Finding(String),
     /// The host signs people in, and there's no key: the sheet.
@@ -48,6 +52,9 @@ pub struct Ready {
     pub scope: String,
     /// Retry and reset: an owner's, not a member's.
     pub can_change: bool,
+    /// The host's own name ("Spacesheep", "This Mac"), and how it was reached, for the hosts list.
+    pub name: String,
+    pub via: Option<crate::hosts::Via>,
 }
 
 pub type Shared = Arc<Mutex<Phase>>;
@@ -105,6 +112,7 @@ impl Engine {
         let phase: Shared = Arc::new(Mutex::new(Phase::Finding(match &open {
             Open::Local { db, .. } => place(db),
             Open::Remote(h) => crate::remote::host_name(&h.url),
+            Open::Fail(_) => String::new(),
         })));
         let shared = phase.clone();
         let started = std::thread::Builder::new().name("buffaflow-engine".into()).spawn(move || match open {
@@ -113,12 +121,13 @@ impl Engine {
                     Ok(app) => app,
                     Err(e) => return set(&shared, Phase::Failed(e.to_string())),
                 };
-                set(&shared, Phase::Ready(Ready { place: place(&db), can_change: true, ..Default::default() }));
+                set(&shared, Phase::Ready(Ready { place: place(&db), can_change: true, via: Some(crate::hosts::Via::Folder), ..Default::default() }));
                 for (ask, reply) in rx {
                     let _ = reply.send(answer(&mut app, ask).unwrap_or_else(Answer::Failed));
                 }
             }
             Open::Remote(h) => crate::remote::run(h, rx, shared),
+            Open::Fail(why) => set(&shared, Phase::Failed(why)),
         });
         if let Err(e) = started {
             set(&phase, Phase::Failed(e.to_string()));
@@ -168,10 +177,12 @@ fn answer(app: &mut App, ask: Ask) -> Result<Answer, String> {
             let mut after = 0;
             loop {
                 let before = journal.len();
-                app.store.read_lines(&run, after, 5000, &mut |line| {
-                    let _: () = journal.push(parse_js(line)?);
-                    Ok(())
-                }).map_err(e)?;
+                app.store
+                    .read_lines(&run, after, 5000, &mut |line| {
+                        let _: () = journal.push(parse_js(line)?);
+                        Ok(())
+                    })
+                    .map_err(e)?;
                 if journal.len() == before {
                     break;
                 }
