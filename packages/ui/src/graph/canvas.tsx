@@ -4,7 +4,7 @@
 // Panning and zooming only change one transform, written straight to the DOM: nothing is rendered again, which is
 // what keeps 500 nodes at 60 frames a second (scripts/graph-bench.ts measures it).
 import { FLOW_NODE_TYPES, syncRefInputs, type Graph, type GraphProblem, type NodeTypeInfo, type StepView } from "@buffaflow/core";
-import { memo } from "preact/compat";
+import { lazy, memo, Suspense } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { stateClass } from "../model.ts";
 import { useGraphCheck, type CheckGraph } from "./check.ts";
@@ -13,7 +13,10 @@ import { missingPlaces, type Room } from "./layout.ts";
 import { boxes, buildView, CARD_CHROME, FLOW_CHROME, FX_ROOM, HEX, hasState, moveView, NODE_W, pillText, portTitle, shortType, STATE, textWidth, TITLE_PX, typeClass, typeLookup, typeTitle, wirePath, type Point, type View, type VNode, type VPort, type VWire } from "./model.ts";
 import { EffectMark } from "./effect.tsx";
 import { NodeMark } from "./marks.tsx";
-import { Inspector, type Selected } from "./panel.tsx";
+import type { Selected } from "./panel.tsx";
+
+// The inspector is edit mode's: a run's graph never opens it, so it is its own chunk.
+const Inspector = lazy(() => import("./panel.tsx").then((m) => ({ default: m.Inspector })));
 
 export type GraphMode = "view" | "edit" | "run";
 
@@ -912,7 +915,11 @@ export function GraphCanvas(p: GraphCanvasProps) {
           </div>
         </div>
       )}
-      {side && <Inspector graph={graph} view={still} sel={sel} lookup={lookup} problems={problems} seen={p.seen} apply={change} close={() => select({})} />}
+      {side && (
+        <Suspense fallback={null}>
+          <Inspector graph={graph} view={still} sel={sel} lookup={lookup} problems={problems} seen={p.seen} apply={change} close={() => select({})} />
+        </Suspense>
+      )}
 
       <div class="gc-legend">
         <span>

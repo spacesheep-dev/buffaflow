@@ -1,17 +1,23 @@
 // The whole app: a left nav (a tab bar on a phone) with Runs, Workflows, Waiting on you, Node types and Settings,
 // routed by the URL's hash so every screen has a link.
+import { lazy, Suspense } from "preact/compat";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { WorkflowSummary } from "@buffaflow/core";
 import type { Client } from "./api.ts";
 import { App } from "./app.tsx";
-import { NodeTypesPage, SettingsPage } from "./catalogue.tsx";
 import { useLoad } from "./library.tsx";
 import { BrandMark, useFavicon } from "./brand.tsx";
 import { Hosted } from "./hosted.tsx";
 import { workflowNames } from "./model.ts";
 import { ToastSlot, useToast } from "./toast.tsx";
 import { WaitingPage } from "./waiting.tsx";
-import { WorkflowPage, WorkflowsPage } from "./workflows.tsx";
+
+// The runs screen is the landing page: the library's screens (the workflow list and editor, the node catalogue,
+// settings) are their own chunks, fetched on first visit.
+const WorkflowsPage = lazy(() => import("./workflows.tsx").then((m) => m.WorkflowsPage));
+const WorkflowPage = lazy(() => import("./workflows.tsx").then((m) => m.WorkflowPage));
+const NodeTypesPage = lazy(() => import("./catalogue.tsx").then((m) => m.NodeTypesPage));
+const SettingsPage = lazy(() => import("./catalogue.tsx").then((m) => m.SettingsPage));
 
 export type Route =
   | { page: "runs"; run?: string; workflow?: string }
@@ -213,7 +219,9 @@ export function Shell({ client, theme, phone, bar = true, rail = true, route: ho
         </nav>
         )}
         <div class="ap-main ap-fill shell-main">
-          <Hosted.Provider value={!rail}>{page}</Hosted.Provider>
+          <Hosted.Provider value={!rail}>
+            <Suspense fallback={<div class="ap-fill" aria-busy="true" />}>{page}</Suspense>
+          </Hosted.Provider>
         </div>
       </div>
       {/* always there, so what lands in it is spoken: "Answered “Yes”", "Started a run" */}
