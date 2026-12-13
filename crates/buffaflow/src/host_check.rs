@@ -250,9 +250,22 @@ pub fn check(url: &str, key: Option<&str>) -> Vec<Check> {
             r.skip(&["same origin"], "doesn't sign people in (no connect)");
             true
         }
+        // A URL in the clear is on another origin too: one fault, one failed check.
+        Some(_) if !https => {
+            r.skip(&["same origin"], "a URL isn't https");
+            false
+        }
+        // The key goes to api and comes from connect.poll; connect.start begins the sign-in: all on the host's own origin.
         Some(_) => {
-            let (a, h) = (origin(&api).unwrap_or_default(), origin(url).unwrap_or_default());
-            r.result("same origin", if a == h { Ok(a) } else { Err(format!("api is on {a}, the host is {h}: the key goes only to the host it was made for")) })
+            let h = origin(url).unwrap_or_default();
+            let other = urls.iter().map(|(what, u)| (what, origin(u).unwrap_or_default())).find(|(_, o)| *o != h);
+            r.result(
+                "same origin",
+                match other {
+                    None => Ok(format!("api, connect.start and connect.poll on {h}")),
+                    Some((what, o)) => Err(format!("{what} is on {o}, the host is {h}: the key goes only to the host it was made for, and comes only from it")),
+                },
+            )
         }
     };
     if !https || !same {

@@ -132,6 +132,8 @@ enum Break {
     PlainApi,
     PlainPoll,
     OtherOrigin,
+    StartElsewhere,
+    PollElsewhere,
     NoScopes,
     BadRow,
     OtherRun,
@@ -161,6 +163,9 @@ fn fake(b: Break) -> String {
                 // A host without sign-in may put its api anywhere, but never in the clear.
                 Break::PlainApi => _ = doc.as_object_mut().unwrap().remove("connect"),
                 Break::PlainPoll => doc["connect"]["poll"] = json!("http://flows.example.com/poll"),
+                // On this machine, so https passes, but on another origin than the host's.
+                Break::StartElsewhere => doc["connect"]["start"] = json!(format!("{}/api/gui/connect", me.replace("127.0.0.1", "localhost"))),
+                Break::PollElsewhere => doc["connect"]["poll"] = json!(format!("{}/api/gui/connect/poll", me.replace("127.0.0.1", "localhost"))),
                 _ => {}
             }
             let cache: &[(&str, &str)] = if b == Break::NoCache { &[] } else { &[("cache-control", "public, max-age=300")] };
@@ -234,6 +239,8 @@ fn each_broken_rule_fails_its_check_once() {
         (Break::PlainApi, "https"),
         (Break::PlainPoll, "https"),
         (Break::OtherOrigin, "same origin"),
+        (Break::StartElsewhere, "same origin"),
+        (Break::PollElsewhere, "same origin"),
         (Break::NoScopes, "WhoAmI"),
         (Break::BadRow, "ListRuns"),
         (Break::OtherRun, "GetRun"),
@@ -247,4 +254,8 @@ fn each_broken_rule_fails_its_check_once() {
         assert_eq!(failed(&checks), [check_name], "{b:?}: {lines:#?}");
         assert_eq!(run(&url, Some(KEY)).1, 1, "{b:?}");
     }
+    // Each sign-in URL off the host's origin is named.
+    let line = |b: Break| check(&fake(b), Some(KEY)).into_iter().find(|c| c.name == "same origin").unwrap().line();
+    assert!(line(Break::StartElsewhere).starts_with("fail  same origin: connect.start is on http://localhost:"), "{}", line(Break::StartElsewhere));
+    assert!(line(Break::PollElsewhere).starts_with("fail  same origin: connect.poll is on http://localhost:"), "{}", line(Break::PollElsewhere));
 }
