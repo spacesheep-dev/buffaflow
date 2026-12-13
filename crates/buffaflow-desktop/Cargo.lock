@@ -698,6 +698,7 @@ dependencies = [
  "buffaflow-core",
  "rusqlite",
  "sha2 0.10.9",
+ "ureq",
 ]
 
 [[package]]

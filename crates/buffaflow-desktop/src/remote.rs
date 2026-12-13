@@ -65,35 +65,8 @@ impl fmt::Display for Fault {
     }
 }
 
-/// The scheme and authority of a URL, lower-cased, without a path: "https://spacesheep.dev".
-pub fn origin(url: &str) -> Result<String, String> {
-    let (scheme, rest) = url.trim().split_once("://").ok_or_else(|| format!("{url}: not a URL (https://…)"))?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return Err(format!("{url}: not a host's URL"));
-    }
-    Ok(format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
-}
-
-/// HTTPS, or plain HTTP to this machine only (localhost, 127.0.0.1, [::1]): a key never goes out in the clear.
-pub fn allowed(url: &str) -> Result<(), String> {
-    let o = origin(url)?;
-    if o.starts_with("https://") {
-        return Ok(());
-    }
-    let Some(authority) = o.strip_prefix("http://") else { return Err(format!("{url}: only https:// (or http:// to this machine)")) };
-    let name = if authority.starts_with('[') { authority.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { authority.split(':').next().unwrap_or("").to_string() };
-    if matches!(name.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
-        Ok(())
-    } else {
-        Err(format!("{url}: not https; plain http only to this machine (localhost, 127.0.0.1, [::1])"))
-    }
-}
-
-/// A scope as it goes in a URL's path: "user:abc" -> "user%3Aabc".
-pub fn encode(scope: &str) -> String {
-    scope.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
-}
+/// The URL rules, shared with `buffaflow host-check`, which checks a host against them.
+pub use buffaflow::host_check::{allowed, encode, origin};
 
 /// Read the /.well-known/buffaflow of the host at `host`: refuse a newer contract, an API that isn't https (or this
 /// machine), and, when the host signs people in, an API on another origin (the key goes only to the host it was made
