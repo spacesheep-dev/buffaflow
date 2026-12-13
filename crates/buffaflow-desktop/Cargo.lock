@@ -714,6 +714,7 @@ dependencies = [
  "buffaflow",
  "buffaflow-core",
  "gpui",
+ "security-framework",
  "ureq",
 ]
 

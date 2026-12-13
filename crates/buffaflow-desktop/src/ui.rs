@@ -1,6 +1,7 @@
 //! The window: title bar with tabs, the run header, the sidebar of runs, the run buffer, the journal, the detail
-//! pane, the command line and the status bar ("Run as buffer", PROJ-167's direction 1).
-use crate::engine::{Answer, Ask, Engine};
+//! pane, the command line and the status bar ("Run as buffer", PROJ-167's direction 1). Until the source is open, the
+//! middle of the window says so: "Finding <host>…", the sign-in sheet, or why it can't.
+use crate::engine::{Answer, Ask, Engine, Phase, Ready};
 use crate::model::{self, Buffer, Line, LineKind, RunRow, State};
 use gpui::prelude::*;
 use gpui::{actions, div, px, rgb, uniform_list, AnyElement, App, Context, Div, FocusHandle, FontWeight, MouseButton, Rgba, ScrollStrategy, SharedString, UniformListScrollHandle, Window};
@@ -55,13 +56,35 @@ pub struct RunWindow {
     journal_scroll: UniformListScrollHandle,
     message: Option<(String, bool)>,
     busy: bool,
+    /// The engine thread's phase, as last read.
+    phase: Phase,
+    /// The sign-in page already opened in the browser, so each code opens once.
+    opened: Option<String>,
+    /// Bumped when another scope opens: answers asked for before it are dropped.
+    generation: u64,
 }
 
 impl RunWindow {
     pub fn new(engine: Engine, run: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window);
-        let mut me = RunWindow { engine, focus, runs: vec![], tabs: vec![], run: None, buffer: None, seen: 0, cursor: 0, journal_scroll: UniformListScrollHandle::new(), message: None, busy: false };
+        let phase = engine.phase();
+        let mut me = RunWindow {
+            engine,
+            focus,
+            runs: vec![],
+            tabs: vec![],
+            run: None,
+            buffer: None,
+            seen: 0,
+            cursor: 0,
+            journal_scroll: UniformListScrollHandle::new(),
+            message: None,
+            busy: false,
+            phase,
+            opened: None,
+            generation: 0,
+        };
         if let Some(run) = run {
             me.open(run, cx);
         }
@@ -69,16 +92,29 @@ impl RunWindow {
         me
     }
 
-    /// Every second: the run's journal, and the runs list; a new run file, a retry from the CLI, all show.
+    /// Until the source is open: its phase, every 200 ms, opening a sign-in page in the browser once. Then every
+    /// second: the run's journal, and the runs list; a new run file, a retry from the CLI, all show.
     fn poll(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut tick = 0u64;
             loop {
-                let Ok((engine, run, seen)) = this.update(cx, |this, _| (this.engine.clone(), this.run.clone(), this.seen)) else { break };
+                let Ok(ready) = this.update(cx, |this, cx| this.read_phase(cx)) else { break };
+                if !ready {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    continue;
+                }
+                let Ok((engine, run, seen, generation)) = this.update(cx, |this, _| (this.engine.clone(), this.run.clone(), this.seen, this.generation)) else { break };
                 if tick % 3 == 0 {
                     let rx = engine.ask(Ask::ListRuns);
                     let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
-                    if this.update(cx, |this, cx| this.take(answer, cx)).is_err() {
+                    if this
+                        .update(cx, |this, cx| {
+                            if this.generation == generation {
+                                this.take(answer, cx)
+                            }
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -94,6 +130,68 @@ impl RunWindow {
             }
         })
         .detach();
+    }
+
+    /// The engine's phase into the window; the sign-in page opens in the browser (not for stills). Whether it's ready.
+    fn read_phase(&mut self, cx: &mut Context<Self>) -> bool {
+        let phase = self.engine.phase();
+        if let Phase::SignIn(sheet) = &phase {
+            if sheet.ended.is_none() && !sheet.url.is_empty() && self.opened.as_ref() != Some(&sheet.url) {
+                self.opened = Some(sheet.url.clone());
+                if std::env::var_os("BUFFAFLOW_DESKTOP_QUIET").is_none() {
+                    cx.open_url(&sheet.url);
+                }
+            }
+        }
+        if phase != self.phase {
+            self.phase = phase;
+            cx.notify();
+        }
+        matches!(self.phase, Phase::Ready(_))
+    }
+
+    fn ready(&self) -> Option<&Ready> {
+        match &self.phase {
+            Phase::Ready(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// Retry and reset: an owner's (or a runs file's), not a member's.
+    fn can_change(&self) -> bool {
+        self.ready().is_some_and(|r| r.can_change)
+    }
+
+    /// Open another owner's flows: the runs, tabs and buffer start again.
+    fn pick_scope(&mut self, scope: String, cx: &mut Context<Self>) {
+        if self.ready().is_none_or(|r| r.scope == scope) {
+            return;
+        }
+        self.generation += 1;
+        self.runs.clear();
+        self.tabs.clear();
+        self.run = None;
+        self.buffer = None;
+        self.seen = 0;
+        self.cursor = 0;
+        self.message = None;
+        let rx = self.engine.ask(Ask::Scope(scope));
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_executor().spawn(async move { rx.recv().ok() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.read_phase(cx);
+                this.take(answer, cx)
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The sign-in code ended: ask for a new one, which opens in the browser.
+    fn new_code(&mut self, cx: &mut Context<Self>) {
+        self.opened = None;
+        let _ = self.engine.ask(Ask::SignIn);
+        cx.notify();
     }
 
     fn take(&mut self, answer: Option<Answer>, cx: &mut Context<Self>) {
@@ -190,7 +288,20 @@ impl RunWindow {
         }
     }
 
+    /// A member may read and answer, not retry or reset.
+    fn owners_only(&mut self, what: &str, cx: &mut Context<Self>) -> bool {
+        if self.can_change() {
+            return false;
+        }
+        self.message = Some((format!("{what}: only the owners may do that here"), true));
+        cx.notify();
+        true
+    }
+
     fn retry(&mut self, _: &RetryStep, _: &mut Window, cx: &mut Context<Self>) {
+        if self.owners_only("retry", cx) {
+            return;
+        }
         let Some((run, d)) = self.selected_detail() else { return };
         match d.step {
             Some(step) if d.state == State::Failed => self.act(Ask::Retry { run, step: step.clone() }, format!("retrying {step}…"), cx),
@@ -202,6 +313,9 @@ impl RunWindow {
     }
 
     fn reset(&mut self, _: &ResetFromHere, _: &mut Window, cx: &mut Context<Self>) {
+        if self.owners_only("reset", cx) {
+            return;
+        }
         let Some((run, d)) = self.selected_detail() else { return };
         let node = d.node.clone();
         self.act(Ask::Reset { run, node: node.clone() }, format!("resetting from {node}…"), cx)
@@ -288,21 +402,76 @@ impl Render for RunWindow {
             .bg(c(BUFFER))
             .text_color(c(TEXT))
             .child(self.title_bar(cx))
-            .child(
+            .child(if self.ready().is_some() {
                 div()
                     .flex()
                     .flex_1()
                     .min_h(px(0.))
                     .child(self.sidebar(cx))
                     .child(div().flex().flex_col().flex_1().min_w(px(0.)).border_l_1().border_r_1().border_color(c(RULE)).child(self.header()).child(self.buffer_view(cx)).child(self.journal_view(cx)))
-                    .child(self.detail_view(cx)),
-            )
+                    .child(self.detail_view(cx))
+            } else {
+                self.opening(cx)
+            })
             .child(self.command_line())
             .child(self.status_bar())
     }
 }
 
+/// A button on the sheet: a label to click.
+fn sheet_button(label: &'static str, primary: bool) -> Div {
+    div().px(px(12.)).py(px(4.)).rounded(px(3.)).border_1().border_color(c(if primary { ACCENT } else { RULE })).text_color(c(if primary { ACCENT } else { TEXT })).cursor_pointer().child(label)
+}
+
 impl RunWindow {
+    /// The middle of the window until the source is open: finding the host, the sign-in sheet, or why it can't.
+    fn opening(&self, cx: &mut Context<Self>) -> Div {
+        let mut card = div().w(px(440.)).flex().flex_col().gap(px(14.)).p(px(24.)).rounded(px(6.)).border_1().border_color(c(RULE)).bg(c(PANEL));
+        let title = |t: String| div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t);
+        let words = |t: String| div().text_color(c(SECONDARY)).child(t);
+        card = match &self.phase {
+            Phase::Finding(host) => card.child(caps("OPENING")).child(title(format!("Finding {host}…"))),
+            Phase::Failed(why) => card.child(caps("CAN'T OPEN")).child(div().text_color(c(RED)).child(why.clone())).child(words("Check the address, then quit (⌘Q) and open it again.".into())),
+            Phase::SignIn(sheet) => {
+                card = card.child(caps("SIGN IN")).child(title(format!("Sign in to {}", sheet.host)));
+                // A code that ended is no use: its digits go, and "Get a new code" stays.
+                if !sheet.digits.is_empty() && sheet.ended.is_none() {
+                    let mut digits = div().flex().gap(px(8.)).py(px(4.));
+                    for d in sheet.digits.chars() {
+                        digits = digits.child(
+                            div()
+                                .w(px(40.))
+                                .h(px(48.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(c(RULE))
+                                .bg(c(BUFFER))
+                                .text_size(px(26.))
+                                .text_color(c(ACCENT))
+                                .child(d.to_string()),
+                        );
+                    }
+                    card = card.child(words(format!("Your browser opened a page on {}. Check it shows these digits, then confirm there.", sheet.host))).child(digits);
+                }
+                match &sheet.ended {
+                    None => {
+                        let url = sheet.url.clone();
+                        card.child(div().flex().items_center().gap(px(8.)).child(div().text_color(c(ACCENT)).child("●")).child(div().text_color(c(DIM)).child("waiting for you to confirm…")))
+                            .child(div().flex().child(sheet_button("Open the page again", false).on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| cx.open_url(&url)))))
+                    }
+                    Some(why) => card
+                        .child(div().text_color(c(RED)).child(why.clone()))
+                        .child(div().flex().child(sheet_button("Get a new code", true).on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.new_code(cx))))),
+                }
+            }
+            Phase::Ready(_) => card,
+        };
+        div().flex().flex_1().min_h(px(0.)).items_center().justify_center().child(card)
+    }
+
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut bar = div().h(px(36.)).flex_none().flex().items_end().bg(c(BAR)).border_b_1().border_color(c(RULE)).pl(px(80.));
         bar = bar.child(div().h(px(36.)).flex().items_center().gap(px(8.)).pr(px(18.)).font_weight(FontWeight::SEMIBOLD).child("buffaflow"));
@@ -361,7 +530,7 @@ impl RunWindow {
                 model::duration(b.elapsed())
             )))
             .child(div().flex_1());
-        if b.failed() {
+        if b.failed() && self.can_change() {
             h = h.child(button("Retry step", "⌘R", true));
         }
         h
@@ -369,6 +538,28 @@ impl RunWindow {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut side = div().w(px(230.)).flex_none().flex().flex_col().bg(c(PANEL)).py(px(10.)).id("sidebar").overflow_y_scroll();
+        // A host's owners (WhoAmI): picking one opens its flows. `me` is the caller's own, the first.
+        if let Some(ready) = self.ready().filter(|r| !r.scopes.is_empty()) {
+            side = side.child(div().px(px(14.)).pt(px(4.)).pb(px(4.)).child(caps("WHOSE FLOWS")));
+            for (i, s) in ready.scopes.iter().enumerate() {
+                let active = s.scope == ready.scope || (ready.scope == "me" && i == 0);
+                let pick = s.scope.clone();
+                side = side.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(14.))
+                        .border_l_2()
+                        .border_color(c(if active { ACCENT } else { PANEL }))
+                        .when(active, |d| d.bg(c(CURRENT)))
+                        .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(c(if active { TEXT } else { SECONDARY })).child(s.title.clone()))
+                        .child(div().text_color(c(DIM)).child(if s.can_change { "owner" } else { "member" }))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.pick_scope(pick.clone(), cx))),
+                );
+            }
+            side = side.child(div().h(px(8.)).border_b_1().border_color(c(RULE)));
+        }
         let current = self.buffer.as_ref().map(|b| b.workflow.clone());
         let mut groups: Vec<(String, Vec<RunRow>)> = model::group_by_workflow(&self.runs).into_iter().collect();
         // The open run's workflow first.
@@ -559,7 +750,7 @@ impl RunWindow {
         if let Some(e) = &d.error {
             pane = pane.child(div().flex().gap(px(6.)).child(div().text_color(c(RED)).child("✗")).child(div().font_weight(FontWeight::SEMIBOLD).child(e.clone())));
         }
-        if d.state == State::Failed && d.step.is_some() {
+        if d.state == State::Failed && d.step.is_some() && self.can_change() {
             pane = pane.child(div().flex().gap(px(8.)).child(button("Retry step", "⌘R", false)).child(button("Reset", "⇧⌘R", false)));
         }
         if !d.answers.is_empty() {
@@ -615,17 +806,11 @@ impl RunWindow {
             pane = pane.child(tries);
         }
         let key = |k: &'static str, what: &'static str| div().flex().gap(px(10.)).items_center().child(div().w(px(44.)).child(key_chip(k))).child(div().text_color(c(SECONDARY)).child(what));
-        pane.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(caps("KEYS"))
-                .child(key("⌘R", "retry this step only"))
-                .child(key("⇧⌘R", "reset from this node"))
-                .child(key("j k", "move between steps"))
-                .child(key("g f", "first failure")),
-        )
+        let mut keys = div().flex().flex_col().gap(px(4.)).child(caps("KEYS"));
+        if self.can_change() {
+            keys = keys.child(key("⌘R", "retry this step only")).child(key("⇧⌘R", "reset from this node"));
+        }
+        pane.child(keys.child(key("j k", "move between steps")).child(key("g f", "first failure")))
     }
 
     fn command_line(&self) -> impl IntoElement {
@@ -649,12 +834,18 @@ impl RunWindow {
     fn status_bar(&self) -> impl IntoElement {
         let cell = |d: Div| d.px(px(10.)).border_r_1().border_color(c(RULE));
         let mut bar = div().h(px(24.)).flex_none().flex().items_center().bg(c(STATUS)).border_t_1().border_color(c(RULE)).text_size(px(11.)).text_color(c(SECONDARY));
-        let Some(b) = &self.buffer else { return bar.child(cell(div()).child("engine ready")) };
+        let place = match &self.phase {
+            Phase::Ready(r) => r.place.clone(),
+            Phase::Finding(host) => format!("finding {host}…"),
+            Phase::SignIn(s) => format!("signing in to {}", s.host),
+            Phase::Failed(_) => "not open".into(),
+        };
+        let Some(b) = &self.buffer else { return bar.child(cell(div()).child(if self.ready().is_some() { "engine ready".to_string() } else { place })) };
         let item = b.lines.get(self.cursor).map(|l| b.detail(l)).map(|d| d.title).unwrap_or_default();
         bar = bar
             .child(cell(div()).font_weight(FontWeight::BOLD).text_color(c(if b.failed() { RED } else { TEXT })).child(b.status.to_ascii_uppercase()))
             .child(cell(div().flex().gap(px(6.))).child(div().text_color(c(ACCENT)).child("●")).child("engine ready"))
-            .child(cell(div()).child(self.engine.place.clone()))
+            .child(cell(div()).child(place))
             .child(cell(div()).child(format!("✓ {}  ◐ {}  ✗ {}  · {}", b.counts.done, b.counts.waiting, b.counts.failed, b.counts.not_run)))
             .child(div().flex_1())
             .child(cell(div()).child(item))
