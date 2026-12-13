@@ -485,7 +485,7 @@ impl App {
         } else if req.method != "GET" && req.method != "HEAD" {
             Err(fail(404, "not_found", format!("no {} {}", req.method, req.path)))
         } else {
-            self.file(&req.path)
+            self.file(&req)
         };
         let mut reply = answered.unwrap_or_else(|f| {
             if f.status >= 500 {
@@ -890,7 +890,8 @@ impl App {
 
     // ---------- the runs UI's files ----------
 
-    fn file(&self, path: &str) -> Answered<Reply> {
+    fn file(&self, req: &Request) -> Answered<Reply> {
+        let path = req.path.as_str();
         let missing = || fail(404, "not_found", format!("no file {path}"));
         let html = |body: Vec<u8>| Reply::Full { status: 200, headers: vec![("content-type".into(), "text/html; charset=utf-8".into())], body };
         let Some(root) = self.ui.as_ref().filter(|ui| ui.join("index.html").is_file()) else {
@@ -916,8 +917,17 @@ impl App {
             "ico" => "image/x-icon",
             _ => "application/octet-stream",
         };
+        // The build's files keep their names, so a browser asks again each time (no-cache) and is told "not modified"
+        // when the file's size and time are the same: a reload costs headers, not the 430 kB of scripts.
+        let meta = std::fs::metadata(&found).map_err(|_| missing())?;
+        let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        let etag = format!("\"{:x}-{:x}\"", meta.len(), stamp);
+        let headers = vec![("content-type".into(), mime.into()), ("etag".into(), etag.clone()), ("cache-control".into(), "no-cache".into())];
+        if req.header("if-none-match").is_some_and(|m| m.split(',').any(|t| t.trim().trim_start_matches("W/") == etag || t.trim() == "*")) {
+            return Ok(Reply::Full { status: 304, headers, body: vec![] });
+        }
         let body = std::fs::read(&found).map_err(|_| missing())?;
-        Ok(Reply::Full { status: 200, headers: vec![("content-type".into(), mime.into())], body })
+        Ok(Reply::Full { status: 200, headers, body })
     }
 }
 
@@ -1110,6 +1120,42 @@ mod tests {
         // One that isn't there, and an id that can't be one.
         assert_eq!(call(&mut app, "ArchiveWorkflow", json!({ "workflow": "nope", "archived": true })).0, 404);
         assert_eq!(call(&mut app, "ArchiveWorkflow", json!({ "workflow": "No Such", "archived": true })).0, 400);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod ui_files {
+    use super::*;
+
+    fn fetch(app: &mut App, path: &str, none_match: Option<&str>) -> (u16, Vec<(String, String)>, usize) {
+        let headers = none_match.map(|m| ("if-none-match".to_string(), m.to_string())).into_iter().collect();
+        match app.handle(Request { method: "GET".into(), path: path.into(), query: String::new(), headers, body: vec![] }) {
+            Reply::Full { status, headers, body } => (status, headers, body.len()),
+            _ => panic!("a stream"),
+        }
+    }
+
+    /// A file of the UI's build answers with an ETag, and "not modified" with no body to the same tag; a changed file
+    /// is sent whole again.
+    #[test]
+    fn a_ui_file_is_sent_once_per_change() {
+        let dir = std::env::temp_dir().join(format!("buffaflow-ui-{}-{}", std::process::id(), crate::util::ulid(now_ms())));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<p>hi</p>").unwrap();
+        std::fs::write(dir.join("a.js"), "let a = 1;").unwrap();
+        let mut app = App::open(":memory:", None).unwrap();
+        app.ui = Some(dir.clone());
+        let (status, headers, len) = fetch(&mut app, "/a.js", None);
+        assert_eq!((status, len), (200, 10));
+        let tag = headers.iter().find(|h| h.0 == "etag").unwrap().1.clone();
+        assert_eq!(fetch(&mut app, "/a.js", Some(&tag)).0, 304);
+        assert_eq!(fetch(&mut app, "/a.js", Some(&format!("\"x\", W/{tag}"))).0, 304);
+        assert_eq!(fetch(&mut app, "/a.js", Some("\"other\"")).0, 200);
+        std::fs::write(dir.join("a.js"), "let a = 22;").unwrap();
+        assert_eq!(fetch(&mut app, "/a.js", Some(&tag)).0, 200);
+        // a path the UI routes itself gets index.html, with its own tag
+        assert_eq!(fetch(&mut app, "/runs/run_1", None).0, 200);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

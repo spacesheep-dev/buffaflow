@@ -41,6 +41,7 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         204 => "No Content",
+        304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -120,6 +121,8 @@ fn write_head(w: &mut TcpStream, status: u16, headers: &[(String, String)], leng
         head += &format!("{name}: {value}\r\n");
     }
     match length {
+        // A 304 has no body, and its length would have to be the 200's: it says none.
+        Some(_) if status == 304 => {}
         Some(n) => head += &format!("content-length: {n}\r\n"),
         None => head += "transfer-encoding: chunked\r\n",
     }
