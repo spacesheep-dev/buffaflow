@@ -1,6 +1,6 @@
 [package]
 name = "buffaflow-desktop"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Buffaflow's desktop app on GPUI: a run reads like a file in a code editor."

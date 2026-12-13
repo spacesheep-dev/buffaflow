@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Buffaflow.app's Info.plist; bundle.sh fills in the @…@ values. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Buffaflow</string>
+  <key>CFBundleDisplayName</key><string>Buffaflow</string>
+  <key>CFBundleIdentifier</key><string>dev.buffaflow.desktop</string>
+  <key>CFBundleExecutable</key><string>buffaflow-desktop</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@BUILD@</string>
+  <key>LSMinimumSystemVersion</key><string>@MINOS@</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
