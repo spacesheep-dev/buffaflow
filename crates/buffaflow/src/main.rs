@@ -25,6 +25,8 @@ const USAGE: &str = "buffaflow: run graph workflows on this machine
   replay <run.jsonl>                                  rebuild a run from a journal and check it matches
   export <run> > run.jsonl                            a run's journal as a file
   dev [--port 7420] [--host http://…]                 the HTTP and Connect API and the runs UI, waking runs when they're due
+  host-check <url>                                    does a host serve what the desktop app reads (docs/hosts.md)? Read-only;
+                                                      the key from $BUFFAFLOW_HOST_KEY when it signs people in
 
 Every command takes --db <file> (default runs.sqlite, or $BUFFAFLOW_DB) and --json.
 --host is the host's URL (or $BUFFAFLOW_HOST): flow nodes run in here, every other node is sent there
@@ -381,6 +383,14 @@ fn cmd_export(args: &Args) -> Result<i32, Failed> {
     Ok(0)
 }
 
+fn cmd_host_check(args: &Args) -> Result<i32, Failed> {
+    let url = args.need(0, "the host: buffaflow host-check https://…")?;
+    let key = std::env::var("BUFFAFLOW_HOST_KEY").ok();
+    let (lines, code) = buffaflow::host_check::run(url, key.as_deref());
+    println!("{}", lines.join("\n"));
+    Ok(code)
+}
+
 fn cmd_dev(args: &Args, color: bool) -> Result<i32, Failed> {
     let port = args.flag("port").map(String::from).or_else(|| std::env::var("PORT").ok()).unwrap_or("7420".into());
     let port: u16 = port.parse().map_err(|_| Usage(format!("--port {port} isn't a port")))?;
@@ -435,6 +445,7 @@ fn main() {
         "replay" => cmd_replay(&args),
         "export" => cmd_export(&args),
         "dev" => cmd_dev(&args, color),
+        "host-check" => cmd_host_check(&args),
         other => Err(Failed::Usage(format!("no command \"{other}\""))),
     };
     std::process::exit(match done {

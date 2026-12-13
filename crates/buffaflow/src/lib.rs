@@ -2,6 +2,7 @@
 //! HTTP. No node's real work is in here: every step that isn't a flow node goes to the host at a URL.
 pub mod app;
 pub mod host;
+pub mod host_check;
 pub mod http;
 pub mod print;
 pub mod replay;

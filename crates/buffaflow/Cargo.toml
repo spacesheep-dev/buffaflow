@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 buffaflow-core = { path = "../buffaflow-core" }
+# host-check reads a host over https (the rest of the binary reaches only http:// hosts). rustls with ring, as the desktop app.
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 sha2 = { version = "0.10", default-features = false }
 # SQLite itself, compiled in (bundled): the binary needs no libsqlite3 where it runs. Pinned; Cargo.lock has the rest.
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "cache"] }
