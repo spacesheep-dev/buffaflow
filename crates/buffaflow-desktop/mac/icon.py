@@ -20,7 +20,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 TILE = 824 / 1024  # the tile's side, of the canvas (Apple's macOS icon grid)
 RADIUS = 185.4 / 824  # its corner radius, of its side
-FILL = 0.62  # the buffalo's height, at most, of the tile's
+FILL = 0.85  # the buffalo's height, at most, of the tile's
 SHADOW = (12 / 1024, 32 / 1024, 0.24)  # its shadow: drop and blur, of the canvas, and darkest alpha
 # The .iconset's files: name, pixels.
 SIZES = [(f"icon_{s}x{s}{'@2x' if x == 2 else ''}.png", s * x) for s in (16, 32, 128, 256, 512) for x in (1, 2)]
