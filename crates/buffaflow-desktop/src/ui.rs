@@ -9,13 +9,13 @@ use crate::model::{self, Buffer, Line, LineKind, RunRow, State};
 use crate::remote::Hosted;
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, rgb, uniform_list, AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    actions, div, px, rgb, uniform_list, AnyElement, App, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::Duration;
 
-actions!(buffaflow, [Down, Up, RetryStep, ResetFromHere, FirstFailure]);
+actions!(buffaflow, [Down, Up, RetryStep, ResetFromHere, FirstFailure, CopyForAgent]);
 
 pub const CONTEXT: &str = "RunBuffer";
 pub const FONT: &str = "JetBrains Mono";
@@ -105,6 +105,8 @@ pub struct RunWindow {
     tabs: Vec<String>,
     run: Option<String>,
     buffer: Option<Buffer>,
+    /// What the buffer was made from, kept for Copy for agent.
+    source: Option<(buffaflow_core::RunView, Vec<buffaflow_core::json::Value>)>,
     seen: u64,
     cursor: usize,
     journal_scroll: UniformListScrollHandle,
@@ -135,6 +137,7 @@ impl RunWindow {
             tabs: vec![],
             run: None,
             buffer: None,
+            source: None,
             seen: 0,
             cursor: 0,
             journal_scroll: UniformListScrollHandle::new(),
@@ -419,6 +422,7 @@ impl RunWindow {
                     _ => buffer.first_failure().or_else(|| buffer.first_ask()).unwrap_or(0),
                 };
                 self.buffer = Some(buffer);
+                self.source = Some((view, journal));
                 self.scroll_journal();
             }
             Some(Answer::Failed(e)) => self.message = Some((e, true)),
@@ -437,6 +441,7 @@ impl RunWindow {
         }
         self.run = Some(run.clone());
         self.buffer = None;
+        self.source = None;
         self.seen = 0;
         self.cursor = 0;
         let rx = self.ask(Ask::Load { run, seen: 0 });
@@ -495,6 +500,17 @@ impl RunWindow {
         self.message = Some((format!("{what}: only the owners may do that here"), true));
         cx.notify();
         true
+    }
+
+    /// The open run, all of it, as Markdown on the clipboard (model::for_agent).
+    fn copy_for_agent(&mut self, _: &CopyForAgent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((view, journal)) = &self.source else { return };
+        let host = self.current.and_then(|i| self.hosts.hosts.get(i)).map(|h| if h.name == h.address { h.address.clone() } else { format!("{} ({})", h.name, h.address) });
+        let text = model::for_agent(view, journal, host.as_deref());
+        let (lines, run) = (text.lines().count(), model::short_run(&view.index.run));
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.message = Some((format!("copied {run} for an agent: {lines} lines of Markdown"), false));
+        cx.notify();
     }
 
     fn retry(&mut self, _: &RetryStep, _: &mut Window, cx: &mut Context<Self>) {
@@ -596,6 +612,7 @@ impl Render for RunWindow {
             .on_action(cx.listener(Self::retry))
             .on_action(cx.listener(Self::reset))
             .on_action(cx.listener(Self::first_failure))
+            .on_action(cx.listener(Self::copy_for_agent))
             .size_full()
             .flex()
             .flex_col()
@@ -617,7 +634,7 @@ impl Render for RunWindow {
                                 .border_l_1()
                                 .border_r_1()
                                 .border_color(c(RULE))
-                                .child(self.header())
+                                .child(self.header(cx))
                                 .child(self.buffer_view(cx))
                                 .child(self.journal_view(cx)),
                         )
@@ -834,7 +851,7 @@ impl RunWindow {
         bar
     }
 
-    fn header(&self) -> impl IntoElement {
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut h = div().h(px(40.)).flex_none().flex().items_center().gap(px(12.)).px(px(16.)).border_b_1().border_color(c(RULE));
         let Some(b) = &self.buffer else { return h.child(div().text_color(c(DIM)).child("no run open")) };
         let status = b.status.to_ascii_uppercase();
@@ -851,7 +868,8 @@ impl RunWindow {
                     .when(!b.failed(), |d| d.border_1().border_color(c(RULE)).text_color(c(SECONDARY)))
                     .child(status),
             )
-            .child(div().text_color(c(SECONDARY)).child(format!(
+            // The only part that gives way when the pane is narrow, so the buttons stay whole.
+            .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_color(c(SECONDARY)).child(format!(
                 "started {} · {} after {}",
                 model::clock(b.started_at),
                 if b.failed() {
@@ -863,9 +881,14 @@ impl RunWindow {
                 },
                 model::duration(b.elapsed())
             )))
-            .child(div().flex_1());
+            .child(
+                button("Copy for agent", "⇧⌘C", false)
+                    .flex_none()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.copy_for_agent(&CopyForAgent, window, cx))),
+            );
         if b.failed() && self.can_change() {
-            h = h.child(button("Retry step", "⌘R", true));
+            h = h.child(button("Retry step", "⌘R", true).flex_none());
         }
         h
     }
@@ -1149,7 +1172,7 @@ impl RunWindow {
         if self.can_change() {
             keys = keys.child(key("⌘R", "retry this step only")).child(key("⇧⌘R", "reset from this node"));
         }
-        pane.child(keys.child(key("j k", "move between steps")).child(key("g f", "first failure")))
+        pane.child(keys.child(key("j k", "move between steps")).child(key("g f", "first failure")).child(key("⇧⌘C", "copy the run for an agent")))
     }
 
     fn command_line(&self) -> impl IntoElement {
@@ -1205,5 +1228,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-r", RetryStep, Some(CONTEXT)),
         KeyBinding::new("cmd-shift-r", ResetFromHere, Some(CONTEXT)),
         KeyBinding::new("g f", FirstFailure, Some(CONTEXT)),
+        KeyBinding::new("cmd-shift-c", CopyForAgent, Some(CONTEXT)),
     ]);
 }
