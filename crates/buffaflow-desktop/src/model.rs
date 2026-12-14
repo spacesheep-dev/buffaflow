@@ -827,6 +827,121 @@ pub fn group_by_workflow(rows: &[RunRow]) -> BTreeMap<String, Vec<RunRow>> {
     out
 }
 
+/// The whole run as Markdown, to paste into a coding agent: what it is, what failed (each error in full, with its
+/// input and tries), every step, the journal as the window shows it, then the run's input, the journal's entries
+/// exactly as the engine wrote them, and the graph. `host` names where it ran ("Spacesheep (https://…)").
+pub fn for_agent(view: &RunView, journal: &[Value], host: Option<&str>) -> String {
+    let b = Buffer::new(view, journal);
+    let mut out = String::new();
+    let end = if b.failed() {
+        "failed"
+    } else if b.ended_at.is_some() {
+        "ended"
+    } else {
+        "running"
+    };
+    out.push_str(&format!("# Buffaflow run {} of `{}`: {}\n\n", short_run(&b.run), b.workflow, b.status.to_ascii_uppercase()));
+    out.push_str(&format!("- Run: `{}`\n- Workflow: `{}`\n", b.run, b.workflow));
+    if let Some(h) = host {
+        out.push_str(&format!("- Host: {h}\n"));
+    }
+    out.push_str(&format!("- Started: {} UTC, {end} after {}\n", date_time(b.started_at), duration(b.elapsed())));
+    let c = b.counts;
+    out.push_str(&format!("- Steps: {} done, {} failed, {} waiting or running, {} not run\n", c.done, c.failed, c.waiting, c.not_run));
+
+    // Every failed step (folded For each items too), in the order they started.
+    let mut failed: Vec<&StepView> = b.steps.values().filter(|s| State::from_status(&s.status) == State::Failed).collect();
+    failed.sort_by(|x, y| x.started_at.partial_cmp(&y.started_at).unwrap_or(std::cmp::Ordering::Equal).then(x.step.cmp(&y.step)));
+    if !failed.is_empty() {
+        out.push_str("\n## What failed\n");
+        for s in failed {
+            let (node, index) = split_step(&s.step);
+            let line = Line {
+                kind: LineKind::Item { node, index: index.unwrap_or(0), label: String::new() },
+                depth: 0,
+                state: State::Failed,
+                label: String::new(),
+                state_text: String::new(),
+                spans: vec![],
+                time: None,
+                step: Some(s.step.clone()),
+            };
+            let d = b.detail(&line);
+            out.push_str(&format!("\n### {} (step `{}`, {})\n\n", d.title, s.step, d.subtitle));
+            for t in &d.tries {
+                let took = t.end.map(|e| format!(" after {}", duration(e - t.start))).unwrap_or_default();
+                let of = d.max_tries.map(|m| format!(" of {m}")).unwrap_or_default();
+                match &t.failed {
+                    Some(m) => out.push_str(&format!("- Try {}{of}, {}: failed{took}: {m}\n", t.attempt, clock(t.start))),
+                    None => out.push_str(&format!("- Try {}{of}, {}: {}\n", t.attempt, clock(t.start), if t.end.is_some() { "done" } else { "running" })),
+                }
+            }
+            if d.tries.is_empty() {
+                if let Some(e) = &d.error {
+                    out.push_str(&format!("- Error: {e}\n"));
+                }
+            }
+            if let Some(p) = &d.policy {
+                out.push_str(&format!("- Policy: {p}\n"));
+            }
+            if let Some(k) = &d.key {
+                out.push_str(&format!("- Idempotency key: `{k}`\n"));
+            }
+            if let Some(i) = &d.input {
+                out.push_str(&format!("\nInput:\n\n{}", fence("json", i)));
+            }
+        }
+    }
+
+    out.push_str("\n## Steps\n\n| # | Step | Kind | State | Time |\n|---|---|---|---|---|\n");
+    for l in &b.lines {
+        let (num, kind) = match &l.kind {
+            LineKind::Step { num, kind, .. } => (num.to_string(), kind.to_ascii_lowercase()),
+            LineKind::Items { .. } | LineKind::Item { .. } => (String::new(), "item".into()),
+            LineKind::Diagnostic { .. } => continue,
+        };
+        let label = format!("{}{}", "\u{2003}".repeat(l.depth), l.label).replace('|', "\\|");
+        let time = l.time.map(duration).unwrap_or_else(|| "-".into());
+        out.push_str(&format!("| {num} | {label} | {kind} | {} | {time} |\n", l.state_text));
+    }
+
+    out.push_str("\n## Journal\n\n");
+    let who = b.journal.iter().map(|j| j.who.chars().count()).max().unwrap_or(0);
+    let what = b.journal.iter().map(|j| j.what.chars().count()).max().unwrap_or(0);
+    let rows: Vec<String> = b
+        .journal
+        .iter()
+        .map(|j| format!("{:>3}  {}  {:who$}  {:what$}  {}", j.seq, clock(j.at), j.who, j.what, j.detail).trim_end().to_string())
+        .collect();
+    out.push_str(&fence("", &rows.join("\n")));
+
+    if !matches!(view.input, Value::Null) {
+        out.push_str(&format!("\n## Run input\n\n{}", fence("json", &pretty(&view.input))));
+    }
+    let raw: Vec<String> = journal.iter().map(buffaflow_core::to_json).collect();
+    out.push_str(&format!("\n## Journal entries, as the engine wrote them\n\n{}", fence("jsonl", &raw.join("\n"))));
+    out.push_str(&format!("\n## Workflow graph\n\n{}", fence("json", &pretty(&view.graph))));
+    out
+}
+
+/// `2026-12-14 07:47:30.6`, UTC.
+fn date_time(ms: f64) -> String {
+    let (y, mo, d, ..) = buffaflow::util::civil(ms);
+    format!("{y}-{mo:02}-{d:02} {}", clock(ms))
+}
+
+/// A fenced code block whose fence is longer than any run of backticks inside it, so the body can't close it.
+fn fence(lang: &str, body: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for ch in body.chars() {
+        run = if ch == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let f = "`".repeat(longest.max(2) + 1);
+    format!("{f}{lang}\n{body}\n{f}\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,6 +992,35 @@ mod tests {
         .collect();
         let index = RunIndexRow { run: "run_01ABCDEF".into(), workflow: "w".into(), status: "failed".into(), started_at: 0.0, ended_at: Some(9.0), ..Default::default() };
         (RunView { index, graph, input: Value::Null, steps, outputs: None, last_seq: 7 }, journal)
+    }
+
+    #[test]
+    fn copy_for_agent_has_each_failure_in_full_every_step_and_the_raw_journal() {
+        let (view, journal) = fixture();
+        let md = for_agent(&view, &journal, Some("This Mac (/tmp/proj)"));
+        assert!(md.starts_with("# Buffaflow run r_abcdef of `w`: FAILED\n"), "{md}");
+        assert!(md.contains("- Run: `run_01ABCDEF`\n- Workflow: `w`\n- Host: This Mac (/tmp/proj)\n"), "{md}");
+        assert!(md.contains("- Started: 1970-01-01 00:00:00.0 UTC, failed after 0.0s\n"), "{md}");
+        // The folded item that failed gets its own section, both tries with their errors, and its input.
+        assert!(md.contains("### Work · item 3 of 4 (step `each[2].work`, ACTION · step 3 · inside For each)\n"), "{md}");
+        assert!(md.contains("- Try 1 of 2, 00:00:00.0: failed after 0.0s: Timed out after 60 s\n- Try 2 of 2, 00:00:00.0: failed after 0.0s: Timed out after 60 s\n"), "{md}");
+        assert!(md.contains("- Policy: retry 2 · backoff 1s\n- Idempotency key: `abcdef/each[2].work`\n\nInput:\n\n```json\n{\n  \"x\": \"c\"\n}\n```\n"), "{md}");
+        // Every step of the buffer, numbered, with no diagnostic rows.
+        assert!(md.contains("| 1 | Go | event | done | 0.0s |\n"), "{md}");
+        assert!(md.contains("| 5 | Post | action | not started | - |\n"), "{md}");
+        // The journal as the window shows it, error lines whole, then every entry exactly as written.
+        assert!(md.contains("Timed out after 60 s · no tries left\n"), "{md}");
+        assert!(md.contains("```jsonl\n{\"seq\":1,"), "{md}");
+        assert!(md.contains(r#"{"seq":7,"at":9,"type":"run_ended","status":"failed"}"#), "{md}");
+        assert!(md.contains("## Workflow graph\n\n```json\n{\n  \"nodes\": ["), "{md}");
+        // No run input: no section for it.
+        assert!(!md.contains("## Run input"), "{md}");
+    }
+
+    #[test]
+    fn a_fence_is_longer_than_any_backticks_inside_it() {
+        assert_eq!(fence("json", "{}"), "```json\n{}\n```\n");
+        assert_eq!(fence("", "a ```` b"), "`````\na ```` b\n`````\n");
     }
 
     #[test]
