@@ -1,5 +1,5 @@
 //! The window: title bar with tabs, the run header, the sidebar (the hosts, whose flows, the runs), the run buffer,
-//! the journal, the detail pane, the command line and the status bar ("Run as buffer", PROJ-167's direction 1). Until
+//! the journal, the detail pane, the command line and the status bar ("Run as buffer"). Until
 //! a host is open, the middle of the window says so: adding a host, "Finding <host>…", the sign-in sheet, or why it
 //! can't.
 use crate::engine::{Answer, Ask, Engine, Open, Phase, Ready};
@@ -55,7 +55,7 @@ fn state_color(s: State) -> u32 {
 /// How the window opens a host from the list: what main.rs gives it once.
 pub struct Opener {
     pub keys: Arc<dyn Keys>,
-    /// "Buffaflow on James's MacBook", as a host names the key it makes.
+    /// "Buffaflow on Sam's MacBook", as a host names the key it makes.
     pub device: String,
     /// The host given on the command line (its address), with BFDESK_KEY and BFDESK_SCOPE: for that host only.
     pub cli: Option<(String, Option<String>, String)>,

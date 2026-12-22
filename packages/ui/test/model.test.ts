@@ -54,7 +54,7 @@ describe("the engine's words", () => {
     expect(prettySummary("each_commit[6].summarise: Timed out after 60 s")).toBe("Summarise 7: Timed out after 60 s");
     expect(prettySummary("fetch: HTTP 401: token expired")).toBe("Fetch: HTTP 401: token expired");
     expect(prettySummary("week_later: waiting on time")).toBe("Week later: waiting on time");
-    expect(prettySummary("Cancelled by James")).toBe("Cancelled by James");
+    expect(prettySummary("Cancelled by Sam")).toBe("Cancelled by Sam");
   });
   it("knows a step that asks a person after an unknown outcome", () => {
     const base = { node: "send", attempts: 1, status: "waiting" as const };

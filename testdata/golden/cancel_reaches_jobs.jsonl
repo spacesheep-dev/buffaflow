@@ -12,4 +12,4 @@
 {"seq":11,"at":1767225600000,"type":"step_done","step":"quick","outputs":{},"port":"then","next":[]}
 {"seq":12,"at":1767225900000,"type":"job_cancel_requested","step":"box","job":"box_1"}
 {"seq":13,"at":1767225900000,"type":"job_cancel_requested","step":"laptop","job":"mac_7"}
-{"seq":14,"at":1767225900000,"type":"run_ended","status":"cancelled","reason":"stopped by james"}
+{"seq":14,"at":1767225900000,"type":"run_ended","status":"cancelled","reason":"stopped by sam"}

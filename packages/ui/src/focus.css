@@ -1,4 +1,4 @@
-/* Focus: the every-view design's tokens, shell and shared parts (https://spacesheep.dev/@james/graph-engine-ui-every-view).
+/* Focus: the every-view design's tokens, shell and shared parts.
    Loaded after styles.css. The design's names (--brand-*, --ok, .ink, .pill, .k-btn, .ap-*) are kept as they are on the
    page, so a screen's markup can be copied from it; the old names (--bg, --text, --brand ...) point at the new values
    so screens not yet rebuilt still take the new colours. */

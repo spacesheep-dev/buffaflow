@@ -95,7 +95,7 @@ function after(id: string, node: string): GraphNode[] {
 async function retry(id: string, step: string): Promise<void> {
   const s = view(id).steps.find((x) => x.step === step)!;
   append(id, [
-    { type: "step_reset", at: Date.now(), step, by: "retry", actor: { name: "James Briggs" } },
+    { type: "step_reset", at: Date.now(), step, by: "retry", actor: { name: "Sam Lee" } },
     { type: "step_started", at: Date.now(), step, node: s.node, input: { retried: true }, key: `${id}/${step}`, attempt: s.attempts + 1 },
   ]);
   await sleep(1800);
@@ -121,7 +121,7 @@ async function reset(id: string, node: string): Promise<void> {
   const order = v.graph.nodes.map((n) => n.id);
   const from = order.indexOf(node);
   const resets = v.steps.filter((s) => s.status !== "not_run" && order.indexOf(s.node) >= from);
-  append(id, resets.map((s) => ({ type: "step_reset" as const, at: Date.now(), step: s.step, by: "reset" as const, actor: { name: "James Briggs" } })));
+  append(id, resets.map((s) => ({ type: "step_reset" as const, at: Date.now(), step: s.step, by: "reset" as const, actor: { name: "Sam Lee" } })));
   const nodeDef = v.graph.nodes[from]!;
   await proceed(id, [nodeDef, ...after(id, node)]);
 }
@@ -160,7 +160,7 @@ async function liveLoop(): Promise<void> {
 
 /** A new run, or the one its start key already holds. */
 function startRun(b: StartRequest): { run: string; existing: boolean } {
-  const scope = b.scope || "aurelio";
+  const scope = b.scope || "acme";
   const key = b.startKey ? `${scope}|${b.startKey}` : "";
   if (key && startKeys.has(key)) return { run: startKeys.get(key)!, existing: true };
   const t0 = Date.now();
@@ -271,7 +271,7 @@ const calls: EngineCalls = {
     yield [JSON.stringify({ format: 1, run: id }), ...run.entries.map((e) => JSON.stringify(e))].join("\n") + "\n";
   },
 };
-const engineService = connectNodeAdapter({ routes: engineRoutes(calls, { defaultScope: "aurelio" }), grpc: false, grpcWeb: false });
+const engineService = connectNodeAdapter({ routes: engineRoutes(calls, { defaultScope: "acme" }), grpc: false, grpcWeb: false });
 
 // ---------- HTTP ----------
 

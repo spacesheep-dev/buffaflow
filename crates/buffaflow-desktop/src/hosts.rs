@@ -48,7 +48,7 @@ pub struct Host {
 }
 
 impl Host {
-    /// A folder is named for itself ("graph-engine-demo"), a URL for its address until the host names itself.
+    /// A folder is named for itself ("release-demo"), a URL for its address until the host names itself.
     pub fn new(address: String) -> Host {
         if is_folder(&address) {
             let name = address.rsplit('/').find(|p| !p.is_empty()).unwrap_or("/").to_string();

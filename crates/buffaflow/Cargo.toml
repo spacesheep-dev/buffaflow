@@ -2,6 +2,7 @@
 name = "buffaflow"
 version = "0.0.0"
 edition = "2021"
+license = "Apache-2.0"
 publish = false
 description = "Buffaflow as one binary: the Rust core on a SQLite file, the CLI, the HTTP and Connect API, host steps over HTTP."
 

@@ -1,5 +1,5 @@
-/* The graph canvas, in the Focus look (https://spacesheep.dev/@james/graph-engine-ui-every-view, fp-*) with the nodes of
-   PROJ-107's chosen design (Data blue). Sits inside .ge and uses its tokens (styles.css, focus.css). The kind and data
+/* The graph canvas, in the Focus look with the nodes of
+   the Data blue design. Sits inside .ge and uses its tokens (styles.css, focus.css). The kind and data
    colours are its own, never from --brand-accent: a page that maps the brand tokens onto its own (Spacesheep's) keeps
    trigger green, action purple, flow amber and data blue. */
 .gc{--bf-kind-trigger:#e6f4ee;--bf-kind-action:#eeeeff;--bf-kind-flow:#fdf3d8;--bf-kind-data:#e7f0fb;--bf-tile-trigger:#2f7d67;--bf-tile-action:#5a5ae6;--bf-tile-on:#ffffff;--bf-data:#2f7fd0}

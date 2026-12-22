@@ -45,7 +45,7 @@ pub struct Sheet {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ready {
-    /// Where the runs are, for the status bar: the folder, or "Spacesheep · James".
+    /// Where the runs are, for the status bar: the folder, or "Spacesheep · Sam".
     pub place: String,
     /// The owners whose flows the caller may open (WhoAmI): none for a runs file.
     pub scopes: Vec<Scope>,
