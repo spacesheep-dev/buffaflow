@@ -8,7 +8,7 @@ Durable Objects, and a stand-in host instead of Spacesheep. No accounts, no keys
 You need Rust (cargo), Node 22.5 or newer and pnpm.
 
 ```sh
-git clone <this repo> buffaflow && cd buffaflow
+git clone https://github.com/spacesheep-dev/buffaflow && cd buffaflow
 pnpm install
 (cd crates && cargo build -p buffaflow)
 alias buffaflow="$PWD/crates/target/debug/buffaflow"

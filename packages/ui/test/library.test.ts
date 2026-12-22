@@ -154,12 +154,12 @@ describe("answering an ask in place", () => {
   });
 
   it("a typed answer is sent as {answer}, with the wait's match values", () => {
-    expect(textAnswer(asking("spacesheep.ask", undefined, { key: "run_x/q", to: "james" }), "Yes, post it")).toEqual({ key: "run_x/q", to: "james", answer: "Yes, post it" });
+    expect(textAnswer(asking("spacesheep.ask", undefined, { key: "run_x/q", to: "sam" }), "Yes, post it")).toEqual({ key: "run_x/q", to: "sam", answer: "Yes, post it" });
   });
 
   it("the heading is the question the step got, else the node's typed one, else none (the label)", () => {
     const w = asking("spacesheep.ask", { question: "Post these?" });
-    expect(questionOf(w, { question: "Post the release notes to the team?", to: "james" })).toBe("Post the release notes to the team?");
+    expect(questionOf(w, { question: "Post the release notes to the team?", to: "sam" })).toBe("Post the release notes to the team?");
     expect(questionOf(w)).toBe("Post these?");
     expect(questionOf(asking("spacesheep.ask", { question: "Post {{ draft.title }}?" }))).toBeUndefined();
     expect(questionOf(asking("spacesheep.ask"), { question: "  " })).toBeUndefined();

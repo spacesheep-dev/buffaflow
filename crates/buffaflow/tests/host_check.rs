@@ -185,7 +185,7 @@ fn fake(b: Break) -> String {
         match method {
             "AccessService/WhoAmI" => json_reply(
                 200,
-                json!({ "name": "James", "email": "j@example.com", "scopes": if b == Break::NoScopes { json!([]) } else { json!([{ "scope": "user:1", "title": "You", "canChange": true }, { "scope": "team:2", "title": "Aurelio" }]) } }),
+                json!({ "name": "Sam", "email": "j@example.com", "scopes": if b == Break::NoScopes { json!([]) } else { json!([{ "scope": "user:1", "title": "You", "canChange": true }, { "scope": "team:2", "title": "Aurelio" }]) } }),
             ),
             "EngineService/ListRuns" => json_reply(200, json!({ "runs": [row("run_old", "2026-12-12T10:00:00Z", listed), row("run_new", "2026-12-13T10:00:00Z", listed)] })),
             "EngineService/GetRun" if m["run"] == "run_new" => {
@@ -220,7 +220,7 @@ fn a_host_that_signs_people_in_passes_with_its_key() {
     assert_eq!(failed(&checks), Vec::<&str>::new(), "{lines:#?}");
     assert_eq!(checks.iter().map(|c| c.name).collect::<Vec<_>>(), CHECKS);
     assert!(lines.contains(&"pass  GetRun: run_new: failed, 1 step(s), lastSeq 2".to_string()), "{lines:#?}");
-    assert!(lines.contains(&"pass  WhoAmI: James, 2 scope(s): user:1, team:2".to_string()), "{lines:#?}");
+    assert!(lines.contains(&"pass  WhoAmI: Sam, 2 scope(s): user:1, team:2".to_string()), "{lines:#?}");
     // Without a key: the reads are skipped, saying why; a made-up key is still checked.
     let checks = check(&url, None);
     assert_eq!(failed(&checks), Vec::<&str>::new());

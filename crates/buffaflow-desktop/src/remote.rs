@@ -264,7 +264,7 @@ pub struct Hosted {
     pub key: Option<String>,
     pub scope: String,
     pub keys: Arc<dyn Keys>,
-    /// "Buffaflow on James's MacBook", as the host names the key.
+    /// "Buffaflow on Sam's MacBook", as the host names the key.
     pub device: String,
     /// How often to ask whether a code is confirmed: 2 s (section 2).
     pub every: Duration,
@@ -371,7 +371,7 @@ impl Remote {
         }
     }
 
-    /// For the status bar: "Spacesheep · James".
+    /// For the status bar: "Spacesheep · Sam".
     pub fn label(&self) -> String {
         let who = Some(&self.who.name).filter(|n| !n.is_empty()).or(Some(&self.who.email).filter(|e| !e.is_empty()));
         match who {

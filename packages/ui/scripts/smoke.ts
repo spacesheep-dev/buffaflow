@@ -98,7 +98,7 @@ await until(page, ".drawer h2", "Summarise · 7");
 await check("R retries the failed step and the run goes on, live", async () => {
   await page.keyboard.press("r");
   await until(page, ".toast", "Retrying Summarise · 7 of 12"); // the loop's 12 items, started or not
-  await until(page, ".fo-head .pill", "Waiting", 20000); // the step, the loop, Join and Draft run, then Ask James waits
+  await until(page, ".fo-head .pill", "Waiting", 20000); // the step, the loop, Join and Draft run, then Ask Sam waits
 });
 await check("E sends the event the waiting step wants, and the run finishes", async () => {
   await page.keyboard.press("e");

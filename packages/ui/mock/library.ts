@@ -54,10 +54,10 @@ export const nodeTypes: NodeTypeInfo[] = [
     timeout: "1d",
     version: "1",
   },
-  // `as`: a "choice" port, pick one (PROJ-90); no fixture sets it
+  // `as`: a "choice" port, pick one; no fixture sets it
   action(
     "post",
-    [d("channel", "string", true), d("text", "string", true), { ...d("as", "choice"), choices: [{ value: "bot", label: "Release bot" }, { value: "james", label: "James" }] }],
+    [d("channel", "string", true), d("text", "string", true), { ...d("as", "choice"), choices: [{ value: "bot", label: "Release bot" }, { value: "sam", label: "Sam" }] }],
     [d("post", "string")],
     "15s",
     "5",
@@ -126,9 +126,9 @@ const extra = {
 export function extraRuns(now: number): MockRun[] {
   const a = new Journal(runId(now - 50 * 60e3));
   const t0 = now - 50 * 60e3;
-  a.start(t0, extra.blogPost, { repo: "aurelio-labs/blog" });
-  a.step("asked", t0, 10, {}, { repo: "aurelio-labs/blog" }, ["draft"]);
-  a.step("draft", t0 + 20, 18_000, { prompt: "aurelio-labs/blog" }, { text: "Graph workflows, in one Worker", tokens: 812 }, ["approve"]);
+  a.start(t0, extra.blogPost, { repo: "acme/blog" });
+  a.step("asked", t0, 10, {}, { repo: "acme/blog" }, ["draft"]);
+  a.step("draft", t0 + 20, 18_000, { prompt: "acme/blog" }, { text: "Graph workflows, in one Worker", tokens: 812 }, ["approve"]);
   a.started("approve", t0 + 18_100, { question: "Publish this draft?" });
   a.wait("approve", t0 + 18_400, { on: "answer", match: { name: "answer", where: { ask: "ask_7Q2" } }, timeout: "2d" }, t0 + 18_400 + 2 * 86400e3);
   const b = new Journal(runId(now - 12 * 60e3));
@@ -143,12 +143,12 @@ export function extraRuns(now: number): MockRun[] {
   c.step("merged", t2, 10, {}, { repo: "spacesheep-dev/spacesheep" }, ["draft"]);
   c.step("draft", t2 + 20, 14_000, { prompt: "spacesheep-dev/spacesheep" }, { text: "## Faster boards\n…", tokens: 640 }, ["post_ok"]);
   c.started("post_ok", t2 + 14_100, { question: "Post the release notes to the team?" });
-  c.wait("post_ok", t2 + 14_300, { on: "answer", match: { name: "answer", where: { key: `${c.run}/post_ok`, to: "james" } }, timeout: "604800s" }, t2 + 14_300 + 7 * 86400e3);
+  c.wait("post_ok", t2 + 14_300, { on: "answer", match: { name: "answer", where: { key: `${c.run}/post_ok`, to: "sam" } }, timeout: "604800s" }, t2 + 14_300 + 7 * 86400e3);
   const e = new Journal(runId(now - 5 * 3600e3));
   const t3 = now - 5 * 3600e3;
   e.start(t3, extra.expense, { trip: "Berlin" });
   e.step("filed", t3, 10, {}, { trip: "Berlin" }, ["costs"]);
-  e.started("costs", t3 + 30, { question: "What did the trip cost, by category?", to: "James" });
+  e.started("costs", t3 + 30, { question: "What did the trip cost, by category?", to: "Sam" });
   e.wait("costs", t3 + 200, { on: "answer", match: { name: "answer", where: { ask: "ask_9F3" } }, timeout: "1d" }, t3 + 200 + 86400e3);
   return [
     { workflow: "Share release notes", entries: c.entries },
@@ -163,9 +163,9 @@ export function manyWaiting(now: number, n: number): MockRun[] {
   return Array.from({ length: n }, (_, i) => {
     const t = now - 6 * 3600e3 - i * 1000;
     const j = new Journal(runId(t));
-    j.start(t, extra.blogPost, { repo: `aurelio-labs/blog-${i}` });
-    j.step("asked", t, 10, {}, { repo: `aurelio-labs/blog-${i}` }, ["draft"]);
-    j.step("draft", t + 20, 400, { prompt: `aurelio-labs/blog-${i}` }, { text: `Draft ${i}`, tokens: 100 + i }, ["approve"]);
+    j.start(t, extra.blogPost, { repo: `acme/blog-${i}` });
+    j.step("asked", t, 10, {}, { repo: `acme/blog-${i}` }, ["draft"]);
+    j.step("draft", t + 20, 400, { prompt: `acme/blog-${i}` }, { text: `Draft ${i}`, tokens: 100 + i }, ["approve"]);
     j.started("approve", t + 500, { question: `Publish draft ${i}?` });
     j.wait("approve", t + 600, { on: "answer", match: { name: "answer", where: { ask: `ask_many_${i}` } }, timeout: "2d" }, t + 600 + 2 * 86400e3);
     return { workflow: "Publish blog post", entries: j.entries };

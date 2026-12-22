@@ -351,7 +351,7 @@ export function openRef(text: string, caret: number): { start: number; query: st
 
 /** Choices that fit what's typed: those starting with it first, then those containing it. */
 /** What a {{ ref list row shows: typed up to a dot ({{ moved.record.), only what's left to pick (.state, .assignees),
- *  not the part already written, again on every row (James, ch_90837 [95039]). */
+ *  not the part already written, again on every row. */
 export function refTail(ref: string, query: string): string {
   const stem = query.includes(".") ? query.slice(0, query.lastIndexOf(".")) : "";
   return stem && ref.startsWith(`${stem}.`) ? ref.slice(stem.length) : ref;

@@ -6,7 +6,7 @@
 {"seq":5,"at":1767225600000,"type":"step_waiting","step":"ask","wait":{"on":"answer","match":{"name":"answer","where":{"step":"ask"}},"timeout":"3d"},"deadline":1767484800000}
 {"seq":6,"at":1767312000000,"type":"signal_received","signal":{"id":"a1","name":"answer","payload":{"step":"ask","choice":"approve"}}}
 {"seq":7,"at":1767312000000,"type":"signal_taken","signalId":"a1","step":"ask"}
-{"seq":8,"at":1767312000000,"type":"step_done","step":"ask","outputs":{"by":"james"},"port":"yes","next":["ship"]}
-{"seq":9,"at":1767312000000,"type":"step_started","step":"ship","node":"ship","input":{"approver":"james"},"key":"run_00000000000000000000000001/ship","attempt":1}
+{"seq":8,"at":1767312000000,"type":"step_done","step":"ask","outputs":{"by":"sam"},"port":"yes","next":["ship"]}
+{"seq":9,"at":1767312000000,"type":"step_started","step":"ship","node":"ship","input":{"approver":"sam"},"key":"run_00000000000000000000000001/ship","attempt":1}
 {"seq":10,"at":1767312000000,"type":"step_done","step":"ship","outputs":{},"port":"then","next":[]}
 {"seq":11,"at":1767312000000,"type":"run_ended","status":"done"}

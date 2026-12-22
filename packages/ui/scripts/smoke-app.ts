@@ -311,7 +311,7 @@ await libCheck("the editor: a pick from a port's list, then a quick move to the 
   await q(as).click();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await until("James picked, focus still on its box", async () => (await q(as).inputValue()) === "James" && (await focusIs(as)), 3000);
+  await until("Sam picked, focus still on its box", async () => (await q(as).inputValue()) === "Sam" && (await focusIs(as)), 3000);
   // away, unsaved: the next check's save mustn't pick these edits up
   await go("#/runs");
 });

@@ -31,7 +31,7 @@ export class Journal {
     this.entries.push({ ...e, seq: this.entries.length + 1 } as JournalEntry);
     return this;
   }
-  start(at: number, graph: Graph, input: Json, scope = "aurelio"): this {
+  start(at: number, graph: Graph, input: Json, scope = "acme"): this {
     return this.add({ type: "run_started", at, format: 1, run: this.run, scope, graph, input, nodeTypes: {} });
   }
   /** A step that runs once and finishes: step_started then step_done. */
@@ -70,7 +70,7 @@ export const graphs = {
     n("summarise", "model", "Summarise", { retry: { maxAttempts: 3, initialInterval: "4s" }, timeout: "60s" }),
     n("join", "flow.join", "Join"),
     n("draft", "model", "Draft notes"),
-    n("ask", "ask", "Ask James"),
+    n("ask", "ask", "Ask Sam"),
     n("post", "post", "Post to #releases"),
   ]),
   invoice: graph([
@@ -113,9 +113,9 @@ export const graphs = {
 /** The "Release notes" run of design B: 12 commits summarised 4 at once, commit 7 times out 3 times. */
 function releaseNotes(t0: number): MockRun {
   const j = new Journal(runId(t0));
-  j.start(t0, graphs.releaseNotes, { pr: 2342, title: "Rename maker field", repo: "aurelio/spacesheep" });
+  j.start(t0, graphs.releaseNotes, { pr: 2342, title: "Rename maker field", repo: "acme/app" });
   j.step("pr_merged", t0, 40, {}, { pr: 2342 }, ["get_pr"]);
-  j.step("get_pr", t0 + 60, 180, { pr: 2342 }, { title: "Rename maker field", author: "jamescalam", commits: 12 }, ["list_commits"]);
+  j.step("get_pr", t0 + 60, 180, { pr: 2342 }, { title: "Rename maker field", author: "samlee", commits: 12 }, ["list_commits"]);
   j.step("list_commits", t0 + 300, 640, { pr: 2342 }, { commits: 12 }, ["each_commit"]);
   // the For each closes at once, starting its first iterations (docs/semantics.md, section 4)
   j.started("each_commit", t0 + 1000, { items: 12, concurrency: 4 });
@@ -195,7 +195,7 @@ function handoff(t0: number): MockRun {
 /** Waits of days: an intro that took 3 days to come, then a week's delay it's in now. */
 function onboard(t0: number): MockRun {
   const j = new Journal(runId(t0));
-  j.start(t0, graphs.onboard, { member: "Ada", space: "aurelio" });
+  j.start(t0, graphs.onboard, { member: "Ada", space: "acme" });
   j.step("joined", t0, 20, {}, { member: "Ada" }, ["welcome"]);
   j.step("welcome", t0 + 40, 900, { member: "Ada" }, { post: "post_8812" }, ["ask_intro"]);
   j.started("ask_intro", t0 + 1000, { to: "Ada", question: "Tell us about you" });
@@ -214,9 +214,9 @@ function moveCard(t0: number): MockRun {
   const j = new Journal(runId(t0));
   j.start(t0, graphs.moveCard, { pr: 2339 });
   j.step("merged", t0, 30, {}, { pr: 2339 }, ["find"]);
-  j.step("find", t0 + 40, 310, { pr: 2339 }, { card: "PROJ-48" }, ["move"]);
-  j.step("move", t0 + 400, 520, { card: "PROJ-48", to: "Done" }, { ok: true });
-  j.end(t0 + 920, "done", undefined, { card: "PROJ-48" });
+  j.step("find", t0 + 40, 310, { pr: 2339 }, { card: "APP-48" }, ["move"]);
+  j.step("move", t0 + 400, 520, { card: "APP-48", to: "Done" }, { ok: true });
+  j.end(t0 + 920, "done", undefined, { card: "APP-48" });
   return { workflow: "PR merged → move card", entries: j.entries };
 }
 
@@ -225,9 +225,9 @@ function moveCardHeld(t0: number): MockRun {
   const j = new Journal(runId(t0));
   j.start(t0, graphs.moveCard, { pr: 2342 });
   j.step("merged", t0, 30, {}, { pr: 2342 }, ["find"]);
-  j.step("find", t0 + 40, 290, { pr: 2342 }, { card: "PROJ-52" }, ["move"]);
-  j.started("move", t0 + 380, { id: "PROJ-52", fields: { state: "Done" } });
-  j.wait("move", t0 + 520, { on: "answer", match: { name: "answer", where: { key: `${j.run}/move`, to: "u_james" } }, timeout: "7d" }, t0 + 7 * D);
+  j.step("find", t0 + 40, 290, { pr: 2342 }, { card: "APP-52" }, ["move"]);
+  j.started("move", t0 + 380, { id: "APP-52", fields: { state: "Done" } });
+  j.wait("move", t0 + 520, { on: "answer", match: { name: "answer", where: { key: `${j.run}/move`, to: "u_sam" } }, timeout: "7d" }, t0 + 7 * D);
   return { workflow: "PR merged → move card", entries: j.entries };
 }
 
@@ -244,7 +244,7 @@ function releaseNotesDone(t0: number): MockRun {
   }
   j.step("join", t0 + 10310, 10, {}, {}, ["draft"]);
   j.step("draft", t0 + 10330, 21000, { summaries: 3 }, { notes: "## Faster boards\n…" }, ["ask"]);
-  j.started("ask", t0 + 31400, { to: "James", question: "Post these notes?" });
+  j.started("ask", t0 + 31400, { to: "Sam", question: "Post these notes?" });
   j.wait("ask", t0 + 31500, { on: "answer", match: { name: "answer" }, timeout: "2d" }, t0 + 2 * D);
   j.add({ type: "signal_received", at: t0 + 14 * M, signal: { id: "sig_ok", name: "answer", payload: { ok: true } } });
   j.add({ type: "signal_taken", at: t0 + 14 * M, signalId: "sig_ok", step: "ask" });
@@ -268,7 +268,7 @@ function cancelledTriage(t0: number): MockRun {
   j.start(t0, graphs.triage, { issue: 811 });
   j.step("opened", t0, 20, {}, { issue: 811 }, ["classify"]);
   j.started("classify", t0 + 40, { title: "Spam: buy now" });
-  j.end(t0 + 2000, "cancelled", "Cancelled by James: spam issue");
+  j.end(t0 + 2000, "cancelled", "Cancelled by Sam: spam issue");
   return { workflow: "Triage new issue", entries: j.entries };
 }
 

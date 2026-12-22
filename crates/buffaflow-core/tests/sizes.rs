@@ -1,4 +1,4 @@
-//! PROJ-73, as the TypeScript core has it since cc8bf01: a number counts as the characters JSON writes for it, and
+//! A number counts as the characters JSON writes for it, and
 //! jsonOver's upper bound is 6 bytes a character. The expected values are the TS core's own (packages/core/src/util.ts).
 use buffaflow_core::util::{json_over, rough_chars};
 use buffaflow_core::json::{json, Value};

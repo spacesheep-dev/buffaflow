@@ -99,7 +99,7 @@ describe("syncRefInputs", () => {
   });
 });
 
-describe("the {{ list's rows (James, ch_90837 [95039])", () => {
+describe("the {{ list's rows", () => {
   it("show only what's left to pick once the text reaches a dot", async () => {
     const { refTail } = await import("../src/graph/edit.ts");
     expect(refTail("moved.record.assignees", "moved.record.")).toBe(".assignees");

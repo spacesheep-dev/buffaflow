@@ -114,7 +114,7 @@ fn absolute(typed: &str) -> String {
     std::env::current_dir().map(|d| d.join(typed)).and_then(|p| p.canonicalize()).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| typed.to_string())
 }
 
-/// This Mac's name, as Sharing settings show it ("James's MacBook"), for the key's name on the host.
+/// This Mac's name, as Sharing settings show it ("Sam's MacBook"), for the key's name on the host.
 fn mac_name() -> String {
     std::process::Command::new("scutil")
         .args(["--get", "ComputerName"])

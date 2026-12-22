@@ -95,7 +95,7 @@ function watch(base: string, run: string, after: number, onEntry: (e: JournalEnt
       // dropped, offline, or refused: asked again below, as EventSource did
     }
     if (stop.signal.aborted) return;
-    // A run that ended closes its stream: not "down" (PROJ-110). It's still asked, slowly, in case a retry starts it.
+    // A run that ended closes its stream: not "down". It's still asked, slowly, in case a retry starts it.
     if (ended) delay = 30_000;
     else onState(false);
     timer = setTimeout(() => void follow(), delay);

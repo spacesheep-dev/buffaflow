@@ -1,4 +1,4 @@
-// The engine's contract: every package builds against these types, and only the lead changes them.
+// The engine's contract: every package builds against these types.
 // A change here is a post in the build thread first (who it breaks, why), then one commit that fixes every user.
 //
 // Formats on the wire and on disk are proto3 JSON of proto/buffaflow/v1/*.proto. These types mirror them.

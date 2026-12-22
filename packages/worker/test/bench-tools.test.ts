@@ -1,5 +1,5 @@
 // The bench's own plumbing (bench/bench-host.ts, bench/runs.ts): a failure has to say what it was, not hand back
-// Cloudflare's HTML error page for `JSON.parse` to choke on (PROJ-81: "Unexpected token '<'").
+// Cloudflare's HTML error page for `JSON.parse` to choke on ("Unexpected token '<'").
 import { describe, expect, it } from "vitest";
 import front from "../bench/bench-host.ts";
 import { readJson } from "../bench/runs.ts";

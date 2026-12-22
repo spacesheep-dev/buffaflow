@@ -51,7 +51,7 @@ No auth, `cache-control: public, max-age=300`, JSON:
 Same shapes as Spacesheep's sessionpipe-gui connect (packages/app/src/gui-relay.ts), with one new
 body field `app`.
 
-1. `POST {connect.start}` body `{"app":"buffaflow","device":"Buffaflow on James's MacBook","version":"0.1.0"}`
+1. `POST {connect.start}` body `{"app":"buffaflow","device":"Buffaflow on Sam's MacBook","version":"0.1.0"}`
    → `201 {"code","digits","url","poll_token","expires_at"}`. The app shows `digits` and opens `url`
    in the browser.
 2. The person, signed in, sees the device name and the digits, and confirms. The page says it's the

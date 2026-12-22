@@ -1,33 +1,83 @@
+<p align="center"><img src="packages/ui/public/buffalo-512.png" alt="" width="128"></p>
+
 # Buffaflow
 
-A durable engine for graph workflows: it is handed a graph and an input, runs it to the end, and remembers where
-every run is. One append-only journal per run; resume from the last finished step after any crash or deploy.
-The engine never does a step's real work: a **host** does (Spacesheep in production, stand-ins locally).
+A durable engine for graph workflows. Give it a graph and an input: it runs the graph to the end and remembers where
+every run is. If the process crashes or you deploy halfway through, the run carries on from its last finished step.
 
-Spec: PROJ-51 engine spec page. Contract: `packages/core/src/contract.ts` (only the lead changes it).
+- **One journal per run.** Each run is an append-only log, so you can read what happened, replay it or export it.
+- **The engine decides, a host does the work.** Buffaflow handles branches, loops, joins, waits, retries and
+  timeouts. Every other step goes to a **host**, a service you write, over one small API.
+- **The same engine locally and in the cloud.** One Rust core runs on your laptop on a SQLite file, and on Cloudflare
+  Workers with a Durable Object per run.
+- **An editor and a run view.** Draw the graph, then watch each step as it runs.
+
+Buffaflow runs [Spacesheep](https://spacesheep.dev)'s workflows. It's early: there are no published packages or stable
+versions yet, and the API can still change.
+
+## Try it
+
+You need Rust, Node 22.5 or newer and [pnpm](https://pnpm.io). No accounts and no keys.
+
+```sh
+git clone https://github.com/spacesheep-dev/buffaflow && cd buffaflow
+pnpm install
+(cd crates && cargo build -p buffaflow)
+alias buffaflow="$PWD/crates/target/debug/buffaflow"
+
+# a stand-in host, answering each step from a file
+mkdir -p try/workflows && cp packages/ui/scripts/real/approval*.json try/workflows/ && cd try
+node ../crates/host.ts --port 7450 --workflows workflows &
+export BUFFAFLOW_HOST=http://127.0.0.1:7450
+
+# a tag is pushed, a build runs, then the run waits for a person to approve it
+buffaflow run workflows/approval.json --workflow approval --input '{"tag":"v2.4.0"}'
+```
+
+The run stops at the approval and prints the line that answers it. [docs/local.md](docs/local.md) carries on from there:
+answering, looking back at a run, the runs UI, and what a crash looks like.
+
+## What's here
 
 | Part | What it is |
 |---|---|
-| `crates/` | The engine in Rust: the core (graph walker, journal, flow nodes, retries, waits, checks), the `buffaflow` CLI on a SQLite file (`run/resume/signal/ls/show/history/check/replay/export/dev`), and the core as wasm |
-| `packages/worker` | Cloudflare Worker: the core as wasm, one Durable Object per run, alarms, run index, limiter, RPC + HTTP |
-| `packages/core` | The contract's TypeScript types, the wire and request helpers, flow node types, and the fixture host for tests |
-| `packages/connect` | The Connect services' clients and host routes |
-| `packages/ui` | The runs inspector (timeline) and the workflow editor, the same locally and inside Spacesheep |
-| `bench` | The Worker's benchmark and soak |
+| `crates/buffaflow-core` | The engine: graph checks, the journal, branches, loops, retries and waits. No I/O |
+| `crates/buffaflow` | The `buffaflow` command line, on a SQLite file |
+| `crates/buffaflow-wasm` | The core as WebAssembly, for the Worker |
+| `crates/buffaflow-desktop` | A desktop app that opens runs, built on GPUI |
+| `packages/worker` | The Cloudflare Worker: a Durable Object per run, alarms, the run list and limits |
+| `packages/ui` | The workflow editor and the run view |
+| `packages/core`, `packages/connect`, `packages/proto` | TypeScript types and test host, the API's clients and routes, its generated code |
+| `proto` | The API's definitions. Every format is proto3 JSON of these |
+| `testdata` | Test graphs, and the exact journals they must produce |
+| `bench` | The Worker's benchmarks and soak test |
 
-Formats are proto3 JSON of `proto/buffaflow/v1/*.proto`. Test graphs live in `testdata/graphs`, their expected
-journals in `testdata/golden`: the Rust core, on SQLite and as wasm in the Worker, writes the same journals.
+## Read more
+
+- [Running graphs on your laptop](docs/local.md): the quick start, every command, and stand-in steps
+- [Engine semantics](docs/semantics.md): exactly what the engine does, rule by rule
+- [Hosting](docs/hosts.md): what a host serves so the desktop app can open its workflows
+- [The Worker](packages/worker/README.md): how it's put together on Cloudflare
 
 ## Trace context
 
-- **Trace context:** a run's start joins its caller's trace (`StartRequest.trace`, or a `traceparent` header on
-  `POST /v1/runs`), and `run_started.trace` keeps the start's context.
-- **The Worker** has no OpenTelemetry SDK: it passes W3C trace context only, so every host call stays in the run's
-  trace and Spacesheep's spans for a run sit together. `TRACE_CONTEXT = "0"` turns it off.
+- A run's start joins its caller's trace (`StartRequest.trace`, or a `traceparent` header on `POST /v1/runs`), and
+  `run_started.trace` keeps the start's context.
+- The Worker has no OpenTelemetry SDK. It passes on W3C trace context only, so every host call stays in the run's trace.
+  `TRACE_CONTEXT = "0"` turns it off.
 
-## Working here (helpers)
+## Working on it
 
-- Your own worktree and branch: `git worktree add ../graph-engine-wt/<you> -b <you>`. Commit small and often.
-- Node runs the .ts sources directly: relative imports end in `.ts` (`./contract.ts`), and only erasable TypeScript (no enums, no parameter properties, no namespaces). Each package has a `typecheck` script (`tsc --noEmit -p .`).
-- `pnpm test` and `pnpm typecheck` green before you report. Never edit a test to make it pass.
-- Need a change in `contract.ts`? Ask the lead in the build thread; don't change it yourself.
+```sh
+rustup target add wasm32-unknown-unknown   # once, for the wasm core
+pnpm test                                  # builds the wasm core, then runs the TypeScript tests
+pnpm typecheck
+(cd crates && cargo test)
+```
+
+Node runs the `.ts` files directly, so relative imports end in `.ts`, and only TypeScript that can be erased is used: no
+enums, parameter properties or namespaces.
+
+## Licence
+
+[Apache-2.0](LICENSE)

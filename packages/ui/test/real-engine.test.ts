@@ -106,7 +106,7 @@ describe("the UI's Client against buffaflow dev", () => {
     expect((await client.listRunsOf("approval")).map((r) => r.run)).toEqual([run]);
   });
 
-  // PROJ-110: the stream of a run that ended closes; the watch stays live, not "down" then "live" again a second later.
+  // The stream of a run that ended closes; the watch stays live, not "down" then "live" again a second later.
   test("a watch of an ended run settles live, with no reconnect flicker", async () => {
     const { graph } = await client.getWorkflow("invoice");
     const { run } = await client.startRun({ workflow: "invoice", graph });
